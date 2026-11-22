@@ -8,6 +8,14 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class AddonProtocolTest {
+    @Test fun liveCinemetaPosterShapeKeepsHttpsAndFullImdbId() {
+        val item = AddonProtocol.parseCatalog(
+            """{"metas":[{"id":"tt33764258","name":"The Odyssey","type":"movie","poster":"https://images.metahub.space/poster/small/tt33764258/img"}]}""",
+            "movie",
+        ).single()
+        assertEquals("tt33764258", item.id)
+        assertEquals("https://images.metahub.space/poster/medium/tt33764258/img", item.poster)
+    }
 
     @Test
     fun parsesManifestResourcesCatalogsAndPrefixes() {

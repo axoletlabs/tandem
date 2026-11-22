@@ -15,6 +15,8 @@ The signed rolling build is published at:
 
 Browse the real Cinemeta movie/series catalogs, search, open details and choose a Torrentio source. “Trending now” combines the leading titles from Cinemeta's current popular movie and series feeds. Separate popular, top-rated and new rails remain available. Series include season and episode selection. Catalog, metadata and stream requests follow the addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
 
+Artwork uses a shared Coil/OkHttp loader with memory and disk caching, a short fade for new images, and a visible fallback if the image host cannot be reached. Temporary connection/CDN failures get one extra attempt. [Poster investigation and cache checks](docs/POSTER_FIX.md) document the Android 16 report and verification across every Discover rail.
+
 Media3 provides native video playback, audio focus, seeking and available audio/subtitle tracks. Back minimizes playback to a now-playing row so browsing and room requests remain available. Its close action stops playback. Android picture-in-picture is supported while playing. Playback uses a media session and notification.
 
 ### Streaming engines

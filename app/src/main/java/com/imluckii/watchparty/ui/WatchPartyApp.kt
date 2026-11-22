@@ -11,6 +11,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,8 +40,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,7 +102,7 @@ fun WatchPartyApp(model: WatchPartyModel) {
             RoomSheet(model, state)
         }
 
-        if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
             if (state.playback.visible && !state.playback.expanded && !inPip) {
                 MiniPlayerRow(model, state.playback)
             }
@@ -177,7 +183,7 @@ private fun TabBar(model: WatchPartyModel, selected: AppTab) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Wp.Chrome)
+            .background(Wp.Canvas)
             .navigationBarsPadding(),
     ) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
@@ -192,12 +198,15 @@ private fun TabBar(model: WatchPartyModel, selected: AppTab) {
 
 @Composable
 private fun RowScope.TabItem(label: String, icon: ImageVector, isSelected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val color = if (isSelected) Wp.Accent else Wp.SecondaryLabel
     Column(
         Modifier
             .weight(1f)
             .fillMaxSize()
-            .clickableNoRipple(onClick)
+            .selectable(selected = isSelected, role = Role.Tab, interactionSource = interaction, indication = null, onClick = onClick)
+            .alpha(if (pressed) 0.4f else 1f)
             .padding(top = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

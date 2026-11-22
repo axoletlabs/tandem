@@ -57,6 +57,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +69,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
 import com.imluckii.watchparty.data.MediaItem
 
 /** Single text entry point so the Inter scale is applied consistently. */
@@ -464,16 +469,32 @@ fun Poster(
     shape: Shape = WpPosterShape,
     contentDescription: String? = null,
 ) {
-    Box(modifier.clip(shape).background(Wp.Group)) {
-        if (url != null) {
+    val context = LocalContext.current
+    val request = remember(context, url) { ImageRequest.Builder(context).data(url).build() }
+    var loaded by remember(url) { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
+    Box(modifier.clip(shape).background(Wp.Group), contentAlignment = Alignment.Center) {
+        if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = request,
+                imageLoader = SingletonImageLoader.get(context),
                 contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().semantics {
+                    stateDescription = when {
+                        loaded -> "Artwork loaded"
+                        failed -> "Artwork unavailable"
+                        else -> "Artwork loading"
+                    }
+                },
                 contentScale = ContentScale.Crop,
                 placeholder = ColorPainter(Wp.Group),
                 error = ColorPainter(Wp.Group),
+                onSuccess = { loaded = true; failed = false },
+                onError = { loaded = false; failed = true },
             )
+        }
+        if (failed || url.isNullOrBlank()) {
+            Icon(WpIcons.Photo, contentDescription = "Artwork unavailable", tint = Wp.SecondaryLabel, modifier = Modifier.size(28.dp))
         }
     }
 }
@@ -487,14 +508,13 @@ fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifi
         modifier = modifier
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        Poster(
-            item.poster,
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .then(if (pressed) Modifier.background(Wp.Pressed, WpPosterShape) else Modifier),
-            contentDescription = item.name,
-        )
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+            Poster(item.poster, Modifier.fillMaxSize(), contentDescription = item.name)
+            // iOS dims art on touch; the poster itself is opaque, so dim it from above.
+            if (pressed) {
+                Box(Modifier.matchParentSize().clip(WpPosterShape).background(Wp.Scrim))
+            }
+        }
         if (showName) {
             Spacer(Modifier.height(7.dp))
             WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)

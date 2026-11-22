@@ -138,7 +138,8 @@ class ContinuousCornerShape(private val radius: Dp) : Shape {
 }
 
 val WpGroupShape = ContinuousCornerShape(WpMetrics.GroupCorner)
-val WpPosterShape = RoundedCornerShape(WpMetrics.PosterCorner)
+/** Posters get the same continuous corner as groups, so every card edge reads as one family. */
+val WpPosterShape = ContinuousCornerShape(WpMetrics.PosterCorner)
 val WpButtonShape = RoundedCornerShape(WpMetrics.ButtonCorner)
 val WpSheetShape = RoundedCornerShape(topStart = WpMetrics.GroupCorner, topEnd = WpMetrics.GroupCorner)
 val LocalMiniPlayerVisible = staticCompositionLocalOf { false }

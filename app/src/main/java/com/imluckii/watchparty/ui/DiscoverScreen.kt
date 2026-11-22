@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.watchparty.data.CatalogRail
@@ -90,7 +91,7 @@ private fun UpdateFeed(model: WatchPartyModel, state: UiState, filter: Int) {
         state = pullState,
         indicator = { PullIndicator(pullState, refreshing) },
     ) {
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = rememberTabBarPadding()) {
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
             val update = state.update
             if (update.available != null && !update.dismissed) {
                 item(key = "update-card") {
@@ -138,8 +139,8 @@ private fun PullIndicator(state: PullToRefreshState, refreshing: Boolean) {
 /** One unboxed catalog rail: heading, horizontal posters, quiet failure text. */
 @Composable
 private fun RailSection(rail: CatalogRail, onOpen: (MediaItem) -> Unit, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        SectionTitle(rail.title, Modifier.padding(bottom = 12.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+        SectionTitle(rail.title, Modifier.padding(bottom = 10.dp))
         if (rail.items.isEmpty()) {
             WpText(
                 rail.error ?: "No items right now.",
@@ -179,11 +180,11 @@ private fun RailSection(rail: CatalogRail, onOpen: (MediaItem) -> Unit, onRetry:
 private fun HomeSkeleton() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         repeat(3) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
                 Box(
                     Modifier
                         .padding(horizontal = WpMetrics.ScreenMargin)
-                        .padding(bottom = 12.dp)
+                        .padding(bottom = 10.dp)
                         .width(150.dp)
                         .height(22.dp)
                         .clip(WpGroupShape)

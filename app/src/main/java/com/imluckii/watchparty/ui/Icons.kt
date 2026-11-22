@@ -52,6 +52,16 @@ private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
 }
 
 object WpIcons {
+    val Photo: ImageVector = wpIcon("wp-photo") {
+        p {
+            moveTo(5f, 3f); lineTo(19f, 3f); quadTo(21f, 3f, 21f, 5f)
+            lineTo(21f, 19f); quadTo(21f, 21f, 19f, 21f)
+            lineTo(5f, 21f); quadTo(3f, 21f, 3f, 19f)
+            lineTo(3f, 5f); quadTo(3f, 3f, 5f, 3f); close()
+            moveTo(3f, 17f); lineTo(9f, 11f); lineTo(14f, 16f)
+            moveTo(12f, 14f); lineTo(16f, 10f); lineTo(21f, 15f)
+        }
+    }
 
     /** Compass, for the Discover tab. */
     val Discover: ImageVector = wpIcon("wp-discover") {

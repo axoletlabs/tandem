@@ -1,6 +1,7 @@
 package com.imluckii.watchparty
 
 import android.app.Application
+import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
@@ -12,9 +13,16 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
 import okhttp3.OkHttpClient
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import com.imluckii.watchparty.images.PosterImageLoader
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class WatchPartyApplication : Application() {
+class WatchPartyApplication : Application(), SingletonImageLoader.Factory {
+    val imageLoader: ImageLoader by lazy { PosterImageLoader.create(this, client) }
+
+    override fun newImageLoader(context: Context): ImageLoader = imageLoader
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cache(Cache(File(cacheDir, "http"), 32L * 1024 * 1024))
