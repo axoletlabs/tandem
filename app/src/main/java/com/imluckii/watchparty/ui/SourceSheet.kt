@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,9 +72,9 @@ fun SourceSheet(model: WatchPartyModel, state: UiState) {
             }
             else -> {
                 LazyColumn(Modifier.heightIn(max = maxListHeight), contentPadding = PaddingValues(bottom = 4.dp)) {
-                    items(state.sources, key = { "${it.infoHash ?: it.url ?: it.name}-${it.fileIdx ?: -1}" }) { source ->
+                    itemsIndexed(state.sources, key = { _, source -> "${source.infoHash ?: source.url ?: source.name}-${source.fileIdx ?: -1}" }) { index, source ->
+                        if (index > 0) GroupDivider()
                         SourceRow(source, onClick = { model.play(source) })
-                        GroupDivider()
                     }
                 }
             }
@@ -96,7 +96,7 @@ private fun SourceRow(source: StreamOption, onClick: () -> Unit) {
     val metaLine = titleLines.drop(1).joinToString("  ·  ")
         .ifBlank { source.description?.trim().orEmpty() }
 
-    GroupRow(onClick = onClick) {
+    GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WpText(provider, WpType.Body, Wp.Label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

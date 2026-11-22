@@ -13,7 +13,7 @@ The signed rolling build is published at:
 
 ## Watching
 
-Browse the real Cinemeta movie/series catalogs, search, open details and choose a Torrentio source. Series include season and episode selection. Catalog, metadata and stream requests follow the addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
+Browse the real Cinemeta movie/series catalogs, search, open details and choose a Torrentio source. “Trending now” combines the leading titles from Cinemeta's current popular movie and series feeds. Separate popular, top-rated and new rails remain available. Series include season and episode selection. Catalog, metadata and stream requests follow the addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
 
 Media3 provides native video playback, audio focus, seeking and available audio/subtitle tracks. Back minimizes playback to a now-playing row so browsing and room requests remain available. Its close action stops playback. Android picture-in-picture is supported while playing. Playback uses a media session and notification.
 
@@ -66,6 +66,8 @@ Inside the sandbox:
 ```
 
 The instrumentation suite includes real catalog/source requests, LAN and live-relay room transports, and public-domain torrent playback/seek through the bundled engine. Those tests need an Android emulator and network connectivity. JVM tests cover addon parsing/caching, file selection, range serving, protocol authority, room lifecycle, QR parsing, requests and update validation.
+
+The two-device playback check is opt-in; [QA_PARTY.md](docs/QA_PARTY.md) documents its paired adb runner. Recorded results and screenshots are in [QA.md](docs/QA.md).
 
 Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. Version codes increase with the workflow run number.
 

@@ -30,9 +30,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.imluckii.watchparty.R
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * Cupertino dark inset-grouped tokens. One source of truth: black canvas, graphite groups,
@@ -44,6 +42,8 @@ object Wp {
     val Raised = Color(0xFF2C2C2E)
     /** Row highlight while pressed, inside a group. */
     val Pressed = Color(0xFF2C2C2E)
+    /** Row highlight while pressed, on a raised sheet (whose rest color equals Pressed). */
+    val PressedRaised = Color(0xFF3A3A3C)
     /** Quiet tertiary gray for handles and empty controls. */
     val Tertiary = Color(0xFF48484A)
     val SecondaryLabel = Color(0xFF98989F)
@@ -107,8 +107,11 @@ object WpMetrics {
 }
 
 /**
- * iOS-style continuous corner: a superellipse quarter (n=5) instead of a circular arc, so
- * curvature ramps in gradually the way iOS inset groups do.
+ * iOS-style continuous corner. Each corner is one cubic Bézier whose control points sit on
+ * the edges, so the curve leaves both edges tangentially (no kink) and hugs the corner
+ * fuller than a circular arc, the way iOS inset groups do. A superellipse quarter was tried
+ * here first: sampled or not, it meets each edge at a right angle, which rendered as notched
+ * corners and side "ears" on every inset group.
  */
 class ContinuousCornerShape(private val radius: Dp) : Shape {
 
@@ -117,34 +120,18 @@ class ContinuousCornerShape(private val radius: Dp) : Shape {
         if (r <= 0f) return Outline.Rectangle(Rect(Offset.Zero, size))
         val w = size.width
         val h = size.height
+        // Handle length as a fraction of r. 0.5523 is a circular arc; above that the curve
+        // takes over more of the edge and rounds in more gradually (softer, squircle-like).
+        val e = 0.8f * r
         val path = Path()
-        var started = false
-
-        fun addCorner(cx: Float, cy: Float, sx: Float, sy: Float, swap: Boolean) {
-            val steps = 14
-            val exponent = 2.0 / 5.0
-            for (i in 0..steps) {
-                val theta = (Math.PI / 2.0) * i.toDouble() / steps
-                val a = Math.pow(cos(theta), exponent)
-                val b = Math.pow(sin(theta), exponent)
-                val px = if (swap) cx + sx * (1f - b.toFloat()) * r else cx + sx * (1f - a.toFloat()) * r
-                val py = if (swap) cy + sy * (1f - a.toFloat()) * r else cy + sy * (1f - b.toFloat()) * r
-                if (!started) {
-                    path.moveTo(px, py)
-                    started = true
-                } else {
-                    path.lineTo(px, py)
-                }
-            }
-        }
-
-        addCorner(r, r, -1f, -1f, swap = false) // top-left: (r,0) -> (0,r)
+        path.moveTo(r, 0f)
+        path.cubicTo(r - e, 0f, 0f, r - e, 0f, r) // top-left
         path.lineTo(0f, h - r)
-        addCorner(r, h - r, -1f, 1f, swap = true) // bottom-left: (0,h-r) -> (r,h)
+        path.cubicTo(0f, h - r + e, r - e, h, r, h) // bottom-left
         path.lineTo(w - r, h)
-        addCorner(w - r, h - r, 1f, 1f, swap = false) // bottom-right: (w-r,h) -> (w,h-r)
+        path.cubicTo(w - r + e, h, w, h - r + e, w, h - r) // bottom-right
         path.lineTo(w, r)
-        addCorner(w - r, r, 1f, -1f, swap = true) // top-right: (w,r) -> (w-r,0)
+        path.cubicTo(w, r - e, w - r + e, 0f, w - r, 0f) // top-right
         path.close()
         return Outline.Generic(path)
     }

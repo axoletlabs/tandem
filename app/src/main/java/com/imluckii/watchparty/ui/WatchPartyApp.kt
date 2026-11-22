@@ -28,10 +28,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,8 +52,10 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun WatchPartyApp(model: WatchPartyModel) {
-    val state by model.state.collectAsState()
+    val state by model.state.collectAsStateWithLifecycle()
     val inPip = LocalInPictureInPicture.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(state.detail?.id, state.tab, state.playback.expanded, state.playback.visible) { focusManager.clearFocus() }
 
     CompositionLocalProvider(LocalMiniPlayerVisible provides (state.playback.visible && !state.playback.expanded)) {
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
@@ -66,7 +70,7 @@ fun WatchPartyApp(model: WatchPartyModel) {
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
-        AnimatedVisibility(
+        key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
                 fadeIn(tween(200)),
@@ -74,7 +78,7 @@ fun WatchPartyApp(model: WatchPartyModel) {
                 fadeOut(tween(180)),
         ) {
             DetailScreen(model, state, state.detail ?: lastDetail)
-        }
+        } }
 
         // Full-screen player only when expanded; otherwise the mini row keeps it alive.
         AnimatedVisibility(
@@ -87,8 +91,10 @@ fun WatchPartyApp(model: WatchPartyModel) {
             PlayerScreen(model, state)
         }
 
-        SourceSheet(model, state)
-        RoomSheet(model, state)
+        if (!inPip) {
+            SourceSheet(model, state)
+            RoomSheet(model, state)
+        }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (state.playback.visible && !state.playback.expanded && !inPip) {
@@ -100,7 +106,7 @@ fun WatchPartyApp(model: WatchPartyModel) {
             }
         }
 
-        ToastOverlay(
+        if (!inPip) ToastOverlay(
             message = state.message,
             onTimeout = model::clearMessage,
             modifier = Modifier.align(Alignment.TopCenter),

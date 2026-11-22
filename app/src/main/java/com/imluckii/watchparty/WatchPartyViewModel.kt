@@ -14,6 +14,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import com.imluckii.watchparty.data.AddonRepository
+import com.imluckii.watchparty.data.CatalogRail
 import com.imluckii.watchparty.data.Episode
 import com.imluckii.watchparty.data.MediaItem
 import com.imluckii.watchparty.data.SettingsStore
@@ -134,7 +135,12 @@ class WatchPartyViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    override fun selectTab(tab: AppTab) { mutableState.update { it.copy(tab = tab) } }
+    override fun selectTab(tab: AppTab) {
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        mutableState.update { it.copy(tab = tab, detail = null, loadingDetail = false, sourceSheet = false,
+            playback = if (it.playback.visible) it.playback.copy(expanded = false) else it.playback) }
+    }
 
     override fun refreshHome() {
         homeJob?.cancel()
@@ -142,7 +148,11 @@ class WatchPartyViewModel(application: Application) : AndroidViewModel(applicati
             mutableState.update { it.copy(loadingHome = true, homeError = null) }
             try {
                 val rails = repository.home()
-                mutableState.update { it.copy(rails = rails, loadingHome = false, homeError = if (rails.all { rail -> rail.items.isEmpty() }) "Catalogs could not load. Check your connection and try again." else null) }
+                val movies = rails.firstOrNull { it.key == "popular-movies" }?.items.orEmpty()
+                val series = rails.firstOrNull { it.key == "popular-series" }?.items.orEmpty()
+                val trending = (0 until 6).flatMap { listOfNotNull(movies.getOrNull(it), series.getOrNull(it)) }.distinctBy { it.type + it.id }
+                val feed = if (trending.isNotEmpty()) listOf(CatalogRail("trending", "Trending now", "mixed", trending)) + rails else rails
+                mutableState.update { it.copy(rails = feed, loadingHome = false, homeError = if (rails.all { rail -> rail.items.isEmpty() }) "Catalogs could not load. Check your connection and try again." else null) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingHome = false, homeError = e.message ?: "Could not load catalogs.") } }
         }
@@ -398,7 +408,10 @@ class WatchPartyViewModel(application: Application) : AndroidViewModel(applicati
     private fun followClock(snapshot: PlaybackSnapshot) {
         if (snapshot.end || !state.value.playback.visible || player.mediaItemCount == 0) return
         val target = targetPosition(snapshot)
-        if (abs(player.currentPosition - target) > 2_000) player.seekTo(target)
+        // A moving clock must wait for an in-flight read/decoder startup. A paused
+        // clock is fixed, so apply it once even while buffering (including host seeks).
+        if ((player.playbackState == Player.STATE_READY || !snapshot.playing) &&
+            abs(player.currentPosition - target) > 2_000) player.seekTo(target)
         if (player.playWhenReady != snapshot.playing) player.playWhenReady = snapshot.playing
     }
 

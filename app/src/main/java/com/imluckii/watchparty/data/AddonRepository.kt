@@ -529,12 +529,12 @@ class AddonRepository internal constructor(
         const val TORRENTIO_URL = "https://torrentio.strem.fun"
 
         val RAIL_PLANS = listOf(
-            RailSpec("popular-movies", "Popular Movies", "movie", "top"),
-            RailSpec("popular-series", "Popular Series", "series", "top"),
-            RailSpec("top-rated-movies", "Top Rated Movies", "movie", "imdbRating"),
-            RailSpec("top-rated-series", "Top Rated Series", "series", "imdbRating"),
-            RailSpec("new-movies", "New Movies", "movie", "year"),
-            RailSpec("new-series", "New Series", "series", "year"),
+            RailSpec("popular-movies", "Popular movies", "movie", "top"),
+            RailSpec("popular-series", "Popular series", "series", "top"),
+            RailSpec("top-rated-movies", "Top rated movies", "movie", "imdbRating"),
+            RailSpec("top-rated-series", "Top rated series", "series", "imdbRating"),
+            RailSpec("new-movies", "New movies", "movie", "year"),
+            RailSpec("new-series", "New series", "series", "year"),
         )
 
         val BUILT_INS: List<BuiltInAddon> = listOf(

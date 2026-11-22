@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -78,10 +78,11 @@ fun PlayerScreen(model: WatchPartyModel, state: UiState) {
 
     BackHandler(enabled = playback.visible && !inPip) { model.minimizePlayer() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
                     useController = false
                     player = model.player
                 }
@@ -136,7 +137,8 @@ private fun Controls(model: WatchPartyModel, state: UiState, onOpenTracks: () ->
     val hasError = playback.error != null
 
     Column(Modifier.fillMaxSize()) {
-        TopBar(model, playback.title, playback.sourceLabel, state.engineStatus, onOpenTracks, onOpenRoom, error = hasError)
+        val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) state.engineStatus.copy(phase = EnginePhase.READY) else state.engineStatus
+        TopBar(model, playback.title, playback.sourceLabel, engine, onOpenTracks, onOpenRoom, error = hasError)
         if (hasError) {
             ErrorPanel(
                 playback.error ?: "Playback failed.",
@@ -144,7 +146,7 @@ private fun Controls(model: WatchPartyModel, state: UiState, onOpenTracks: () ->
                 modifier = Modifier.weight(1f),
             )
         } else {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row {
                     SeekStepButton(back = true, iconSize = 34.dp) {
                         model.seekTo((playback.positionMs - 15_000).coerceAtLeast(0))
@@ -435,9 +437,9 @@ private fun TrackSheet(model: WatchPartyModel, state: UiState, onDismiss: () -> 
                     WpText("Audio", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = WpMetrics.ScreenMargin + 16.dp, top = 10.dp, bottom = 6.dp))
                     GroupDivider()
                 }
-                items(state.audioTracks, key = { "a-${it.id}" }) { track ->
+                itemsIndexed(state.audioTracks, key = { _, track -> "a-${track.id}" }) { index, track ->
+                    if (index > 0) GroupDivider()
                     TrackRow(track) { model.selectTrack(track.id); onDismiss() }
-                    GroupDivider()
                 }
             }
             if (state.subtitleTracks.isNotEmpty()) {
@@ -445,9 +447,9 @@ private fun TrackSheet(model: WatchPartyModel, state: UiState, onDismiss: () -> 
                     WpText("Subtitles", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = WpMetrics.ScreenMargin + 16.dp, top = 10.dp, bottom = 6.dp))
                     GroupDivider()
                 }
-                items(state.subtitleTracks, key = { "s-${it.id}" }) { track ->
+                itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
+                    if (index > 0) GroupDivider()
                     TrackRow(track) { model.selectTrack(track.id); onDismiss() }
-                    GroupDivider()
                 }
             }
         }
@@ -457,7 +459,7 @@ private fun TrackSheet(model: WatchPartyModel, state: UiState, onDismiss: () -> 
 
 @Composable
 private fun TrackRow(track: PlayerTrack, onClick: () -> Unit) {
-    GroupRow(onClick = onClick) {
+    GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
         WpText(track.label, WpType.Body, if (track.selected) Wp.Accent else Wp.Label, Modifier.weight(1f))
         if (track.selected) {
             Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))

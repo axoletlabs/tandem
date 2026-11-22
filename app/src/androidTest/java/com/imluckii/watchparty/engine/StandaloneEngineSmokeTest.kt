@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 /**
  * A real-network smoke test for the bundled engine.
  *
- * The default source is Sintel, a Creative Commons film that is publicly available and seeded.
+ * The default source is Night of the Living Dead (1968), a public-domain film with a live swarm.
  * It exercises the complete path: magnet metadata, missing-file-index resolution, verified-piece
  * waiting and a second byte range (a seek). Run it on the emulator with network access:
  *
@@ -29,9 +29,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class StandaloneEngineSmokeTest {
 
-    private val sintelHash = "08ada5a7a6183aae1e09d831df6748d566095a10"
+    private val filmHash = "50b7dafb7137cbecf045f78e8efbe4ac1a90d139"
 
-    private val sintelTrackers = listOf(
+    private val filmTrackers = listOf(
         "udp://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
@@ -47,7 +47,7 @@ class StandaloneEngineSmokeTest {
     @Test
     fun resolvesARealVideoAndServesRangesAfterASeek() = runBlocking {
         val magnet = InstrumentationRegistry.getArguments().getString("torrentMagnet")
-        val hash = magnet?.let(::infoHashOf) ?: sintelHash
+        val hash = magnet?.let(::infoHashOf) ?: filmHash
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val engine = StandaloneEngine(context)
@@ -63,7 +63,7 @@ class StandaloneEngineSmokeTest {
                         infoHash = hash,
                         fileIndex = null,
                         fileName = null,
-                        trackers = sintelTrackers,
+                        trackers = filmTrackers,
                     ),
                 )
             }

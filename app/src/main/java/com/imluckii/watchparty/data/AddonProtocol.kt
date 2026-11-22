@@ -140,7 +140,7 @@ internal object AddonProtocol {
         val name = root.string("name")?.ifBlank { id } ?: id
         return AddonManifest(
             id = id,
-            name = name,
+            name = displayText(name),
             baseUrl = baseUrl.trimEnd('/'),
             types = types,
             idPrefixes = idPrefixes,
@@ -250,17 +250,17 @@ internal object AddonProtocol {
         val videos = if (largePoster) parseEpisodes(id, raw.array("videos")) else emptyList()
         return MediaItem(
             id = id,
-            name = name,
+            name = displayText(name),
             type = type,
             poster = poster,
             background = background,
-            description = raw.text("description"),
+            description = raw.text("description")?.let(::displayText),
             releaseInfo = raw.text("releaseInfo") ?: raw.text("year"),
             imdbRating = raw.text("imdbRating"),
             runtime = raw.text("runtime"),
-            genres = genres,
-            cast = raw.stringList("cast"),
-            director = raw.stringList("director"),
+            genres = genres.map(::displayText),
+            cast = raw.stringList("cast").map(::displayText),
+            director = raw.stringList("director").map(::displayText),
             videos = videos,
         )
     }
@@ -280,10 +280,10 @@ internal object AddonProtocol {
             out.add(
                 Episode(
                     id = id,
-                    title = title,
+                    title = displayText(title),
                     season = season,
                     episode = number,
-                    overview = raw.text("overview"),
+                    overview = raw.text("overview")?.let(::displayText),
                     thumbnail = raw.string("thumbnail"),
                     released = raw.text("released") ?: raw.text("firstAired"),
                 ),
@@ -322,6 +322,25 @@ internal object AddonProtocol {
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    /** Cinemeta sometimes HTML-encodes display names even though the response is JSON. */
+    private fun displayText(value: String): String = ENTITY.replace(value) { match ->
+        when (val entity = match.groupValues[1]) {
+            "amp" -> "&"
+            "apos" -> "'"
+            "quot" -> "\""
+            "lt" -> "<"
+            "gt" -> ">"
+            "nbsp" -> "\u00a0"
+            else -> {
+                val point = if (entity.startsWith("#x", true)) entity.substring(2).toIntOrNull(16) else entity.removePrefix("#").toIntOrNull()
+                if (point != null && point > 0 && Character.isValidCodePoint(point) && point !in 0xD800..0xDFFF)
+                    String(Character.toChars(point)) else match.value
+            }
+        }
+    }
+
+    private val ENTITY = Regex("&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|apos|quot|lt|gt|nbsp);")
 
     private val INFO_HASH = Regex("^[a-f0-9]{40}$")
 }

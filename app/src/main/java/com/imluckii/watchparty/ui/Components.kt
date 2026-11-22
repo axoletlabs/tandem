@@ -135,11 +135,12 @@ fun GroupRow(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     contentPadding: Dp = 16.dp,
+    pressedColor: Color = Wp.Pressed,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val background = if (pressed && onClick != null) Wp.Pressed else Color.Transparent
+    val background = if (pressed && onClick != null) pressedColor else Color.Transparent
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -394,7 +395,7 @@ fun PlainTextField(
             if (placeholder != null && value.isEmpty()) {
                 WpText(placeholder, style, placeholderColor, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = alignment)
             }
-            inner
+            inner()
         },
     )
 }

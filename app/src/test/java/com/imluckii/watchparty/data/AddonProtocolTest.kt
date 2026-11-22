@@ -245,6 +245,14 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun decodesEntitiesInCinemetaDisplayText() {
+        val movie = AddonProtocol.parseMeta("""{"meta":{"id":"tt0063350","name":"A &amp; B","description":"&quot;Hello&quot; &#x1F3AC;","cast":["Judith O&apos;Dea","Fran&#231;ois"]}}""", "movie")!!
+        assertEquals("A & B", movie.name)
+        assertEquals("\"Hello\" 🎬", movie.description)
+        assertEquals(listOf("Judith O'Dea", "François"), movie.cast)
+    }
+
+    @Test
     fun resizeHelpersOnlyTouchKnownCinemetaPaths() {
         assertEquals(
             "https://x/poster/medium/a.jpg",
