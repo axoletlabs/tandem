@@ -1,0 +1,3 @@
+-keep class org.libtorrent4j.swig.** { *; }
+-keep class org.libtorrent4j.alerts.** { *; }
+-dontwarn org.slf4j.impl.**

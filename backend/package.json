@@ -1,0 +1,14 @@
+{
+  "name": "watchparty-sync",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Room + playback-state sync server for the Watchparty app",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

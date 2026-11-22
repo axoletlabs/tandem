@@ -1,0 +1,78 @@
+# WatchParty Native
+
+Native Android watch-together app: Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
+
+Application ID: `com.imluckii.watchparty.nativeapp` (installs alongside both earlier apps). Android 8.0 or later. ARM64, ARMv7 and x86_64 native torrent libraries are included.
+
+## Install
+
+The signed rolling build is published at:
+
+- https://stremio.imlucky.me/apk/watchparty-native.apk
+- Private GitHub release: https://github.com/imluckii/watchparty-native/releases/tag/android-latest
+
+## Watching
+
+Browse the real Cinemeta movie/series catalogs, search, open details and choose a Torrentio source. Series include season and episode selection. Catalog, metadata and stream requests follow the addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
+
+Media3 provides native video playback, audio focus, seeking and available audio/subtitle tracks. Back minimizes playback to a now-playing row so browsing and room requests remain available. Its close action stops playback. Android picture-in-picture is supported while playing. Playback uses a media session and notification.
+
+### Streaming engines
+
+**Stremio is the default.** Install Stremio Android and open it once so its local engine starts at `http://127.0.0.1:11470`. WatchParty probes it and uses its range-capable HTTP torrent streams. Settings includes an Open Stremio action and lets you configure the engine address.
+
+**Built-in engine** is the standalone option in Settings. It bundles libtorrent4j rather than requiring Stremio to be installed. A native libtorrent session fetches metadata and torrent pieces, selects the requested video file, prioritizes the read window and serves verified bytes over HTTP ranges. Seeking raises the priority of the new window. Swarm availability, connection speed and the phone's codec support still determine whether a given source works. See [engine design](docs/ENGINE.md).
+
+There is no automatic remote streaming server fallback. The engine and room relay are independent settings.
+
+### Watch rooms
+
+Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only WatchParty.
+
+- **On this Wi-Fi**: the host phone runs the room coordinator on TCP 8987. Guests scan `watchparty://<host-ip>:8987/<CODE>`. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
+- **Over the internet**: the existing WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `watchparty://join/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
+
+The host's state is broadcast every two seconds and immediately after playback controls. Guests follow play/pause and seek when the clock differs by more than two seconds. Source changes propagate to guests. The room includes a roster, kick controls and a request tray for play, pause and film changes. Closing the host ends the room. See [sync protocol](docs/SYNC.md); the relay source is preserved in `backend/server.mjs`.
+
+## Full-app updates
+
+This Kotlin app updates by installing a complete signed APK. It checks `https://stremio.imlucky.me/apk/latest.json` on startup and when Settings is refreshed. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
+
+The first installation attempt may open Android's “Allow from this source” permission for WatchParty. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
+
+The manifest has this format:
+
+```json
+{
+  "versionCode": 101,
+  "versionName": "0.1.1",
+  "url": "https://stremio.imlucky.me/apk/watchparty-native-101.apk",
+  "sha256": "64 lowercase hexadecimal characters",
+  "changelog": "Release notes"
+}
+```
+
+The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `watchparty-native.apk` and the private rolling GitHub release. The server needs no third-party updater service.
+
+## Build and validation
+
+**Never run Gradle or emulators on datalix.** Use an isolated boxd machine for Android builds/tests, with a delete-after deadline and explicit cleanup. `scripts/setup-android-sandbox.sh --emulator` installs the sandbox SDK. Builds use JDK 17 and SDK 36.
+
+Inside the sandbox:
+
+```sh
+./gradlew lintRelease testReleaseUnitTest assembleRelease
+./gradlew connectedDebugAndroidTest
+```
+
+The instrumentation suite includes real catalog/source requests, LAN and live-relay room transports, and public-domain torrent playback/seek through the bundled engine. Those tests need an Android emulator and network connectivity. JVM tests cover addon parsing/caching, file selection, range serving, protocol authority, room lifecycle, QR parsing, requests and update validation.
+
+Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. Version codes increase with the workflow run number.
+
+The stable release signing key is stored in GitHub Actions secrets and backed up on the delivery machine, outside this repository. The committed **development** keystore is only the default for local QA. A build signed with it cannot update a release-signed installation. Release CI receives `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`; publication uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
+
+To sign a sandbox build with the release key, provide `WATCHPARTY_KEYSTORE_PATH` and `WATCHPARTY_KEYSTORE_PASSWORD`. Preserve that key for future updates.
+
+## v1 boundaries
+
+Library and Addons management are outside v1. The two built-in addons use the same manifest/resource abstraction so more can be added later. There are no accounts. On-device rooms require reachable Wi-Fi; relay rooms still need viable torrent peers on each phone. The app uses the phone's native decoders; source formats unsupported by the device require another source.
