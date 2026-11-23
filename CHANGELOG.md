@@ -1,3 +1,10 @@
+Cinepair 0.2.1
+
+- Watch Together is one tap from a film again: the icon sits next to sources and subtitles, and the room sheet opens over the video. Invite links and the QR stay in the Together tab.
+- The account sheet reads like an account: your initial and email at the top, the last sync in words ("Synced 5 minutes ago"), the number of titles in your library, a password reveal, and a plain explanation of when to use a sign-in token.
+- Signing out asks first, in the same sheet.
+- Autofill works: Android autofill and password managers now see the email and password fields as what they are, so Stremio credentials fill in one tap.
+
 Cinepair 0.2.0
 
 - Sign in with your Stremio account and the library is the one you already have: Continue watching, Your library, watched ticks and resume positions come from the account and save back to it. Signed out, everything stays on this phone; marks made before signing in become the synced ones at sign-in.

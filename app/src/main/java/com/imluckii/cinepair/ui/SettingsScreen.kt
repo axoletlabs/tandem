@@ -82,10 +82,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                             when {
                                 account == null -> "Use the library you already have there."
                                 state.syncing -> "Syncing…"
-                                state.lastSyncAt > 0 -> "Last synced at " + java.text.SimpleDateFormat(
-                                    "HH:mm",
-                                    java.util.Locale.getDefault(),
-                                ).format(java.util.Date(state.lastSyncAt))
+                                state.lastSyncAt > 0 -> "Synced ${relativeTime(state.lastSyncAt)}"
                                 else -> "Signed in."
                             },
                             WpType.Micro,

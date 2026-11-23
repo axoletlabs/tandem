@@ -160,6 +160,7 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     isGuest = isGuest,
                     onCycleFit = { fit = fit.next() },
                     onOpenTracks = { showTracks = true },
+                    onOpenRoom = { model.showRoom(true) },
                 )
             }
         }
@@ -177,6 +178,7 @@ private fun Controls(
     isGuest: Boolean,
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
+    onOpenRoom: () -> Unit,
 ) {
     val playback = state.playback
     val hasError = playback.error != null
@@ -189,6 +191,7 @@ private fun Controls(
             engine = engine,
             isGuest = isGuest,
             onOpenTracks = onOpenTracks,
+            onOpenRoom = onOpenRoom,
             error = hasError,
         )
         if (hasError) {
@@ -264,6 +267,7 @@ private fun TopBar(
     engine: EngineStatus,
     isGuest: Boolean,
     onOpenTracks: () -> Unit,
+    onOpenRoom: () -> Unit,
     error: Boolean,
 ) {
     // Chrome floats over the video: a soft top scrim instead of an opaque bar that would both
@@ -305,8 +309,18 @@ private fun TopBar(
             }
         }
         if (!error) {
-            // No room or invite controls here: Together owns room management, and a player top
-            // bar is not the place to invite people mid-film. Only playback actions remain.
+            // Watch Together lives here as one icon: mid-film is exactly when someone decides to
+            // watch with a friend, and the room sheet opens over the video. Invites are the
+            // room's job, so the QR stays in Together.
+            Icon(
+                WpIcons.Together,
+                contentDescription = "Watch Together",
+                tint = Wp.Label,
+                modifier = Modifier
+                    .size(WpMetrics.MinTouch)
+                    .clickableNoRipple(onOpenRoom)
+                    .padding(10.dp),
+            )
             if (!isGuest) {
                 Icon(
                     WpIcons.Layers,
