@@ -12,26 +12,35 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,20 +60,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Renders [text] as a QR code. Encoding runs off the main thread and paints the bitmap in
- * one bulk [Bitmap.setPixels] pass; a blank white box shows for the first frame.
+ * Renders [text] as a QR code on a clean white tile.
+ *
+ * The bitmap is encoded once at a fixed pixel size with a two-module quiet zone, so the code
+ * never runs into the tile edge (the "black boxes" look), and painted in one bulk
+ * [Bitmap.setPixels] pass off the main thread.
  */
 @Composable
-fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) {
+fun QrCodeImage(text: String, size: Dp = 168.dp, modifier: Modifier = Modifier) {
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = text) {
         value = withContext(Dispatchers.Default) {
             runCatching {
-                val pixels = (size.value * 2).toInt().coerceIn(320, 1024)
                 val hints = mapOf(
-                    EncodeHintType.MARGIN to 1,
+                    EncodeHintType.MARGIN to 2,
                     EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
                 )
-                val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, pixels, pixels, hints)
+                val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, QR_PIXELS, QR_PIXELS, hints)
                 val image = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
                 val buffer = IntArray(matrix.width * matrix.height)
                 for (y in 0 until matrix.height) {
@@ -80,7 +91,7 @@ fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) 
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.White)
             .padding(10.dp),
         contentAlignment = Alignment.Center,
@@ -91,6 +102,9 @@ fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) 
                 bitmap = image.asImageBitmap(),
                 contentDescription = "Room QR code",
                 contentScale = ContentScale.Fit,
+                // Nearest-neighbour keeps module edges square instead of the smeared, grey
+                // pixels bilinear scaling produces on a high-density screen.
+                filterQuality = FilterQuality.None,
                 modifier = Modifier.size(size),
             )
         } else {
@@ -98,6 +112,9 @@ fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) 
         }
     }
 }
+
+/** QR is encoded at this many pixels, independent of how large the view draws it. */
+private const val QR_PIXELS = 512
 
 /**
  * Layered popover with the room QR: scrim, one floating card, tap outside to dismiss. Used
@@ -129,39 +146,66 @@ fun QrDialog(link: String, code: String, onDismiss: () -> Unit, immersive: Boole
         ) {
             Column(
                 Modifier
-                    .padding(horizontal = 32.dp)
+                    .padding(horizontal = 40.dp)
                     .clip(WpGroupShape)
                     .background(Wp.Raised)
                     .clickableNoRipple {} // swallow taps on the card itself
-                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 WpText("Scan to join", WpType.Title, Wp.Label)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 WpText(
-                    "Point the camera at this code, or type ${code.ifBlank { "the room code" }}.",
+                    if (code.isBlank()) "Point the camera at this code." else "Or type the code ${code.uppercase()}.",
                     WpType.Sub,
                     Wp.SecondaryLabel,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 Box(
                     Modifier
                         .pressScale(pressed, minScale = 0.94f)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable(interactionSource = interaction, indication = null) { haptics.tap() },
                 ) {
-                    QrCodeImage(text = link, size = 220.dp)
+                    QrCodeImage(text = link, size = 168.dp)
                 }
-                Spacer(Modifier.height(18.dp))
-                PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CopyQrLink(link)
+                    Spacer(Modifier.width(18.dp))
+                    PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.width(140.dp))
+                }
             }
         }
     }
 }
 
-/** Opens the ZXing scanner after making sure camera permission was asked for. */
+/** Copy the invite beside the QR; the link is the fallback for a camera that will not focus. */
 @Composable
+private fun CopyQrLink(link: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1500)
+            copied = false
+        }
+    }
+    Box(
+        Modifier
+            .heightIn(min = WpMetrics.MinTouch)
+            .clickableNoRipple {
+                clipboard.setText(AnnotatedString(link))
+                copied = true
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText(if (copied) "Copied" else "Copy link", WpType.SubMedium, Wp.Accent)
+    }
+}
+
+/** Opens the ZXing scanner after making sure camera permission was asked for. */@Composable
 fun rememberQrScanLauncher(onResult: (String) -> Unit, onDenied: () -> Unit = {}): () -> Unit {
     val context = LocalContext.current
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->

@@ -17,9 +17,14 @@ import { WebSocketServer, WebSocket } from 'ws';
 const PORT = Number(process.env.PORT) || 8830;
 const REQUEST_GAP_MS = 5000;
 const MAX_PENDING = 12;
+/** The same guest asking the same thing inside this window is the same ask. */
+const DUPLICATE_WINDOW_MS = 30000;
 const MAX_GUESTS = 8;
 /** A dropped guest stays on the roster as "reconnecting" for this long before being removed. */
 const DROP_GRACE_MS = 30000;
+// A host that drops for a moment keeps its room code, so shared links survive a tunnel or a
+// cell handoff. The room ends for guests after this window.
+const HOST_GRACE_MS = 120000;
 const rooms = new Map(); // code -> {host, hostName, createdAt, guests: Map<ws, guest>, banned:Set, state, pending, seq, guestSeq}
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
@@ -122,8 +127,22 @@ wss.on('connection', (ws) => {
 
     if (m.t === 'create') {
       if (role) return;
-      code = newCode();
+      const wanted = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const reusable = /^[A-Z0-9]{6}$/.test(wanted) && !rooms.has(wanted);
+      code = reusable ? wanted : newCode();
       while (rooms.has(code)) code = newCode();
+      // A host that reconnects inside the grace window keeps its old code and its guests.
+      const existing = rooms.get(code);
+      if (existing && existing.hostGrace) {
+        clearTimeout(existing.hostGrace);
+        existing.hostGrace = null;
+        existing.host = ws;
+        existing.hostName = cleanName(m.name, existing.hostName || 'Host');
+        role = 'host';
+        send(ws, { t: 'room', code, state: existing.state });
+        broadcastRoster(existing);
+        return;
+      }
       const room = {
         host: ws,
         hostName: cleanName(m.name, 'Host'),
@@ -134,6 +153,7 @@ wss.on('connection', (ws) => {
         pending: new Map(),
         seq: 0,
         guestSeq: 0,
+        hostGrace: null,
       };
       rooms.set(code, room);
       role = 'host';
@@ -144,7 +164,11 @@ wss.on('connection', (ws) => {
 
     if (m.t === 'join') {
       const room = rooms.get(String(m.code || '').toUpperCase());
-      if (!room) { send(ws, { t: 'err', msg: 'room not found' }); return; }
+      if (!room) {
+        // Sentence case, and no invitation to retry a code that will never exist.
+        send(ws, { t: 'err', msg: "That room isn't active right now.", reason: 'not-found' });
+        return;
+      }
       if (role) return;
 
       const wanted = guestName(room, m.name);
@@ -234,9 +258,19 @@ wss.on('connection', (ws) => {
       if (payload === null) { deny('bad', 'That request had nothing in it.'); return; }
 
       lastRequestAt = now;
+      // One guest asking twice for the same thing while the host has not answered is one ask.
+      const duplicate = [...room.pending.entries()].find(([, entry]) =>
+        entry.ws === ws && entry.kind === kind && now - entry.at < DUPLICATE_WINDOW_MS &&
+        JSON.stringify(entry.payload?.title || '') === JSON.stringify(payload?.title || ''));
+      if (duplicate) {
+        send(ws, { t: 'req-result', id: duplicate[0], rid, ok: true, kind,
+          message: 'The host already has that request.' });
+        return;
+      }
       const id = `r${++room.seq}`;
-      room.pending.set(id, { ws, rid, kind, at: now });
-      send(room.host, { t: 'guest-req', id, code, kind, payload, at: now });
+      room.pending.set(id, { ws, rid, kind, at: now, payload });
+      const requester = room.guests.get(ws)?.name || undefined;
+      send(room.host, { t: 'guest-req', id, code, kind, name: requester, payload, at: now });
       return;
     }
 
@@ -263,10 +297,19 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (role === 'host' && code && rooms.has(code)) {
       const room = rooms.get(code);
-      const end = { t: 'state', playing: false, end: true, at: Date.now() };
-      for (const g of room.guests.keys()) send(g, end);
-      for (const [, guest] of room.guests) if (guest.timer) clearTimeout(guest.timer);
-      rooms.delete(code);
+      if (room.host !== ws) return;
+      // Keep the room for a grace window: a phone that loses its socket for a moment (tunnel,
+      // cell handoff, doze) must come back with the same code so the link people were given
+      // keeps working. Guests see "reconnecting" instead of an ended screening.
+      room.host = null;
+      for (const g of room.guests.keys()) send(g, { t: 'err', msg: 'The host is reconnecting.', reason: 'host-away' });
+      room.hostGrace = setTimeout(() => {
+        room.hostGrace = null;
+        const end = { t: 'state', playing: false, end: true, at: Date.now() };
+        for (const g of room.guests.keys()) send(g, end);
+        for (const [, guest] of room.guests) if (guest.timer) clearTimeout(guest.timer);
+        rooms.delete(code);
+      }, HOST_GRACE_MS);
     } else if (role === 'guest' && code && rooms.has(code)) {
       const room = rooms.get(code);
       const guest = room.guests.get(ws);

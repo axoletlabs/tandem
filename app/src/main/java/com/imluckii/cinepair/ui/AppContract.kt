@@ -2,27 +2,55 @@ package com.imluckii.cinepair.ui
 
 import androidx.media3.exoplayer.ExoPlayer
 import com.imluckii.cinepair.data.CatalogRail
+import com.imluckii.cinepair.data.ContinueItem
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.data.Episode
+import com.imluckii.cinepair.data.StorageBucket
 import com.imluckii.cinepair.data.StreamOption
 import com.imluckii.cinepair.engine.EngineMode
 import com.imluckii.cinepair.engine.EngineStatus
+import com.imluckii.cinepair.sync.GuestRequest
 import com.imluckii.cinepair.sync.RoomSession
 import com.imluckii.cinepair.update.UpdateState
 import kotlinx.coroutines.flow.StateFlow
 
 enum class AppTab { DISCOVER, SEARCH, PARTY, SETTINGS }
 
+/** The three shapes the one "Server" setting can take. */
+enum class EnginePreset { STREMIO_APP, BUILT_IN, CUSTOM }
+
 data class AppSettings(
     val name: String = "",
     val engineMode: EngineMode = EngineMode.STREMIO,
     val stremioUrl: String = "http://127.0.0.1:11470",
+    /** Last address typed under the Custom preset, so switching back restores it. */
+    val customStremioUrl: String = "",
     /** Host on this phone's Wi-Fi instead of the relay. Off by default: a code works anywhere. */
     val localRooms: Boolean = false,
     val relayUrl: String = "wss://stremio.imlucky.me/sync",
     /** True once the first-run Together name was set; the prompt cannot be skipped. */
     val namePrompted: Boolean = false,
-)
+    /**
+     * The Custom preset needs its own flag: its first address is the loopback default, so URL
+     * alone cannot tell "this phone's Stremio app" from "a custom server not typed yet".
+     */
+    val engineCustom: Boolean = false,
+) {
+    /**
+     * The presets are a view over the real engine fields, so a build that already stored a
+     * custom address keeps it without a migration.
+     */
+    val enginePreset: EnginePreset
+        get() = when {
+            engineMode == EngineMode.STANDALONE -> EnginePreset.BUILT_IN
+            engineCustom -> EnginePreset.CUSTOM
+            else -> EnginePreset.STREMIO_APP
+        }
+
+    companion object {
+        const val DEFAULT_STREMIO_URL = "http://127.0.0.1:11470"
+    }
+}
 
 data class PlaybackUi(
     val visible: Boolean = false,
@@ -37,6 +65,10 @@ data class PlaybackUi(
     val buffering: Boolean = false,
     val error: String? = null,
     val sourceLabel: String = "",
+    /** Series context, so the transport bar can offer next/previous episode. */
+    val seriesId: String? = null,
+    val season: Int = 0,
+    val episode: Int = 0,
 )
 
 data class PlayerTrack(val id: String, val label: String, val selected: Boolean)
@@ -57,6 +89,8 @@ data class UiState(
     val selectedEpisode: Episode? = null,
     /** Prefilled room code from an incoming universal link or QR scan. */
     val joinDraft: String = "",
+    /** A guest is browsing Search to send the host a title, so a tap asks instead of opening. */
+    val requestingTitle: Boolean = false,
     /** Increments on a Search-tab double tap; the screen focuses its field on change. */
     val searchFocus: Int = 0,
     val sourceSheet: Boolean = false,
@@ -68,6 +102,8 @@ data class UiState(
     /** True while the explicit Settings probe is running. */
     val engineChecking: Boolean = false,
     val engineAvailable: Boolean? = null,
+    /** Plain-language result of the last Test, shown under the Server setting. */
+    val engineTestMessage: String? = null,
     val settings: AppSettings = AppSettings(),
     val room: RoomSession = RoomSession(),
     val roomSheet: Boolean = false,
@@ -78,6 +114,13 @@ data class UiState(
     val audioTracks: List<PlayerTrack> = emptyList(),
     val subtitleTracks: List<PlayerTrack> = emptyList(),
     val update: UpdateState = UpdateState(),
+    /** Host-side nudge for the newest guest ask; the full tray lives on the Together tab. */
+    val requestToast: GuestRequest? = null,
+    val library: List<MediaItem> = emptyList(),
+    val watched: Set<String> = emptySet(),
+    val continueWatching: List<ContinueItem> = emptyList(),
+    val storage: List<StorageBucket> = emptyList(),
+    val storageTotal: Long = 0,
 )
 
 interface CinepairModel {
@@ -104,6 +147,8 @@ interface CinepairModel {
     fun retryPlayback()
     fun useBuiltInEngine()
     fun selectTrack(id: String)
+    fun nextEpisode()
+    fun previousEpisode()
     fun hostRoom()
     fun joinRoom(raw: String)
     fun handleJoinLink(raw: String)
@@ -112,10 +157,13 @@ interface CinepairModel {
     fun leaveRoom()
     fun request(kind: String)
     fun requestMovie(item: MediaItem)
+    fun requestTitle()
     fun resolve(id: String, accepted: Boolean)
+    fun dismissRequestToast()
     fun kick(id: String)
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
+    fun selectEnginePreset(preset: EnginePreset)
     fun saveProfileName(name: String)
     fun dismissProfilePrompt()
     fun probeEngine()
@@ -125,4 +173,9 @@ interface CinepairModel {
     fun downloadUpdate()
     fun installUpdate()
     fun dismissUpdate()
+    fun toggleLibrary(item: MediaItem)
+    fun toggleWatched(key: String)
+    fun openContinue(entry: ContinueItem)
+    fun refreshStorage()
+    fun clearStorage(bucketId: String)
 }

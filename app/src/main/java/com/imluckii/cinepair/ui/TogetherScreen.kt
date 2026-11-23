@@ -345,7 +345,7 @@ private fun LazyRoomColumn(model: CinepairModel, room: RoomSession, isHost: Bool
             Spacer(Modifier.height(18.dp))
             InsetGroup {
                 GroupRow(onClick = model::leaveRoom) {
-                    WpText("Leave room", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    WpText(if (isHost) "End room" else "Leave room", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 }
             }
             room.lastResult?.let { result ->
@@ -371,6 +371,28 @@ private fun RoomCodeGroup(
     isHost: Boolean,
     onShowQr: () -> Unit,
 ) {
+    if (!isHost) {
+        // A guest holds no invite: the code, the link and the QR are the host's to give out.
+        val host = room.participants.firstOrNull { it.id == "host" }?.name.orEmpty()
+        InsetGroup(header = "In the room") {
+            GroupRow(onClick = null) {
+                Column(Modifier.weight(1f)) {
+                    WpText(
+                        if (host.isNotBlank()) "You're watching with $host" else "You're in the room",
+                        WpType.Body,
+                        Wp.Label,
+                    )
+                    WpText(
+                        if (room.local) "Connected over this Wi-Fi" else "Connected over the relay",
+                        WpType.Micro,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val link = remember(room.code, room.local, room.hostAddress, room.port) {
@@ -397,14 +419,12 @@ private fun RoomCodeGroup(
             }
             IconBox(WpIcons.Share, "Share join link") { shareText(context, link) }
         }
-        if (isHost) {
-            GroupDivider()
-            GroupRow(onClick = onShowQr) {
-                Icon(WpIcons.Qr, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
-                Spacer(Modifier.width(12.dp))
-                WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.width(16.dp))
-            }
+        GroupDivider()
+        GroupRow(onClick = onShowQr) {
+            Icon(WpIcons.Qr, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
+            Spacer(Modifier.width(12.dp))
+            WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
+            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.width(16.dp))
         }
         if (room.local && room.hostAddress != null) {
             GroupDivider()
@@ -539,12 +559,11 @@ private fun RequestTrayGroup(model: CinepairModel, room: RoomSession) {
 @Composable
 private fun GuestRequestGroup(model: CinepairModel, room: RoomSession) {
     val pending = room.pendingRequest
+    val hasFilm = room.lastState?.let { it.title.isNotBlank() || it.infoHash.isNotBlank() } == true
+    val playing = room.lastState?.playing == true
     InsetGroup(
         header = "Requests",
-        footer = when {
-            pending != null -> "Waiting for the host to answer your request…"
-            else -> room.message?.takeIf { it.isNotBlank() }
-        },
+        footer = if (pending != null) "Waiting for the host to answer your request…" else null,
     ) {
         if (pending != null) {
             GroupRow(onClick = null) {
@@ -554,19 +573,34 @@ private fun GuestRequestGroup(model: CinepairModel, room: RoomSession) {
                     when (pending) {
                         "pause" -> "Waiting to pause"
                         "play" -> "Waiting to play"
+                        "movie" -> "Waiting for the host to look at your title"
                         else -> "Waiting for the host"
                     },
                     WpType.Body,
                     Wp.SecondaryLabel,
                 )
             }
-        } else {
-            GroupRow(onClick = { model.request("play") }) {
-                WpText("Ask to play", WpType.Body, Wp.Accent)
+            return@InsetGroup
+        }
+        // One action, named for what it will do right now: play when paused, pause when playing.
+        if (hasFilm) {
+            val askPause = playing
+            GroupRow(onClick = { model.request(if (askPause) "pause" else "play") }) {
+                WpText(if (askPause) "Ask to pause" else "Ask to play", WpType.Body, Wp.Accent)
             }
             GroupDivider()
-            GroupRow(onClick = { model.request("pause") }) {
-                WpText("Ask to pause", WpType.Body, Wp.Accent)
+        }
+        GroupRow(onClick = model::requestTitle) {
+            WpText("Request a title", WpType.Body, Wp.Accent)
+        }
+        if (!hasFilm) {
+            GroupRow(onClick = null) {
+                WpText(
+                    "The host has nothing playing yet. Pick a title and they can load it.",
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(vertical = 4.dp),
+                )
             }
         }
     }
@@ -600,18 +634,10 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             return@WpSheet
         }
         if (room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR) {
+            val retryable = room.phase == RoomPhase.ERROR && room.reason != "not-found" && room.reason != "full" && room.code.isNotBlank()
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 WpText(roomOutcomeTitle(room), WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
-                if (room.code.isNotBlank()) {
-                    WpText(
-                        "Room ${room.code}",
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 4.dp),
-                        letterSpacing = 1.sp,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 WpText(
                     roomOutcomeDetail(room),
                     WpType.Sub,
@@ -619,11 +645,18 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
-                if (room.phase == RoomPhase.ERROR && room.code.isNotBlank()) {
-                    PrimaryButton("Try again", onClick = model::retryJoin, modifier = Modifier.fillMaxWidth())
+                if (retryable) {
+                    PrimaryButton("Retry", onClick = model::retryJoin, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(10.dp))
                 }
-                PrimaryButton("Close room", onClick = model::leaveRoom, modifier = Modifier.fillMaxWidth())
+                PrimaryButton(
+                    "OK",
+                    onClick = {
+                        model.showRoom(false)
+                        model.leaveRoom()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.navigationBarsPadding().height(12.dp))
             }
             return@WpSheet
@@ -633,21 +666,32 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            WpText("Room code", WpType.Sub, Wp.SecondaryLabel)
-            WpText(room.code, WpType.RailTitle, Wp.Label, letterSpacing = 2.sp)
-            WpText(
-                if (room.local) "Share the link with someone on this Wi-Fi." else "Share the code with someone to join.",
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                Modifier.padding(top = 6.dp, bottom = 16.dp),
-                textAlign = TextAlign.Center,
-            )
-            Row {
-                IconActionPill(text = "Share", icon = WpIcons.Share, onClick = { shareText(context, link) })
-                Spacer(Modifier.width(12.dp))
-                CopyLinkPill(link)
+            if (room.role == RoomRole.HOST) {
+                WpText("Room code", WpType.Sub, Wp.SecondaryLabel)
+                WpText(room.code, WpType.RailTitle, Wp.Label, letterSpacing = 2.sp)
+                WpText(
+                    if (room.local) "Share the link with someone on this Wi-Fi." else "Share the code with someone to join.",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 6.dp, bottom = 16.dp),
+                    textAlign = TextAlign.Center,
+                )
+                Row {
+                    IconActionPill(text = "Share", icon = WpIcons.Share, onClick = { shareText(context, link) })
+                    Spacer(Modifier.width(12.dp))
+                    CopyLinkPill(link)
+                }
+                Spacer(Modifier.height(18.dp))
+            } else {
+                val host = room.participants.firstOrNull { it.id == "host" }?.name.orEmpty()
+                WpText(
+                    if (host.isNotBlank()) "You're watching with $host" else "You're in the room",
+                    WpType.Title,
+                    Wp.Label,
+                    Modifier.padding(top = 4.dp, bottom = 16.dp),
+                    textAlign = TextAlign.Center,
+                )
             }
-            Spacer(Modifier.height(18.dp))
             if (room.role == RoomRole.HOST && room.requests.isNotEmpty()) {
                 RequestTrayGroup(model, room)
                 Spacer(Modifier.height(18.dp))
@@ -657,10 +701,12 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
                 Spacer(Modifier.height(18.dp))
             }
             RosterGroup(model, room, room.role == RoomRole.HOST)
-            Spacer(Modifier.height(14.dp))
-            InsetGroup {
-                GroupRow(onClick = { showQr = true }) {
-                    WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            if (room.role == RoomRole.HOST) {
+                Spacer(Modifier.height(14.dp))
+                InsetGroup {
+                    GroupRow(onClick = { showQr = true }) {
+                        WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -671,7 +717,7 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             }
             Spacer(Modifier.navigationBarsPadding().height(20.dp))
         }
-        if (showQr) QrDialog(link = link, code = room.code, onDismiss = { showQr = false }, immersive = state.playback.visible)
+        if (showQr && room.role == RoomRole.HOST) QrDialog(link = link, code = room.code, onDismiss = { showQr = false }, immersive = state.playback.visible)
     }
 }
 
@@ -710,13 +756,13 @@ internal fun joinLinkFor(room: RoomSession): String =
 /** A failed join names what actually happened; "Connection interrupted" is the last resort. */
 private fun roomOutcomeTitle(room: RoomSession): String {
     val message = room.message.orEmpty().lowercase()
-    if (room.phase == RoomPhase.ENDED) {
-        return if (message.contains("removed") || message.contains("kicked")) "Removed from the room" else "Room ended"
-    }
+    val removed = message.contains("removed") || message.contains("kicked")
+    if (room.phase == RoomPhase.ENDED) return if (removed) "You were removed" else "The room ended"
     return when {
-        message.contains("not open") || message.contains("not found") -> "Room not found"
-        message.contains("removed") || message.contains("kicked") -> "Removed from the room"
-        message.contains("full") -> "Room is full"
+        room.reason == "not-found" || message.contains("isn't active") || message.contains("not open") || message.contains("not found") -> "Room isn't active"
+        removed -> "You were removed"
+        room.reason == "full" || message.contains("full") -> "Room is full"
+        room.reason == "host-away" || message.contains("reconnecting") -> "The host is reconnecting"
         message.contains("same wi-fi") || message.contains("could not stay connected") -> "Can't reach the host"
         message.contains("sync server") || message.contains("relay") -> "Can't reach the relay"
         else -> "Connection interrupted"
@@ -726,32 +772,38 @@ private fun roomOutcomeTitle(room: RoomSession): String {
 /** Plain-language follow-up under the outcome title; raw protocol text only as a last resort. */
 private fun roomOutcomeDetail(room: RoomSession): String {
     val message = room.message.orEmpty().lowercase()
+    val removed = message.contains("removed") || message.contains("kicked")
+    val code = room.code.ifBlank { "that room" }
     if (room.phase == RoomPhase.ENDED) {
-        return if (message.contains("removed") || message.contains("kicked")) {
+        return if (removed) {
             "The host removed you, so you can't rejoin this room."
         } else {
-            "The host ended the room."
+            "The host ended the screening."
         }
     }
     return when {
-        message.contains("not open") || message.contains("not found") -> "Check the code and try again."
-        message.contains("removed") || message.contains("kicked") -> "The host removed you from this room."
-        message.contains("full") -> "Ask the host to make room, then try again."
+        room.reason == "not-found" || message.contains("isn't active") || message.contains("not open") || message.contains("not found") ->
+            "Room $code isn't active right now. Ask the host for a new link."
+        removed -> "The host removed you from this room."
+        room.reason == "full" || message.contains("full") -> "The room already has eight guests. Ask the host to make room."
+        room.reason == "host-away" || message.contains("reconnecting") -> "The host is reconnecting. Try again in a moment."
         message.contains("same wi-fi") || message.contains("could not stay connected") ->
             "Make sure you're on the host's Wi-Fi and the room is still open."
         message.contains("sync server") || message.contains("relay") -> "Check your connection and try again."
         room.message.isNullOrBlank() -> "Check your connection and try again."
-        else -> room.message
+        else -> room.message ?: "Check your connection and try again."
     }
 }
 
-private fun requestLabel(request: GuestRequest): String =
-    when (request.kind) {
-        "movie" -> "Wants to play “${request.payload?.title ?: "a title"}”"
-        "pause" -> "Wants to pause"
-        "play" -> "Wants to control playback"
-        else -> "Wants something"
+internal fun requestLabel(request: GuestRequest): String {
+    val who = request.name.takeIf { it.isNotBlank() }?.let { "$it " } ?: "A guest "
+    return when (request.kind) {
+        "movie" -> "${who}wants to play “${request.payload?.title ?: "a title"}”"
+        "pause" -> "${who}wants to pause"
+        "play" -> "${who}wants to play"
+        else -> "${who}sent a request"
     }
+}
 
 private fun shareText(context: android.content.Context, text: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {

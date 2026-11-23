@@ -153,11 +153,12 @@ class WatchRoom(
         }
     }
 
-    /** Host through a relay WebSocket. The server is authoritative; reconnects make a new code. */
-    fun hostRelay(name: String, relayUrl: String) {
+    /** Host through a relay WebSocket. The server is authoritative for the code it hands out. */
+    fun hostRelay(name: String, relayUrl: String, preferredCode: String? = null) {
         if (closed) return
         stopCurrentRoom(resetSession = false)
-        _session.value = RoomSession(role = HOST, phase = CONNECTING, local = false, port = DEFAULT_PORT)
+        val reuse = preferredCode?.trim()?.uppercase()?.takeIf { RoomCode.isValid(it) }.orEmpty()
+        _session.value = RoomSession(role = HOST, phase = CONNECTING, local = false, port = DEFAULT_PORT, code = reuse)
         val rt = newRuntime(HOST, local = false, initialName = name.trim().take(24))
         val url = normalizeRelayUrl(relayUrl)
         if (url.isBlank()) {
@@ -214,10 +215,13 @@ class WatchRoom(
         }
     }
 
-    /** Guest: ask the host for pause/play, or for a film. */
+    /** Guest: ask the host for pause/play, or for a film. One ask at a time. */
     fun request(kind: String, payload: MovieRequest? = null) {
         val rt = runtime ?: return
-        if (rt.role != GUEST || rt.leaving) return
+        if (rt.role != GUEST || rt.leaving || kind.isBlank()) return
+        // Double taps and repeated asks while one is still pending would just stack up on the
+        // host's screen; the pending ask is the answer to every tap until it is resolved.
+        if (_session.value.pendingRequest != null) return
         val rid = "c${requestSeq.incrementAndGet()}"
         if (rt.wire?.send(RoomWire.request(rid, kind, payload)) == true) {
             patch(rt) { it.copy(pendingRequest = kind) }
@@ -347,7 +351,10 @@ class WatchRoom(
             rt.sawRoom = false
             fatal = null
             val end = relayAttempt(rt, relayUrl) {
-                RoomWire.create(rt.initialName.ifBlank { null })
+                // Reuse the code this host already published: guests keep the link they were
+                // given through a tunnel drop, a cell handoff or an app restart.
+                val reuse = _session.value.code.takeIf { it.isNotBlank() }
+                RoomWire.create(rt.initialName.ifBlank { null }, reuse)
             }
             if (rt.leaving || rt.finite || end.finite || !currentCoroutineContext().isActive) return
             if (end.fatal != null) fatal = end.fatal
@@ -370,28 +377,42 @@ class WatchRoom(
         val code = target.code.trim().uppercase()
         val host = target.host?.trim()
         var fatal: String? = null
+        // A link can carry a LAN hint for a host that is no longer on that network. Try the hint
+        // once; if the address is unreachable, fall back to the relay for the same code instead
+        // of dead-ending on "not found".
+        var useHint = !host.isNullOrBlank()
+        var relayTried = false
 
         while (currentCoroutineContext().isActive && !rt.leaving && !rt.finite) {
             patch(rt) { it.copy(phase = if (rt.retries == 0) CONNECTING else RECONNECTING) }
             rt.sawRoom = false
             fatal = null
 
-            val end = if (!host.isNullOrBlank()) {
-                tcpGuestAttempt(rt, host, target.port, code)
+            val end = if (useHint) {
+                tcpGuestAttempt(rt, host!!, target.port, code)
             } else {
+                relayTried = true
                 relayAttempt(rt, relayUrl) {
                     val name = rt.settledName.get().ifBlank { rt.initialName }
                     RoomWire.join(code, name.ifBlank { null })
                 }
             }
             if (rt.leaving || rt.finite || end.finite || !currentCoroutineContext().isActive) return
+            if (useHint && end.unreachable && !relayTried) {
+                // The hint is stale or the host is not on this Wi-Fi. Keep trying through the
+                // relay; the room code is authoritative there.
+                useHint = false
+                rt.retries = 0
+                patch(rt) { it.copy(local = false, hostAddress = null) }
+                continue
+            }
             // A dropped connection also drops the ask: never show "waiting" forever.
             patch(rt) { it.copy(pendingRequest = null) }
             if (end.fatal != null) fatal = end.fatal
             if (rt.sawRoom) rt.retries = 0
             rt.retries += 1
             if (rt.retries > MAX_RETRIES) {
-                val message = fatal ?: if (!host.isNullOrBlank()) {
+                val message = fatal ?: if (useHint) {
                     "Could not stay connected to $host:${target.port}. Check that both phones are " +
                         "on the same Wi-Fi and the host still has the room open."
                 } else {
@@ -468,7 +489,7 @@ class WatchRoom(
                 }
             }
         } catch (e: IOException) {
-            return AttemptEnd(finite = false, fatal = "Could not reach the host at $host:$port.")
+            return AttemptEnd(finite = false, fatal = "Could not reach the host at $host:$port.", unreachable = true)
         }
 
         if (rt.leaving) {
@@ -540,6 +561,7 @@ class WatchRoom(
                 phase = LIVE,
                 code = code.ifBlank { it.code },
                 message = null,
+                reason = null,
             )
         }
         if (rt.role == GUEST) {
@@ -586,9 +608,18 @@ class WatchRoom(
             kind = kind,
             payload = payload,
             at = frame.long("at") ?: System.currentTimeMillis(),
+            name = frame.string("name").orEmpty(),
         )
         patch(rt) { session ->
-            if (session.requests.any { it.id == id }) {
+            val duplicate = session.requests.any { existing ->
+                existing.id == id ||
+                    (
+                        existing.kind == request.kind &&
+                            existing.payload?.imdbId == request.payload?.imdbId &&
+                            System.currentTimeMillis() - existing.at < DUPLICATE_WINDOW_MS
+                        )
+            }
+            if (duplicate) {
                 session
             } else {
                 session.copy(requests = (listOf(request) + session.requests).take(MAX_TRAY))
@@ -617,7 +648,13 @@ class WatchRoom(
     private fun onError(rt: Runtime, frame: JsonObject) {
         rt.finite = true
         val fallback = if (rt.role == GUEST) "Could not join that room." else "Could not start the room."
-        patch(rt) { it.copy(phase = ERROR, message = frame.string("msg") ?: fallback) }
+        patch(rt) {
+            it.copy(
+                phase = ERROR,
+                message = frame.string("msg") ?: fallback,
+                reason = frame.string("reason"),
+            )
+        }
         rt.wire?.close()
     }
 
@@ -664,7 +701,7 @@ class WatchRoom(
         val sockets = Collections.synchronizedSet(mutableSetOf<Socket>())
     }
 
-    private data class AttemptEnd(val finite: Boolean, val fatal: String?)
+    private data class AttemptEnd(val finite: Boolean, val fatal: String?, val unreachable: Boolean = false)
 
     /** Mirrors `normalizeRelay` in the proven config: default to wss, trim trailing slashes. */
     private fun normalizeRelayUrl(raw: String): String {
@@ -689,6 +726,9 @@ class WatchRoom(
         private const val MAX_RETRIES = 3
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val MAX_TRAY = 12
+
+        /** An identical ask from the same guest inside this window is the same ask. */
+        private const val DUPLICATE_WINDOW_MS = 30_000L
 
         private const val RELAY_EXPLAINER =
             "Sessions over the internet need a relay. Add a relay address in Settings, or host " +

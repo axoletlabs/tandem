@@ -15,58 +15,74 @@ import coil3.request.SuccessResult
 import coil3.request.crossfade
 import com.imluckii.cinepair.BuildConfig
 import java.io.File
+import java.util.concurrent.TimeUnit
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /** One application-wide loader; explicit registration also survives release shrinking. */
 object PosterImageLoader {
+    /**
+     * Artwork is fetched through its own OkHttp client with a small dispatcher: at most three
+     * images in flight (two per host), so a rail of posters can never starve catalog or player
+     * requests, and the phone is not decoding a dozen bitmaps at once.
+     */
     @OptIn(ExperimentalCoilApi::class)
     fun create(
         context: Context,
         client: OkHttpClient,
         cacheDirectory: File = File(context.cacheDir, "image_cache"),
-    ): ImageLoader = ImageLoader.Builder(context.applicationContext)
-        .components {
-            // Coil owns the encoded-image disk cache. Share OkHttp's connection pool,
-            // dispatcher and TLS configuration without adding a second HTTP disk cache.
-            add(
-                OkHttpNetworkFetcherFactory(
-                    callFactory = {
-                        client.newBuilder()
-                            .cache(null)
-                            .addInterceptor(ImageHeadersInterceptor())
-                            .addInterceptor(ImageRetryInterceptor())
-                            .build()
-                    },
-                    // VPNs and some OEM network stacks can report no active internet network
-                    // even when HTTPS works. Let the same HTTP stack as the catalog try the
-                    // request; do not turn that hint into Coil's cache-only 504 response.
-                    connectivityChecker = { ConnectivityChecker.ONLINE },
-                ),
-            )
+    ): ImageLoader {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 3
+            maxRequestsPerHost = 2
         }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.20).build() }
-        .diskCache {
-            DiskCache.Builder()
-                .directory(cacheDirectory.toOkioPath())
-                .maxSizeBytes(192L * 1024 * 1024)
-                .build()
-        }
-        // Coil skips this transition for decoded memory-cache hits.
-        .crossfade(180)
-        .eventListener(object : EventListener() {
-            override fun onSuccess(request: ImageRequest, result: SuccessResult) {
-                ImageDiagnostics.succeeded()
-                if (BuildConfig.DEBUG) Log.d(TAG, "Artwork loaded from ${result.dataSource}")
+        val imageClient = client.newBuilder()
+            .cache(null)
+            .dispatcher(dispatcher)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor(ImageHeadersInterceptor())
+            .addInterceptor(ImageRetryInterceptor())
+            .build()
+        return ImageLoader.Builder(context.applicationContext)
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { imageClient },
+                        // VPNs and some OEM network stacks can report no active internet network
+                        // even when HTTPS works. Let the same HTTP stack as the catalog try the
+                        // request; do not turn that hint into Coil's cache-only 504 response.
+                        connectivityChecker = { ConnectivityChecker.ONLINE },
+                    ),
+                )
             }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.20).build() }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDirectory.toOkioPath())
+                    // LRU, hard cap: artwork can never grow into the multi-gigabyte range.
+                    .maxSizeBytes(250L * 1024 * 1024)
+                    .build()
+            }
+            // Coil skips this transition for decoded memory-cache hits.
+            .crossfade(180)
+            .eventListener(object : EventListener() {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    ImageDiagnostics.succeeded()
+                    if (BuildConfig.DEBUG) Log.d(TAG, "Artwork loaded from ${result.dataSource}")
+                }
 
-            override fun onError(request: ImageRequest, result: ErrorResult) {
-                val error = result.throwable
-                ImageDiagnostics.failed(request.data.toString(), error.javaClass.simpleName)
-                Log.w(TAG, "Artwork could not load (${error.javaClass.simpleName}) ${request.data}", error)
-            }
-        })
-        .build()
+                override fun onError(request: ImageRequest, result: ErrorResult) {
+                    val error = result.throwable
+                    // coil3's HttpException carries the status code in its message.
+                    ImageDiagnostics.failed(request.data.toString(), error.message ?: error.javaClass.simpleName)
+                    Log.w(TAG, "Artwork could not load (${error.javaClass.simpleName}) ${request.data}", error)
+                }
+            })
+            .build()
+    }
 
     private const val TAG = "CinepairImages"
 }

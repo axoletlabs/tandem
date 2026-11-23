@@ -2,13 +2,13 @@
 
 Native Android watch-together app: Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
 
-Application ID: `com.imluckii.cinepair` (installs alongside both earlier apps). Android 8.0 or later. ARM64, ARMv7 and x86_64 native torrent libraries are included.
+Application ID: `com.imluckii.cinepair` (installs alongside both earlier apps). Android 8.0 or later. The release ships ARM64 and ARMv7 splits; each carries the native torrent engine it needs.
 
 ## Install
 
 The signed rolling build is published at:
 
-- https://stremio.imlucky.me/apk/watchparty-native.apk
+- https://cinepair.axolet.com/apk/watchparty-native.apk (the previous host, https://stremio.imlucky.me/apk/watchparty-native.apk, keeps serving)
 - Private GitHub release: https://github.com/imluckii/cinepair/releases/tag/android-latest
 
 ## Watching
@@ -17,7 +17,7 @@ Browse the real Cinemeta movie/series catalogs, search, open details and choose 
 
 Artwork uses a shared Coil/OkHttp loader with memory and disk caching, a short fade for new images, and a visible fallback if the image host cannot be reached. Temporary connection/CDN failures get one extra attempt. [Poster investigation and cache checks](docs/POSTER_FIX.md) document the Android 16 report and verification across every Discover rail.
 
-Media3 provides native video playback, audio focus, seeking and available audio/subtitle tracks. Back minimizes playback to a now-playing row so browsing and room requests remain available. Its close action stops playback. Android picture-in-picture is supported while playing. Playback uses a media session and notification.
+Media3 provides native video playback, audio focus, seeking and available audio/subtitle tracks. Closing the player stops playback; there is no mini-player. Android picture-in-picture is available only while a film is actually playing on the player screen — swiping home from anywhere else leaves the app normally. Playback uses a media session and notification.
 
 ### Streaming engines
 
@@ -31,14 +31,14 @@ There is no automatic remote streaming server fallback. The engine and room rela
 
 Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only Cinepair. Rooms host over the relay by default, so a six-character code works from any network.
 
-- **Over the internet**: the WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `cinepair://join/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
+- **Over the internet**: the WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `https://cinepair.axolet.com/j/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
 - **On this Wi-Fi** (opt-in in Settings): the host phone runs the room coordinator on TCP 8987. Guests scan `cinepair://<host-ip>:8987/<CODE>`, and the room is labeled “Same Wi-Fi only”. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
 
 The host's state is broadcast every two seconds and immediately after playback controls. Guests follow play/pause and seek when the clock differs by more than two seconds. Source changes propagate to guests. The room includes a roster, kick controls and a request tray for play, pause and film changes. Closing the host ends the room. See [sync protocol](docs/SYNC.md); the relay source is preserved in `backend/server.mjs`.
 
 ## Full-app updates
 
-This Kotlin app updates by installing a complete signed APK. It checks `https://stremio.imlucky.me/apk/latest.json` on startup and when Settings is refreshed. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
+This Kotlin app updates by installing a complete signed APK. It checks `https://cinepair.axolet.com/apk/latest.json` on startup and when Settings is refreshed, falling back to the previous host. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
 
 The first installation attempt may open Android's “Allow from this source” permission for Cinepair. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
 
@@ -46,13 +46,17 @@ The manifest has this format:
 
 ```json
 {
-  "versionCode": 101,
-  "versionName": "0.1.1",
-  "url": "https://stremio.imlucky.me/apk/watchparty-native-101.apk",
+  "versionCode": 3002,
+  "versionName": "0.1.7",
+  "url": "https://cinepair.axolet.com/apk/watchparty-native-3002.apk",
   "sha256": "64 lowercase hexadecimal characters",
-  "changelog": "Release notes"
+  "changelog": "Release notes",
+  "urlArmv7": "https://cinepair.axolet.com/apk/watchparty-native-3002-armv7.apk",
+  "sha256Armv7": "64 lowercase hexadecimal characters"
 }
 ```
+
+The arm64 split is the primary `url`; `urlArmv7` is used on 32-bit ARM phones when present.
 
 The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `watchparty-native.apk` and the private rolling GitHub release. The server needs no third-party updater service.
 

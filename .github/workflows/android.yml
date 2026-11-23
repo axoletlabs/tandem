@@ -41,12 +41,14 @@ jobs:
           "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0'
       - name: Lint, unit tests, release APK
         run: |
-          # GitHub expressions have no arithmetic; the version math lives in the shell.
-          # versionCode must only ever increase; the name comes from the CHANGELOG heading so
-          # the manifest, the APK and the release notes never disagree.
-          VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          VERSION_NAME="$(head -1 CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          VERSION_NAME="${VERSION_NAME:-0.1.${GITHUB_RUN_NUMBER}}"
+          # version.properties is the only version source. versionCode only ever moves by one
+          # per published release; deriving it from run numbers made it jump by hundreds.
+          VERSION_CODE="$(sed -n 's/^versionCode=//p' version.properties | tr -d '[:space:]')"
+          VERSION_NAME="$(sed -n 's/^versionName=//p' version.properties | tr -d '[:space:]')"
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "version.properties is missing versionCode or versionName" >&2
+            exit 1
+          fi
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           ./gradlew lintRelease testReleaseUnitTest assembleRelease --no-daemon --stacktrace \
@@ -54,25 +56,41 @@ jobs:
             -PcinepairVersionName="$VERSION_NAME"
       - name: Verify the signing key
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(command -v apksigner || true)"
           if [ -z "$APKSIGNER" ]; then
             APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
           fi
           echo "apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
-          DIGEST="$(grep -i 'certificate SHA-256 digest' /tmp/certs.txt | head -1 | awk '{print $NF}' \
-            | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          echo "digest: $DIGEST"
-          if [ "$DIGEST" != "$CINEPAIR_CERT_SHA256" ]; then
-            echo "release APK signed by '$DIGEST', expected $CINEPAIR_CERT_SHA256" >&2
-            exit 1
-          fi
+          # One APK per ABI split; both must carry the release certificate.
+          for APK in app/build/outputs/apk/release/app-arm64-v8a-release.apk \
+                     app/build/outputs/apk/release/app-armeabi-v7a-release.apk; do
+            "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+            DIGEST="$(grep -i 'certificate SHA-256 digest' /tmp/certs.txt | head -1 | awk '{print $NF}' \
+              | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            echo "$APK digest: $DIGEST"
+            if [ "$DIGEST" != "$CINEPAIR_CERT_SHA256" ]; then
+              echo "$APK signed by '$DIGEST', expected $CINEPAIR_CERT_SHA256" >&2
+              exit 1
+            fi
+          done
       - name: Prepare APK and update manifest
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/watchparty-native.apk
+          OUT=app/build/outputs/apk/release
+          # The manifest's primary URL stays the plain name (arm64); the 32-bit split rides
+          # alongside it so a phone that cannot run arm64 still updates.
+          cp "$OUT/app-arm64-v8a-release.apk" out/watchparty-native.apk
+          cp "$OUT/app-armeabi-v7a-release.apk" out/watchparty-native-armv7.apk
+          # Move the download host with the domain: use cinepair.axolet.com once it actually
+          # serves the updater, so this release can never hand phones a URL that does not answer.
+          APK_BASE="https://cinepair.axolet.com/apk"
+          if ! curl -fsS --max-time 8 "$APK_BASE/latest.json" >/dev/null 2>&1; then
+            APK_BASE="https://stremio.imlucky.me/apk"
+          fi
+          echo "apk base: $APK_BASE"
           python3 scripts/create-update-manifest.py out/watchparty-native.apk \
+            --alt-apk out/watchparty-native-armv7.apk \
+            --base-url "$APK_BASE" \
             --version-code "$VERSION_CODE" \
             --version-name "$VERSION_NAME" \
             --changelog CHANGELOG.md --output out/latest.json
@@ -81,6 +99,7 @@ jobs:
           name: cinepair-apk
           path: |
             out/watchparty-native.apk
+            out/watchparty-native-armv7.apk
             out/latest.json
             app/build/reports/
           if-no-files-found: error
@@ -92,7 +111,7 @@ jobs:
           if ! gh release view android-latest >/dev/null 2>&1; then
             gh release create android-latest --title 'Cinepair Android' --notes-file CHANGELOG.md --prerelease
           fi
-          gh release upload android-latest out/watchparty-native.apk out/latest.json --clobber
+          gh release upload android-latest out/watchparty-native.apk out/watchparty-native-armv7.apk out/latest.json --clobber
           gh release edit android-latest --notes-file CHANGELOG.md
       - name: Publish APK and manifest to the updater endpoint
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -108,5 +127,5 @@ jobs:
           chmod 600 ~/.ssh/watchparty_native ~/.ssh/known_hosts
           # The server receiver still names the upload after the old product; the bytes and the
           # manifest URL scheme are what matter and changing either needs a server redeploy.
-          tar -C out -cf out/publish.tar watchparty-native.apk latest.json
+          tar -C out -cf out/publish.tar watchparty-native.apk watchparty-native-armv7.apk latest.json
           ssh -i ~/.ssh/watchparty_native -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" publish < out/publish.tar

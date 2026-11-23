@@ -42,12 +42,17 @@
                 <data android:scheme="cinepair" />
                 <data android:scheme="wp" />
             </intent-filter>
-            <!-- The real share link: https://cinepair.imlucky.me/j/CODE. Verified with the
-                 assetlinks.json published on that domain, so a tap opens Cinepair directly. -->
+            <!-- The real share link: https://cinepair.axolet.com/j/CODE. Verified with the
+                 assetlinks.json published on that domain, so a tap opens Cinepair directly.
+                 The old host stays claimed for links shared before the move. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="cinepair.axolet.com"
+                    android:pathPrefix="/j/" />
                 <data
                     android:scheme="https"
                     android:host="cinepair.imlucky.me"

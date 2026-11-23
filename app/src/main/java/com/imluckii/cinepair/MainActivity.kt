@@ -40,6 +40,22 @@ class MainActivity : ComponentActivity() {
     /** Mirrors the last requested immersive state so it can be re-applied after focus loss. */
     private var immersive = false
 
+    /**
+     * PiP exists for one situation only: a film is playing on the Player screen. Browsing,
+     * the detail page, a paused player and a closed player must never put the app in PiP.
+     */
+    private fun pipEligible(): Boolean {
+        val playback = model.state.value.playback
+        return playback.visible && playback.expanded && !playback.ended && playback.error == null &&
+            model.player.isPlaying && !isFinishing
+    }
+
+    private val playingListener = object : android.media3.common.Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updatePipParams()
+        }
+    }
+
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -73,6 +89,7 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        model.player.addListener(playingListener)
         lifecycleScope.launch {
             model.state.map { it.playback.visible }.distinctUntilChanged().collect { visible ->
                 if (!inPip.value) {
@@ -80,7 +97,8 @@ class MainActivity : ComponentActivity() {
                 }
                 immersive = visible
                 setPlayerImmersive(visible)
-                if (visible) updatePipParams()
+                // Closing the player or leaving it must also take PiP away, not just opening it.
+                updatePipParams()
             }
         }
         // A sheet is its own window, and Android can hand the bars back when it opens. Hide them
@@ -111,18 +129,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.onResume()
-        if (model.state.value.playback.visible) updatePipParams()
+        updatePipParams()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
+        runCatching { model.player.removeListener(playingListener) }
         super.onDestroy()
     }
 
-    /** Home (or a task switch) while a film plays goes straight into a correctly shaped PiP. */
+    /** Home (or a task switch) enters PiP only from the Player screen while the film plays. */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (model.state.value.playback.visible && model.player.playWhenReady && !isFinishing) {
+        if (pipEligible()) {
             runCatching { enterPictureInPictureMode(buildPipParams()) }
         }
     }
@@ -162,12 +181,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Rebuild the PiP shape and its play/pause action from the live player state. */
+    /**
+     * Rebuild the PiP shape and its controls from the live player state. When PiP is not
+     * allowed, the activity pushes a no-op parameter set so Android neither offers nor
+     * auto-enters PiP; this is what makes the entry points above the only ones.
+     */
     private fun updatePipParams() {
-        if (model.state.value.playback.visible) runCatching { setPictureInPictureParams(buildPipParams()) }
+        runCatching { setPictureInPictureParams(buildPipParams()) }
     }
 
     private fun buildPipParams(): PictureInPictureParams {
+        val eligible = pipEligible()
+        val builder = PictureInPictureParams.Builder()
+        if (!eligible) {
+            // No actions, no auto-enter: PiP stays off until a film is actually playing again.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(false)
+                builder.setSeamlessResizeEnabled(false)
+            }
+            return builder.build()
+        }
         val video = model.player.videoSize
         val ratio = if (video.width > 0 && video.height > 0) {
             Rational(video.width, video.height)
@@ -190,7 +223,7 @@ class MainActivity : ComponentActivity() {
             "Close",
             pipPendingIntent(ACTION_PIP_CLOSE, 2),
         )
-        val builder = PictureInPictureParams.Builder()
+        builder
             .setAspectRatio(ratio)
             .setActions(listOf(toggle, close))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

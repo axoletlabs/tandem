@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -17,8 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,7 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.BuildConfig
-import com.imluckii.cinepair.engine.EngineMode
+import com.imluckii.cinepair.data.StorageAudit
 import com.imluckii.cinepair.images.ImageDiagnostics
 import com.imluckii.cinepair.update.UpdatePhase
 
@@ -39,6 +44,10 @@ fun SettingsScreen(model: CinepairModel, state: UiState) {
 @Composable
 private fun SettingsContent(model: CinepairModel, state: UiState) {
     val settings = state.settings
+    var storageOpen by remember { mutableStateOf(false) }
+    // Sizes are on disk: measure them off the main thread whenever this screen opens.
+    LaunchedEffect(Unit) { model.refreshStorage() }
+
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -52,35 +61,41 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
 
         item {
             InsetGroup(
-                header = "Playback engine",
-                footer = "The Stremio engine borrows the Stremio app already on this phone: " +
-                    "it starts in seconds, but needs Stremio installed and running. The built-in " +
-                    "engine handles the torrent itself, so it works without Stremio — slower to " +
-                    "start and heavier on battery.",
+                header = "Server",
+                footer = state.engineTestMessage ?: "The server turns a torrent into a video stream. " +
+                    "This phone's Stremio app starts fastest; the built-in engine needs nothing else " +
+                    "installed but is slower to start.",
             ) {
                 RadioRow(
-                    title = "Stremio engine",
-                    subline = "Shares the Stremio app's downloader. Fastest start, needs Stremio.",
-                    selected = settings.engineMode == EngineMode.STREMIO,
-                    onClick = { model.updateSettings(settings.copy(engineMode = EngineMode.STREMIO)) },
+                    title = "This phone's Stremio app",
+                    subline = "Borrows Stremio's downloader. Fastest start; needs Stremio installed.",
+                    selected = settings.enginePreset == EnginePreset.STREMIO_APP,
+                    onClick = { model.selectEnginePreset(EnginePreset.STREMIO_APP) },
                 )
                 GroupDivider()
                 RadioRow(
                     title = "Built-in engine",
-                    subline = "Downloads inside Cinepair. No Stremio needed, slower to start.",
-                    selected = settings.engineMode == EngineMode.STANDALONE,
-                    onClick = { model.updateSettings(settings.copy(engineMode = EngineMode.STANDALONE)) },
+                    subline = "Cinepair downloads the torrent itself. No Stremio needed.",
+                    selected = settings.enginePreset == EnginePreset.BUILT_IN,
+                    onClick = { model.selectEnginePreset(EnginePreset.BUILT_IN) },
                 )
-                if (settings.engineMode == EngineMode.STREMIO) {
+                GroupDivider()
+                RadioRow(
+                    title = "Custom URL",
+                    subline = "A Stremio server running elsewhere on your network.",
+                    selected = settings.enginePreset == EnginePreset.CUSTOM,
+                    onClick = { model.selectEnginePreset(EnginePreset.CUSTOM) },
+                )
+                if (settings.enginePreset == EnginePreset.CUSTOM) {
                     GroupDivider()
                     GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
-                        WpText("Server URL", WpType.Body, Wp.Label)
+                        WpText("Address", WpType.Body, Wp.Label)
                         Spacer(Modifier.width(16.dp))
                         CommitTextField(
                             value = settings.stremioUrl,
                             onCommit = { model.updateSettings(settings.copy(stremioUrl = it.trim())) },
                             modifier = Modifier.weight(1f),
-                            placeholder = "http://127.0.0.1:11470",
+                            placeholder = "http://192.168.1.10:11470",
                             style = WpType.Sub,
                             keyboardType = KeyboardType.Uri,
                             alignment = TextAlign.End,
@@ -90,10 +105,10 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                 }
                 GroupDivider()
                 GroupRow(onClick = model::probeEngine) {
-                    WpText("Check connection", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                    WpText("Test", WpType.Body, Wp.Accent, Modifier.weight(1f))
                     EngineAvailabilityLabel(state)
                 }
-                if (settings.engineMode == EngineMode.STREMIO) {
+                if (settings.enginePreset == EnginePreset.STREMIO_APP) {
                     GroupDivider()
                     GroupRow(onClick = model::openStremio) {
                         WpText("Open Stremio", WpType.Body, Wp.Label, Modifier.weight(1f))
@@ -147,6 +162,28 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
 
         item {
             InsetGroup(
+                header = "Storage",
+                footer = "Artwork and catalogs rebuild themselves. Torrent pieces are deleted as soon as playback ends.",
+            ) {
+                GroupRow(onClick = { storageOpen = true }) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("Storage used", WpType.Body, Wp.Label)
+                        val total = state.storageTotal
+                        WpText(
+                            if (state.storage.isEmpty()) "Measuring…" else StorageAudit.format(total),
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            InsetGroup(
                 header = "Updates",
                 footer = "Artwork shows how many posters and stills loaded this session; if it stays at 0, the image CDN is unreachable on this network.",
             ) {
@@ -157,77 +194,181 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                     WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
                 }
                 GroupDivider()
-                GroupRow(onClick = model::checkForUpdates) {
-                    WpText("Check for updates", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                    if (state.update.phase == UpdatePhase.CHECKING) {
-                        Spinner(size = 18.dp)
-                    } else {
-                        val trailing = when (state.update.phase) {
-                            UpdatePhase.UP_TO_DATE -> "Up to date"
-                            UpdatePhase.READY -> "Ready to install"
-                            UpdatePhase.ERROR -> "Failed"
-                            UpdatePhase.DOWNLOADING -> "Downloading"
-                            UpdatePhase.AVAILABLE -> "Available"
-                            else -> null
-                        }
-                        if (trailing != null) {
-                            WpText(
-                                trailing,
-                                WpType.Sub,
-                                if (state.update.phase == UpdatePhase.ERROR) Wp.Red else Wp.SecondaryLabel,
-                            )
-                        }
-                    }
-                }
-                state.update.error?.takeIf { state.update.phase == UpdatePhase.ERROR }?.let { error ->
-                    GroupDivider()
-                    GroupRow(onClick = null) {
-                        WpText(error, WpType.Sub, Wp.Red, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                state.update.available?.let { manifest ->
-                    if (state.update.phase == UpdatePhase.AVAILABLE || state.update.phase == UpdatePhase.READY) {
-                        GroupDivider()
-                        GroupRow(onClick = null) {
-                            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                                WpText(
-                                    "Cinepair ${manifest.versionName}",
-                                    WpType.Body,
-                                    Wp.Label,
-                                )
-                                val notes = updateNotes(manifest.versionName, manifest.changelog)
-                                if (notes.isNotBlank()) {
-                                    WpText(
-                                        notes,
-                                        WpType.Sub,
-                                        Wp.SecondaryLabel,
-                                        Modifier.padding(top = 2.dp),
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (state.update.phase == UpdatePhase.DOWNLOADING) {
-                                    Spacer(Modifier.height(8.dp))
-                                    UpdateProgressLine(state.update.progress)
-                                } else {
-                                    WpText(
-                                        if (state.update.phase == UpdatePhase.READY) "Install update" else "Download update",
-                                        WpType.SubMedium,
-                                        Wp.Accent,
-                                        Modifier
-                                            .padding(top = 6.dp)
-                                            .clickableNoRipple {
-                                                if (state.update.phase == UpdatePhase.READY) model.installUpdate() else model.downloadUpdate()
-                                            },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                UpdateRows(model, state)
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
+}
+
+/** Update controls: progress while it runs, the reason and a retry when it stops. */
+@Composable
+private fun UpdateRows(model: CinepairModel, state: UiState) {
+    val update = state.update
+    GroupRow(onClick = model::checkForUpdates) {
+        WpText("Check for updates", WpType.Body, Wp.Accent, Modifier.weight(1f))
+        when (update.phase) {
+            UpdatePhase.CHECKING -> Spinner(size = 18.dp)
+            UpdatePhase.DOWNLOADING -> WpText(
+                "Downloading ${(update.progress * 100).toInt()}%",
+                WpType.Sub,
+                Wp.SecondaryLabel,
+            )
+            UpdatePhase.VERIFYING -> WpText("Verifying…", WpType.Sub, Wp.SecondaryLabel)
+            UpdatePhase.INSTALLING -> WpText("Installing…", WpType.Sub, Wp.SecondaryLabel)
+            UpdatePhase.UP_TO_DATE -> WpText("Up to date", WpType.Sub, Wp.SecondaryLabel)
+            UpdatePhase.READY -> WpText("Ready to install", WpType.Sub, Wp.Accent)
+            UpdatePhase.AVAILABLE -> WpText("Available", WpType.Sub, Wp.Accent)
+            UpdatePhase.ERROR -> WpText("Failed", WpType.Sub, Wp.Red)
+            UpdatePhase.IDLE -> Unit
+        }
+    }
+    if (update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING) {
+        GroupDivider()
+        GroupRow(onClick = null) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                UpdateProgressLine(update.progress)
+                WpText(
+                    if (update.phase == UpdatePhase.VERIFYING) "Checking the download…" else "${(update.progress * 100).toInt()}% downloaded",
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+    update.error?.takeIf { update.phase == UpdatePhase.ERROR }?.let { error ->
+        GroupDivider()
+        GroupRow(onClick = null) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                WpText(error, WpType.Sub, Wp.Red, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                WpText(
+                    "Try again",
+                    WpType.SubMedium,
+                    Wp.Accent,
+                    Modifier
+                        .padding(top = 6.dp)
+                        .heightIn(min = 32.dp)
+                        .clickableNoRipple(model::downloadUpdate),
+                )
+            }
+        }
+    }
+    update.available?.let { manifest ->
+        if (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY ||
+            update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING ||
+            update.phase == UpdatePhase.INSTALLING
+        ) {
+            GroupDivider()
+            GroupRow(onClick = null) {
+                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                    WpText("What's new in ${manifest.versionName}", WpType.Body, Wp.Label)
+                    val notes = updateNotes(manifest.versionName, manifest.changelog)
+                    if (notes.isNotBlank()) {
+                        WpText(
+                            notes,
+                            WpType.Sub,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    when (update.phase) {
+                        UpdatePhase.AVAILABLE -> WpText(
+                            "Download update",
+                            WpType.SubMedium,
+                            Wp.Accent,
+                            Modifier
+                                .padding(top = 8.dp)
+                                .heightIn(min = 32.dp)
+                                .clickableNoRipple(model::downloadUpdate),
+                        )
+                        UpdatePhase.READY -> WpText(
+                            "Install update",
+                            WpType.SubMedium,
+                            Wp.Accent,
+                            Modifier
+                                .padding(top = 8.dp)
+                                .heightIn(min = 32.dp)
+                                .clickableNoRipple(model::installUpdate),
+                        )
+                        UpdatePhase.INSTALLING -> WpText(
+                            "Finish in the Android installer.",
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 6.dp),
+                        )
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every cache the app owns, with its own Clear: the split is the diagnosis. */
+@Composable
+private fun StorageSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
+    WpSheet(onDismiss = onDismiss) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            WpText("Storage", WpType.Title, Wp.Label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(WpMetrics.MinTouch)
+                    .clickableNoRipple(onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Done", WpType.SubMedium, Wp.Accent)
+            }
+        }
+        WpText(
+            "${StorageAudit.format(state.storageTotal)} used",
+            WpType.Sub,
+            Wp.SecondaryLabel,
+            Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(12.dp))
+        InsetGroup {
+            val buckets = state.storage
+            if (buckets.isEmpty()) {
+                GroupRow(onClick = null) {
+                    WpText("Measuring…", WpType.Body, Wp.SecondaryLabel)
+                }
+            }
+            buckets.forEachIndexed { index, bucket ->
+                if (index > 0) GroupDivider()
+                GroupRow(onClick = null) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText(bucket.label, WpType.Body, Wp.Label)
+                        WpText(bucket.detail, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
+                    }
+                    WpText(StorageAudit.format(bucket.bytes), WpType.Sub, Wp.SecondaryLabel)
+                    if (bucket.bytes > 0) {
+                        Spacer(Modifier.width(14.dp))
+                        WpText(
+                            "Clear",
+                            WpType.SubMedium,
+                            Wp.Accent,
+                            Modifier
+                                .heightIn(min = WpMetrics.MinTouch)
+                                .clickableNoRipple { model.clearStorage(bucket.id) },
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        WpText(
+            "Clearing artwork or catalogs only means fetching them again. Clearing torrent downloads stops nothing that is playing.",
+            WpType.Micro,
+            Wp.SecondaryLabel,
+            Modifier.padding(horizontal = 16.dp),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.navigationBarsPadding().height(16.dp))
     }
 }
 
@@ -270,9 +411,9 @@ private fun EngineAvailabilityLabel(state: UiState) {
             Spacer(Modifier.width(8.dp))
             WpText("Checking…", WpType.Sub, Wp.SecondaryLabel)
         }
-        state.engineAvailable == true -> WpText("Available", WpType.Sub, Wp.SecondaryLabel)
-        state.engineAvailable == false -> WpText("Not available", WpType.Sub, Wp.Red)
-        else -> WpText("Not checked", WpType.Sub, Wp.SecondaryLabel)
+        state.engineAvailable == true -> WpText("Working", WpType.Sub, Wp.Accent)
+        state.engineAvailable == false -> WpText("No answer", WpType.Sub, Wp.Red)
+        else -> WpText("Not tested", WpType.Sub, Wp.SecondaryLabel)
     }
 }
 

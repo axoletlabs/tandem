@@ -49,9 +49,15 @@ internal object RoomWire {
 
     fun pong(): JsonObject = buildJsonObject { put("t", "pong") }
 
-    fun create(name: String?): JsonObject = buildJsonObject {
+    /**
+     * Open a room. [code] asks the relay to reuse a code the host already published, which keeps
+     * shared links working across a socket drop or a process restart. The server answers with the
+     * code it actually assigned, so a taken code simply becomes a new room.
+     */
+    fun create(name: String?, code: String? = null): JsonObject = buildJsonObject {
         put("t", "create")
         if (!name.isNullOrBlank()) put("name", name)
+        if (!code.isNullOrBlank()) put("code", code.uppercase())
     }
 
     fun join(code: String, name: String?): JsonObject = buildJsonObject {

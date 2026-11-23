@@ -33,6 +33,8 @@ data class GuestRequest(
     val kind: String,
     val payload: MovieRequest? = null,
     val at: Long = 0,
+    /** Who asked; the host toast names them. */
+    val name: String = "",
 )
 
 /** What came back for a request this guest sent (`rid` is the client's own tag). */
@@ -74,6 +76,8 @@ data class RoomSession(
     /** Kind of the guest ask that is still waiting for the host's answer. */
     val pendingRequest: String? = null,
     val message: String? = null,
+    /** Machine reason from the server, e.g. `not-found`, `full`, `host-away`. */
+    val reason: String? = null,
 )
 
 /**

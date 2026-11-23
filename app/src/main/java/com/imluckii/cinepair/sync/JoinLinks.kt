@@ -6,20 +6,25 @@ import java.net.URLDecoder
  * The payload that travels in the host's QR code, the share sheet and the universal link.
  *
  * The share link is a real HTTPS link so it renders as one in chats:
- *  - relay room: `https://cinepair.imlucky.me/j/ABC123`
- *  - LAN room:   `https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987`
+ *  - relay room: `https://cinepair.axolet.com/j/ABC123`
+ *  - LAN room:   `https://cinepair.axolet.com/j/ABC123?h=192.168.1.20:8987`
  *
- * The custom scheme is kept as a LAN fallback and still parses:
- * `cinepair://192.168.1.20:8987/ABC123` and `cinepair://join/ABC123`. Parsing also accepts a
- * bare six-character room code (relay) and the share-text form `192.168.1.20:8987 ABC123`.
+ * The old `cinepair.imlucky.me` host keeps parsing (and the manifest still claims it), so
+ * links shared before the move keep working. The custom scheme is kept as a LAN fallback and
+ * still parses: `cinepair://192.168.1.20:8987/ABC123`, `cinepair://join/ABC123`. Parsing also
+ * accepts a bare six-character room code (relay) and the share-text form
+ * `192.168.1.20:8987 ABC123`.
  */
 object JoinLinks {
 
-    const val WEB_BASE = "https://cinepair.imlucky.me"
-    const val WEB_HOST = "cinepair.imlucky.me"
+    const val WEB_BASE = "https://cinepair.axolet.com"
+    const val WEB_HOST = "cinepair.axolet.com"
+
+    /** New host first; the previous host is still accepted for links already in the wild. */
+    val WEB_HOSTS = listOf("cinepair.axolet.com", "cinepair.imlucky.me")
 
     private val HTTPS_URI = Regex(
-        "^https?://(?:www\\.)?cinepair\\.imlucky\\.me/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
+        "^https?://(?:www\\.)?cinepair\\.(?:axolet|imlucky)\\.(?:com|me)/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
         RegexOption.IGNORE_CASE,
     )
     private val LOCAL_URI = Regex(

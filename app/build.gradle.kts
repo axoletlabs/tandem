@@ -5,6 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// The published version lives in exactly one place: version.properties at the repo root.
+val releaseProperties = java.util.Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val releaseVersionCode = releaseProperties.getProperty("versionCode").trim().toInt()
+val releaseVersionName = releaseProperties.getProperty("versionName").trim()
+
 android {
     namespace = "com.imluckii.cinepair"
     compileSdk = 36
@@ -12,15 +19,24 @@ android {
         applicationId = "com.imluckii.cinepair"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt()
-            ?: providers.gradleProperty("watchpartyVersionCode").orNull?.toInt()
-            ?: 2810
-        versionName = providers.gradleProperty("cinepairVersionName").orNull
-            ?: providers.gradleProperty("watchpartyVersionName").orNull
-            ?: "0.1.6"
+        versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt() ?: releaseVersionCode
+        versionName = providers.gradleProperty("cinepairVersionName").orNull ?: releaseVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+    /**
+     * The bundled torrent engine is the whole APK: libtorrent4j ships one native library per
+     * ABI and each is 14–16 MB. A universal APK therefore carries ~46 MB of native code a phone
+     * can never execute. Per-ABI splits cut the download to roughly a third; the updater picks
+     * the right one for the device (see UpdateManager).
+     */
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
     }
     signingConfigs {
         // One committed release key signs every build (debug, local release, CI) so an APK

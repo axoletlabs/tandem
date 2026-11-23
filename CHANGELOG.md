@@ -1,3 +1,20 @@
+Cinepair 0.1.7
+
+- Join links are trustworthy: tapping your own shared link returns you to your room instead of ending it, a relay reconnect keeps the same code, and a same-Wi-Fi link falls back to the relay when the host cannot be reached. A dead room now says "Room isn't active" in a sentence, with OK and Retry only where Retry can help.
+- Guests are guests: no room code, no invite link or QR, and no Sources button in the player. The Together tab offers one request that follows the room ("Ask to pause" or "Ask to play") plus a new "Request a title" search that sends the poster to the host.
+- The host sees a small request banner naming the guest and the ask, with Accept and Dismiss inline; flicks dismiss it, repeat asks inside 30 seconds are ignored, and the request stays in the Together tray.
+- The room QR is smaller, centred on a clean white tile, and sharp-edged instead of smeared or boxed in.
+- Trailers play in the app again: YouTube gets the referrer it demands, with "Open in YouTube" kept as the fallback.
+- Storage is visible and bounded: artwork has a 250 MB LRU disk cache, the built-in engine's download folder is deleted after playback and swept on startup, and Settings shows a Storage used screen with a size and Clear per bucket.
+- Artwork is kinder to the network: at most three image requests in flight, retries with backoff and timeouts, and a real diagnostic line in Settings when a CDN stops answering.
+- Playback starts sooner: a quarter-second start buffer, the engine closes when playback ends, and first-frame timing is logged as CinepairPlayback for profiling.
+- One Server setting with three presets: this phone's Stremio app, the built-in engine, or a custom address that is remembered. Test reports what actually answered.
+- Updates show download percentage, verification and installation, the release notes that ship with the build, and the reason plus a Retry when something fails.
+- Series get an episode sheet with stills and watched ticks, next and previous episode buttons in the player, "Continue watching" and "Your library" rails on Home, and mark watched or unwatched from the detail page.
+- The APK ships one native engine per phone instead of three: arm64 and 32-bit ARM splits, R8 full mode and resource shrinking.
+- Picture-in-picture is now earned: it only happens when a film is actually playing on the player. Swiping home from Discover, Together, search, settings, details or a paused player leaves the app normally; closing or finishing playback clears the PiP controls and auto-entry.
+- Every status and error label is sentence case.
+
 Cinepair 0.1.6
 
 - The mini-player is gone: a film either plays fullscreen or in picture-in-picture, which now enters by swiping home, keeps the video's shape, and offers play/pause and close.

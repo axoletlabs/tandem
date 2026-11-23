@@ -21,6 +21,7 @@ import okhttp3.Cache
 import okhttp3.OkHttpClient
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.imluckii.cinepair.data.StorageAudit
 import com.imluckii.cinepair.images.PosterImageLoader
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -34,9 +35,14 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
     /** Default-network reachability, used for room-liveness banners. */
     val online: StateFlow<Boolean> = _online.asStateFlow()
 
+    /** One HTTP cache, so Settings can size and clear exactly what OkHttp keeps. */
+    val httpCache: Cache by lazy { Cache(File(cacheDir, "http"), 32L * 1024 * 1024) }
+
+    val storageAudit: StorageAudit by lazy { StorageAudit(this, httpCache) }
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .cache(Cache(File(cacheDir, "http"), 32L * 1024 * 1024))
+            .cache(httpCache)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -50,12 +56,12 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             .setAllowCrossProtocolRedirects(true)
         ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
-            // Start on the first half-second instead of ExoPlayer's default full second: on a
+            // Start on a quarter-second of media instead of ExoPlayer's default full second: on a
             // torrent the first frame is what the user is waiting for, and the engine keeps
-            // filling the 45s ceiling behind it. Rebuffer gate stays short for the same reason.
+            // filling behind it. The rebuffer gate stays short for the same reason.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(8_000, 45_000, 500, 1_500)
+                    .setBufferDurationsMs(4_000, 30_000, 250, 1_000)
                     .build(),
             )
             .setSeekBackIncrementMs(10_000)
@@ -82,6 +88,15 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
                 })
             }
         }
+        // A crash or a force-stop can leave a torrent folder behind. No engine is running yet,
+        // so every instance folder at startup is stale and safe to delete.
+        Thread({
+            runCatching {
+                File(cacheDir, "standalone").listFiles()
+                    ?.filter { it.isDirectory && it.name.startsWith("instance-") }
+                    ?.forEach { it.deleteRecursively() }
+            }
+        }, "cinepair-cache-sweep").apply { isDaemon = true }.start()
     }
 
     private fun ConnectivityManager.hasInternet(): Boolean {

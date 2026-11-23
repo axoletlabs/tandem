@@ -61,8 +61,29 @@ internal class DiskCache(
             } finally {
                 if (temp.exists()) temp.delete()
             }
+            prune()
         } catch (e: IOException) {
             // A cache miss is never fatal; the caller already has a valid response.
+        }
+    }
+
+    /**
+     * Keep the JSON cache bounded. Without this it grew for the life of the install: every
+     * catalog page, meta response and search stayed on disk forever.
+     */
+    private fun prune() {
+        val files = root.listFiles()?.filter { it.isFile && it.extension == "cache" } ?: return
+        if (files.size <= MAX_FILES && files.sumOf { it.length() } <= MAX_BYTES) return
+        val ordered = files.sortedBy { it.lastModified() }
+        var count = ordered.size
+        var bytes = ordered.sumOf { it.length() }
+        for (file in ordered) {
+            if (count <= MAX_FILES && bytes <= MAX_BYTES) break
+            val length = file.length()
+            if (file.delete()) {
+                count--
+                bytes -= length
+            }
         }
     }
 
@@ -91,5 +112,7 @@ internal class DiskCache(
 
     private companion object {
         const val HEADER_PREFIX = "v1:"
+        const val MAX_FILES = 300
+        const val MAX_BYTES = 24L * 1024 * 1024
     }
 }

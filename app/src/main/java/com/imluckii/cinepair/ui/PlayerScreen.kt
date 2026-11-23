@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +70,7 @@ import com.imluckii.cinepair.engine.EngineMode
 import com.imluckii.cinepair.engine.EnginePhase
 import com.imluckii.cinepair.engine.EngineStatus
 import com.imluckii.cinepair.sync.RoomPhase
+import com.imluckii.cinepair.sync.RoomRole
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -95,6 +97,7 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
 fun PlayerScreen(model: CinepairModel, state: UiState) {
     val playback = state.playback
     val inPip = LocalInPictureInPicture.current
+    val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showTracks by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
@@ -155,6 +158,7 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     model = model,
                     state = state,
                     fit = fit,
+                    isGuest = isGuest,
                     onCycleFit = { fit = fit.next() },
                     onOpenTracks = { showTracks = true },
                     onOpenRoom = { model.showRoom(true) },
@@ -169,7 +173,7 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
         }
     }
 
-    if (showQr && !inPip && state.room.phase != RoomPhase.IDLE) {
+    if (showQr && !inPip && !isGuest && state.room.phase != RoomPhase.IDLE) {
         QrDialog(
             link = joinLinkFor(state.room),
             code = state.room.code,
@@ -184,6 +188,7 @@ private fun Controls(
     model: CinepairModel,
     state: UiState,
     fit: PlayerFit,
+    isGuest: Boolean,
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
@@ -198,6 +203,7 @@ private fun Controls(
             model = model,
             playback = playback,
             engine = engine,
+            isGuest = isGuest,
             onOpenTracks = onOpenTracks,
             onOpenRoom = onOpenRoom,
             onShowQr = onShowQr,
@@ -207,6 +213,7 @@ private fun Controls(
             ErrorPanel(
                 message = playback.error ?: "Playback failed.",
                 engineName = state.settings.engineMode,
+                showSourceAction = !isGuest,
                 onRetry = model::retryPlayback,
                 onChangeSource = model::showSources,
                 onUseBuiltIn = model::useBuiltInEngine,
@@ -214,40 +221,51 @@ private fun Controls(
             )
         } else {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Row {
-                    SeekStepButton(back = true, iconSize = 34.dp) {
-                        model.seekTo((playback.positionMs - 15_000).coerceAtLeast(0))
-                    }
-                    Spacer(Modifier.width(28.dp))
-                    val playInteraction = remember { MutableInteractionSource() }
-                    val playPressed by playInteraction.collectIsPressedAsState()
-                    val haptics = rememberHaptics()
-                    Box(
-                        Modifier
-                            .pressScale(playPressed, minScale = 0.92f)
-                            .size(72.dp)
-                            .clickable(interactionSource = playInteraction, indication = null) {
-                                haptics.tap()
-                                model.togglePlayback()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // A spinner behind the play glyph is invisible; swap the glyph instead.
-                        if (playback.buffering) {
-                            Spinner(size = 40.dp, color = Wp.Label)
-                        } else {
-                            Icon(
-                                if (playback.playing) WpIcons.Pause else WpIcons.Play,
-                                contentDescription = if (playback.playing) "Pause" else "Play",
-                                tint = Wp.Label,
-                                modifier = Modifier.size(38.dp),
-                            )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SeekStepButton(back = true, iconSize = 34.dp) {
+                            model.seekTo((playback.positionMs - 15_000).coerceAtLeast(0))
+                        }
+                        Spacer(Modifier.width(28.dp))
+                        val playInteraction = remember { MutableInteractionSource() }
+                        val playPressed by playInteraction.collectIsPressedAsState()
+                        val haptics = rememberHaptics()
+                        Box(
+                            Modifier
+                                .pressScale(playPressed, minScale = 0.92f)
+                                .size(72.dp)
+                                .clickable(interactionSource = playInteraction, indication = null) {
+                                    haptics.tap()
+                                    model.togglePlayback()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            // A spinner behind the play glyph is invisible; swap the glyph instead.
+                            if (playback.buffering) {
+                                Spinner(size = 40.dp, color = Wp.Label)
+                            } else {
+                                Icon(
+                                    if (playback.playing) WpIcons.Pause else WpIcons.Play,
+                                    contentDescription = if (playback.playing) "Pause" else "Play",
+                                    tint = Wp.Label,
+                                    modifier = Modifier.size(38.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(28.dp))
+                        SeekStepButton(back = false, iconSize = 34.dp) {
+                            if (playback.durationMs > 0) {
+                                model.seekTo((playback.positionMs + 15_000).coerceAtMost(playback.durationMs))
+                            }
                         }
                     }
-                    Spacer(Modifier.width(28.dp))
-                    SeekStepButton(back = false, iconSize = 34.dp) {
-                        if (playback.durationMs > 0) {
-                            model.seekTo((playback.positionMs + 15_000).coerceAtMost(playback.durationMs))
+                    if (playback.seriesId != null && !isGuest) {
+                        Row(
+                            Modifier.padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        ) {
+                            EpisodeStep("Previous episode") { model.previousEpisode() }
+                            EpisodeStep("Next episode") { model.nextEpisode() }
                         }
                     }
                 }
@@ -262,6 +280,7 @@ private fun TopBar(
     model: CinepairModel,
     playback: PlaybackUi,
     engine: EngineStatus,
+    isGuest: Boolean,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
     onShowQr: () -> Unit,
@@ -306,15 +325,19 @@ private fun TopBar(
             }
         }
         if (!error) {
-            Icon(
-                WpIcons.Qr,
-                contentDescription = "Show room QR",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onShowQr)
-                    .padding(10.dp),
-            )
+            // Guests have no room code, no invite link and no source picker: every one of those
+            // is a host action, and showing them invited taps that could only be refused.
+            if (!isGuest) {
+                Icon(
+                    WpIcons.Qr,
+                    contentDescription = "Show room QR",
+                    tint = Wp.Label,
+                    modifier = Modifier
+                        .size(WpMetrics.MinTouch)
+                        .clickableNoRipple(onShowQr)
+                        .padding(10.dp),
+                )
+            }
             Icon(
                 WpIcons.Together,
                 contentDescription = "Room",
@@ -324,15 +347,17 @@ private fun TopBar(
                     .clickableNoRipple(onOpenRoom)
                     .padding(10.dp),
             )
-            Icon(
-                WpIcons.Layers,
-                contentDescription = "Change source",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(model::showSources)
-                    .padding(10.dp),
-            )
+            if (!isGuest) {
+                Icon(
+                    WpIcons.Layers,
+                    contentDescription = "Change source",
+                    tint = Wp.Label,
+                    modifier = Modifier
+                        .size(WpMetrics.MinTouch)
+                        .clickableNoRipple(model::showSources)
+                        .padding(10.dp),
+                )
+            }
             Icon(
                 WpIcons.Subtitles,
                 contentDescription = "Audio and subtitles",
@@ -380,6 +405,7 @@ private fun FitPill(fit: PlayerFit, onClick: () -> Unit) {
 private fun ErrorPanel(
     message: String,
     engineName: EngineMode,
+    showSourceAction: Boolean,
     onRetry: () -> Unit,
     onChangeSource: () -> Unit,
     onUseBuiltIn: () -> Unit,
@@ -396,8 +422,10 @@ private fun ErrorPanel(
         ) {
             WpText(message, WpType.Sub, Wp.Label, textAlign = TextAlign.Center)
             Spacer(Modifier.height(14.dp))
-            PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.width(200.dp))
-            Spacer(Modifier.height(8.dp))
+            if (showSourceAction) {
+                PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.width(200.dp))
+                Spacer(Modifier.height(8.dp))
+            }
             WpText(
                 "Try again",
                 WpType.SubMedium,
@@ -417,6 +445,22 @@ private fun ErrorPanel(
                 )
             }
         }
+    }
+}
+
+/** Previous/next episode, quiet text so the transport row still owns the centre. */
+@Composable
+private fun EpisodeStep(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0x33000000))
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
     }
 }
 

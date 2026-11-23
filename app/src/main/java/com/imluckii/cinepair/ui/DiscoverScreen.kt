@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.data.CatalogRail
+import com.imluckii.cinepair.data.ContinueItem
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.update.UpdatePhase
 import com.imluckii.cinepair.update.UpdateState
@@ -84,6 +85,16 @@ private fun UpdateFeed(model: CinepairModel, state: UiState) {
                 Spacer(Modifier.height(14.dp))
             }
         }
+        if (state.continueWatching.isNotEmpty()) {
+            item(key = "continue-watching") {
+                ContinueRail(state.continueWatching, onOpen = model::openContinue)
+            }
+        }
+        if (state.library.isNotEmpty()) {
+            item(key = "library") {
+                LibraryRail(state.library, onOpen = model::openMedia)
+            }
+        }
         state.rails.forEach { rail ->
             item(key = rail.key) {
                 RailSection(rail, onOpen = model::openMedia, onRetry = model::refreshHome)
@@ -97,8 +108,74 @@ private fun UpdateFeed(model: CinepairModel, state: UiState) {
     }
 }
 
-/** One unboxed catalog rail: heading, horizontal posters, quiet failure text. */
+/** Resume rail: the film still has a position, and the bar shows how far it got. */
 @Composable
+private fun ContinueRail(entries: List<ContinueItem>, onOpen: (ContinueItem) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+        SectionTitle("Continue watching", Modifier.padding(bottom = 10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(entries, key = { it.key }) { entry ->
+                Column(
+                    Modifier
+                        .width(116.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onOpen(entry) },
+                ) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+                        Poster(entry.item.poster, Modifier.fillMaxSize(), contentDescription = entry.item.name)
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Wp.Tertiary),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(entry.fraction.coerceIn(0.02f, 1f))
+                                    .height(3.dp)
+                                    .background(Wp.Accent),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    WpText(entry.item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    entry.episode?.let { episode ->
+                        WpText(
+                            "S${episode.season} E${episode.episode}",
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Titles the owner saved on this phone; library rows stay useful without a catalog fetch. */
+@Composable
+private fun LibraryRail(items: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+        SectionTitle("Your library", Modifier.padding(bottom = 10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { it.id }) { item ->
+                PosterCell(item, onClick = { onOpen(item) }, modifier = Modifier.width(116.dp))
+            }
+        }
+    }
+}
+
+/** One unboxed catalog rail: heading, horizontal posters, quiet failure text. */@Composable
 private fun RailSection(rail: CatalogRail, onOpen: (MediaItem) -> Unit, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
         SectionTitle(rail.title, Modifier.padding(bottom = 10.dp))
@@ -198,7 +275,10 @@ private fun UpdateCard(model: CinepairModel, update: UpdateState) {
             Column(Modifier.weight(1f)) {
                 WpText("Cinepair ${manifest.versionName}", WpType.SubMedium, Wp.Label)
             }
-            if (update.phase != UpdatePhase.DOWNLOADING) {
+            if (update.phase != UpdatePhase.DOWNLOADING &&
+                update.phase != UpdatePhase.VERIFYING &&
+                update.phase != UpdatePhase.INSTALLING
+            ) {
                 Icon(
                     WpIcons.Xmark,
                     contentDescription = "Dismiss update notice",
@@ -258,6 +338,19 @@ private fun UpdateCard(model: CinepairModel, update: UpdateState) {
                     Modifier.padding(top = 6.dp),
                 )
             }
+            UpdatePhase.VERIFYING -> {
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(size = 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    WpText("Verifying the download…", WpType.Micro, Wp.SecondaryLabel)
+                }
+            }
+            UpdatePhase.INSTALLING -> WpText(
+                "Finish in the Android installer.",
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 2.dp),
+            )
             UpdatePhase.READY -> PrimaryButton(
                 text = "Install update",
                 onClick = model::installUpdate,

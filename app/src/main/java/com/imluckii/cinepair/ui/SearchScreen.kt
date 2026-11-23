@@ -58,6 +58,14 @@ fun SearchScreen(model: CinepairModel, state: UiState) {
             modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
             focusRequester = focusRequester,
         )
+        if (state.requestingTitle) {
+            WpText(
+                "Pick a title to ask the host to play it.",
+                WpType.Sub,
+                Wp.Accent,
+                Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 8.dp),
+            )
+        }
 
         when {
             state.query.isBlank() -> SearchHint()

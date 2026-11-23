@@ -43,18 +43,7 @@ class UpdateManager(
         job = scope.launch {
             mutableState.value = mutableState.value.copy(phase = UpdatePhase.CHECKING, error = null)
             try {
-                val request = Request.Builder().url(UpdatePolicy.MANIFEST_URL).header("Cache-Control", "no-cache").build()
-                val manifest = client.newCall(request).awaitResponse().use { response ->
-                    if (!response.isSuccessful) throw IOException("Update check unavailable (${response.code}). Pull to refresh to try again.")
-                    val body = response.body ?: throw IOException("Empty update response.")
-                    if (body.contentLength() > 64 * 1024) throw IOException("Invalid update manifest.")
-                    val value = withContext(Dispatchers.IO) {
-                        val source = body.source()
-                        if (source.request(64 * 1024 + 1L)) throw IOException("Invalid update manifest.")
-                        source.readUtf8().trim()
-                    }
-                    UpdatePolicy.validate(json.decodeFromString<UpdateManifest>(value))
-                }
+                val manifest = fetchManifest()
                 val previous = mutableState.value
                 mutableState.value = if (manifest.versionCode > BuildConfig.VERSION_CODE) {
                     UpdateState(
@@ -71,9 +60,39 @@ class UpdateManager(
         }
     }
 
+    /**
+     * Fetch the update manifest, trying the current host first and the previous one second.
+     * The domain move must never leave installed builds unable to see an update.
+     */
+    private suspend fun fetchManifest(): UpdateManifest {
+        var last: Exception? = null
+        for (url in UpdatePolicy.MANIFEST_URLS) {
+            try {
+                val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+                return client.newCall(request).awaitResponse().use { response ->
+                    if (!response.isSuccessful) throw IOException("Update check unavailable (${response.code}).")
+                    val body = response.body ?: throw IOException("Empty update response.")
+                    if (body.contentLength() > 64 * 1024) throw IOException("Invalid update manifest.")
+                    val value = withContext(Dispatchers.IO) {
+                        val source = body.source()
+                        if (source.request(64 * 1024 + 1L)) throw IOException("Invalid update manifest.")
+                        source.readUtf8().trim()
+                    }
+                    UpdatePolicy.validate(json.decodeFromString<UpdateManifest>(value))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw IOException("Could not check for updates. Retry when you are back online.", last)
+    }
+
     fun download() {
         if (job?.isActive == true) return
         val manifest = state.value.available ?: return
+        val (url, expectedSha) = UpdatePolicy.downloadFor(manifest, android.os.Build.SUPPORTED_ABIS)
         if (state.value.phase == UpdatePhase.READY && readyFile?.exists() == true) { install(); return }
         job = scope.launch {
             val directory = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -83,7 +102,7 @@ class UpdateManager(
             try {
                 withContext(Dispatchers.IO) {
                     directory.listFiles()?.filter { it != partial && it != target }?.forEach { it.delete() }
-                    val request = Request.Builder().url(manifest.url).build()
+                    val request = Request.Builder().url(url).build()
                     client.newCall(request).awaitResponse().use { response ->
                         if (!response.isSuccessful || !response.request.url.isHttps) throw IOException("Could not download this update (${response.code}).")
                         val body = response.body ?: throw IOException("The update download was empty.")
@@ -112,8 +131,9 @@ class UpdateManager(
                             }
                         }
                         if (total > 0 && total != received) throw IOException("The download was interrupted. Try again.")
+                        mutableState.value = state.value.copy(phase = UpdatePhase.VERIFYING, progress = 1f)
                         val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (actual != manifest.sha256.lowercase()) throw IOException("Checksum did not match. The APK was discarded; try again.")
+                        if (actual != expectedSha) throw IOException("Checksum did not match. The APK was discarded; try again.")
                     }
                     verifyPackage(partial, manifest)
                     if (target.exists() && !target.delete()) throw IOException("Could not replace the previous update.")
@@ -159,12 +179,19 @@ class UpdateManager(
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            mutableState.value = state.value.copy(phase = UpdatePhase.INSTALLING)
         } catch (e: Exception) {
             mutableState.value = state.value.copy(phase = UpdatePhase.ERROR, error = "Could not open the Android installer: ${e.message}")
         }
     }
 
-    fun onResume() { if (awaitingPermission && context.packageManager.canRequestPackageInstalls()) install() }
+    fun onResume() {
+        if (awaitingPermission && context.packageManager.canRequestPackageInstalls()) install()
+        // Coming back without a new build means the installer was cancelled: offer it again.
+        if (state.value.phase == UpdatePhase.INSTALLING && readyFile?.exists() == true) {
+            mutableState.value = state.value.copy(phase = UpdatePhase.READY)
+        }
+    }
     fun dismiss() { mutableState.value = state.value.copy(dismissed = true) }
     fun close() { job?.cancel() }
 }

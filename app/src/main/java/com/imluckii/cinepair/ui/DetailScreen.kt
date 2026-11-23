@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,7 +37,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -43,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.imluckii.cinepair.data.Episode
 import com.imluckii.cinepair.data.MediaItem
+import com.imluckii.cinepair.data.progressKey
 import com.imluckii.cinepair.sync.RoomPhase
 import com.imluckii.cinepair.sync.RoomRole
 
@@ -79,11 +84,23 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
         "Season ${state.selectedSeason}"
     }
     var trailerOpen by remember(detail.id) { mutableStateOf(false) }
+    var episodesOpen by remember(detail.id) { mutableStateOf(false) }
+    val selectedEpisode = state.selectedEpisode
+    val watchedKey = progressKey(detail.id, selectedEpisode.takeIf { detail.type == "series" })
+    val isWatched = watchedKey in state.watched
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = rememberTabBarPadding()) {
         item(key = "hero") { Hero(detail, seasons, isGuest, state, model) }
         item(key = "actions") {
-            ActionGroup(detail, onTrailer = { trailerOpen = true }, onImdb = { model.openImdb(detail.id) })
+            ActionGroup(
+                detail = detail,
+                inLibrary = state.library.any { it.id == detail.id },
+                watched = isWatched,
+                onTrailer = { trailerOpen = true },
+                onImdb = { model.openImdb(detail.id) },
+                onLibrary = { model.toggleLibrary(detail) },
+                onWatched = { model.toggleWatched(watchedKey) },
+            )
             Spacer(Modifier.height(18.dp))
         }
         if (state.detailError != null) {
@@ -148,14 +165,21 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
                 InsetGroup(header = episodesHeader) {
-                    episodes.forEachIndexed { position, episode ->
-                        if (position > 0) GroupDivider()
-                        EpisodeRow(
-                            episode = episode,
-                            index = episode.episode,
-                            selected = state.selectedEpisode?.id == episode.id,
-                            onClick = { model.selectEpisode(episode) },
-                        )
+                    GroupRow(onClick = { episodesOpen = true }) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            WpText(
+                                "Choose an episode",
+                                WpType.Body,
+                                Wp.Accent,
+                            )
+                            WpText(
+                                "${episodes.size} episodes · tap to browse",
+                                WpType.Micro,
+                                Wp.SecondaryLabel,
+                                Modifier.padding(top = 1.dp),
+                            )
+                        }
+                        Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -164,6 +188,117 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
 
     if (trailerOpen && detail.trailer != null) {
         TrailerDialog(videoId = detail.trailer, onDismiss = { trailerOpen = false })
+    }
+    if (episodesOpen && detail.videos.isNotEmpty()) {
+        EpisodeSheet(
+            detail = detail,
+            selectedSeason = state.selectedSeason,
+            selectedEpisode = state.selectedEpisode,
+            watched = state.watched,
+            onDismiss = { episodesOpen = false },
+            onPlay = { episode ->
+                episodesOpen = false
+                model.selectEpisode(episode)
+            },
+            onToggleWatched = { episode -> model.toggleWatched(progressKey(detail.id, episode)) },
+        )
+    }
+}
+
+/**
+ * Episode picker as a sheet: season chips on top, then stills with watched ticks. The tick is
+ * its own tap target, so marking something watched never starts a download.
+ */
+@Composable
+private fun EpisodeSheet(
+    detail: MediaItem,
+    selectedSeason: Int,
+    selectedEpisode: Episode?,
+    watched: Set<String>,
+    onDismiss: () -> Unit,
+    onPlay: (Episode) -> Unit,
+    onToggleWatched: (Episode) -> Unit,
+) {
+    val seasons = detail.videos.map { it.season }.distinct().sorted()
+    var season by remember(detail.id, selectedSeason) { mutableStateOf(if (selectedSeason in seasons) selectedSeason else seasons.firstOrNull() ?: 1) }
+    val episodes = detail.videos.filter { it.season == season }.sortedBy { it.episode }
+    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
+    WpSheet(onDismiss = onDismiss) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            WpText("Episodes", WpType.Title, Wp.Label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(WpMetrics.MinTouch)
+                    .clickableNoRipple(onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Done", WpType.SubMedium, Wp.Accent)
+            }
+        }
+        if (seasons.size > 1) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(seasons, key = { it }) { value ->
+                    val isSelected = value == season
+                    Box(
+                        Modifier
+                            .heightIn(min = 36.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { season = value },
+                    ) {
+                        WpText(
+                            if (value == 0) "Specials" else "Season $value",
+                            if (isSelected) WpType.SubMedium else WpType.Sub,
+                            if (isSelected) Wp.Accent else Wp.SecondaryLabel,
+                        )
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.heightIn(max = maxSheetHeight * 0.62f)) {
+            items(episodes, key = { it.id }) { episode ->
+                val isWatched = progressKey(detail.id, episode) in watched
+                val isSelected = selectedEpisode?.id == episode.id
+                GroupRow(onClick = { onPlay(episode) }) {
+                    Poster(episode.thumbnail, Modifier.size(width = 86.dp, height = 48.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText(
+                            "${episode.episode}. ${episode.title}",
+                            WpType.Body,
+                            if (isSelected) Wp.Accent else Wp.Label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        WpText(
+                            if (isWatched) "Watched" else "Not watched",
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(WpMetrics.MinTouch)
+                            .clickableNoRipple { onToggleWatched(episode) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            WpIcons.Check,
+                            contentDescription = if (isWatched) "Mark episode unwatched" else "Mark episode watched",
+                            tint = if (isWatched) Wp.Accent else Wp.Tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.navigationBarsPadding().height(14.dp))
     }
 }
 
@@ -248,10 +383,17 @@ private fun Hero(detail: MediaItem, seasons: List<Int>, isGuest: Boolean, state:
 
 /** Trailer and IMDb, both one tap from the page. */
 @Composable
-private fun ActionGroup(detail: MediaItem, onTrailer: () -> Unit, onImdb: () -> Unit) {
+private fun ActionGroup(
+    detail: MediaItem,
+    inLibrary: Boolean,
+    watched: Boolean,
+    onTrailer: () -> Unit,
+    onImdb: () -> Unit,
+    onLibrary: () -> Unit,
+    onWatched: () -> Unit,
+) {
     val hasTrailer = detail.trailer != null
     val hasImdb = detail.id.startsWith("tt")
-    if (!hasTrailer && !hasImdb) return
     InsetGroup(header = "More") {
         if (hasTrailer) {
             GroupRow(onClick = onTrailer) {
@@ -259,9 +401,31 @@ private fun ActionGroup(detail: MediaItem, onTrailer: () -> Unit, onImdb: () -> 
                 Spacer(Modifier.width(12.dp))
                 WpText("Watch trailer", WpType.Body, Wp.Accent, Modifier.weight(1f))
             }
+            GroupDivider()
         }
-        if (hasTrailer && hasImdb) GroupDivider()
+        GroupRow(onClick = onLibrary) {
+            Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            WpText(
+                if (inLibrary) "Remove from library" else "Add to library",
+                WpType.Body,
+                Wp.Accent,
+                Modifier.weight(1f),
+            )
+        }
+        GroupDivider()
+        GroupRow(onClick = onWatched) {
+            Icon(WpIcons.Check, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            WpText(
+                if (watched) "Mark as unwatched" else "Mark as watched",
+                WpType.Body,
+                Wp.Accent,
+                Modifier.weight(1f),
+            )
+        }
         if (hasImdb) {
+            GroupDivider()
             GroupRow(onClick = onImdb) {
                 Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
@@ -348,28 +512,35 @@ private fun TrailerDialog(videoId: String, onDismiss: () -> Unit) {
 }
 
 /**
- * Handing the id straight to loadUrl() gives YouTube no Referer, which it rejects with
- * "Video player configuration error 153". A framed page with a YouTube base URL sends one.
+ * YouTube's embed refuses to play without a Referer. A direct load with one is the combination
+ * that works across WebView versions; the iframe wrapper below is the fallback when the platform
+ * strips headers. A mobile UA plus playsinline keeps playback inside the dialog.
  */
 private fun WebView.loadTrailer(videoId: String) {
-    val html = """
-        <html>
-          <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>html,body{margin:0;background:#000;height:100%;overflow:hidden}
-              iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
-          </head>
-          <body>
-            <iframe
-              src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-              referrerpolicy="origin"
-              allow="autoplay; encrypted-media; picture-in-picture"
-              allowfullscreen></iframe>
-          </body>
-        </html>
-    """.trimIndent()
-    loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
+    val embed = "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+    try {
+        loadUrl(embed, mapOf("Referer" to "https://www.youtube.com/"))
+    } catch (_: Throwable) {
+        loadDataWithBaseURL("https://www.youtube.com", trailerFrame(embed), "text/html", "utf-8", null)
+    }
 }
+
+private fun trailerFrame(embed: String) = """
+    <html>
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>html,body{margin:0;background:#000;height:100%;overflow:hidden}
+          iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+      </head>
+      <body>
+        <iframe
+          src="$embed"
+          referrerpolicy="origin"
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowfullscreen></iframe>
+      </body>
+    </html>
+""".trimIndent()
 
 /** Chrome on Android; the default "wv" WebView token makes YouTube refuse the embed. */
 private const val WEB_VIEW_USER_AGENT =

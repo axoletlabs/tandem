@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,14 +46,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.LocalInPictureInPicture
+import com.imluckii.cinepair.sync.GuestRequest
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Root shell owned by [CinepairModel]: tab content, detail and player overlays, sheets, and
@@ -113,6 +121,8 @@ fun CinepairApp(model: CinepairModel) {
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
+        if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
+
         // Back behavior: sheet first, then detail. Player handles its own back (minimize).
         BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
         BackHandler(enabled = detailVisible && !state.sourceSheet) { model.closeDetail() }
@@ -171,8 +181,65 @@ private fun RowScope.TabItem(label: String, icon: ImageVector, isSelected: Boole
     }
 }
 
-/** Quiet graphite banner for transient model messages. */
+/**
+ * Host nudge for the newest guest ask: who asked, what they asked for, and both answers inline.
+ * It hides itself after a few seconds or on an upward flick; either way the ask stays in the
+ * Together tray, so nothing is lost by letting the toast go.
+ */
 @Composable
+private fun RequestToast(model: CinepairModel, request: GuestRequest?, modifier: Modifier = Modifier) {
+    if (request == null) return
+    var drag by remember(request.id) { mutableFloatStateOf(0f) }
+    LaunchedEffect(request.id) {
+        delay(4500)
+        model.dismissRequestToast()
+    }
+    Column(
+        modifier
+            .statusBarsPadding()
+            .padding(top = 8.dp, start = 14.dp, end = 14.dp)
+            .offset { IntOffset(0, drag.roundToInt()) }
+            .fillMaxWidth()
+            .clip(WpGroupShape)
+            .background(Wp.Raised)
+            .pointerInput(request.id) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        drag += amount
+                    },
+                    onDragEnd = {
+                        if (drag > 36f) model.dismissRequestToast() else drag = 0f
+                    },
+                )
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        WpText(requestLabel(request), WpType.Sub, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+        Row {
+            Box(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .clickableNoRipple { model.resolve(request.id, true) }
+                    .padding(end = 22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Accept", WpType.SubMedium, Wp.Accent)
+            }
+            Box(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .clickableNoRipple { model.dismissRequestToast() },
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Dismiss", WpType.SubMedium, Wp.Red)
+            }
+        }
+    }
+}
+
+/** Quiet graphite banner for transient model messages. */@Composable
 private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modifier = Modifier) {
     var shown by remember { mutableStateOf("") }
     if (message != null) shown = message

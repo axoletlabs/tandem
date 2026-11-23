@@ -2,7 +2,6 @@
 
 This is the native Android successor to the parked web fork. Kotlin, Jetpack Compose, Media3. Do not change `/root/watchparty` or `/root/projects/watchparty-web`.
 
-- Never run Gradle, Android builds, or an emulator on datalix. Build/test on the parent's boxd sandbox `wp-native-build` only. The parent owns provisioning, CI, publication, and cleanup.
 - Package namespace `com.imluckii.cinepair`, application ID `com.imluckii.cinepair` (coexists with previous apps).
 - Cupertino dark inset-grouped design: Inter, black background, graphite rounded inset groups, hairline separators, blue accent, sheet modals, minimal chrome. No gradients/glows, no default Material visual language.
 - Built-in Cinemeta and Torrentio use the Stremio manifest protocol; no Library/Addons management in v1.
@@ -10,3 +9,14 @@ This is the native Android successor to the parked web fork. Kotlin, Jetpack Com
 - Preserve the proven Expo room protocol including roster, reconnect, kick, rate-limited requests and TCP LAN hosting. Reference its logic, never its UI.
 - Keep network/disk work off the main thread and cancel work on lifecycle teardown. Do not suppress cancellation exceptions.
 - Follow the ownership boundaries in each delegated task; no commits/pushes unless assigned. Do not spawn delegates.
+
+## Build and release loop (standing rules)
+
+- No boxd builds; credits are nearly exhausted. Builds come from GitHub CI only.
+- Loop: commit → CI → install the CI APK → test on the real phone.
+- CI APK: `https://stremio.imlucky.me/apk/watchparty-native.apk`, moving to `https://cinepair.axolet.com/apk/watchparty-native.apk`.
+- Prefer the real phone through the adb rig (`127.0.0.1:5037`); installs and screenshots are approved.
+- If an emulator is unavoidable, spin up ONE minimal boxd machine for the verification window only, delete it within two hours, never build on it, and delete it straight after.
+- No builds on the datalix VPS.
+- `version.properties` (repo root) is the only version source: `versionCode` increments by exactly 1 per published release (0.1.6 = 3001, 0.1.7 = 3002, 0.2.0 = 3003). Never derive it from the version name, timestamps or run numbers.
+- Domain: the app lives on `cinepair.axolet.com` (App Links intent-filter host, `autoVerify`, share links `https://cinepair.axolet.com/j/<CODE>`, updater `latest.json`, README, CI publish URLs). `cinepair.imlucky.me` keeps serving so old links do not break.
