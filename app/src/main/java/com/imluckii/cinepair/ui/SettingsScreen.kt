@@ -108,6 +108,37 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
 
         item {
             InsetGroup(
+                header = "Addons",
+                footer = if (state.account == null) {
+                    "Addons supply catalogs, details, sources and subtitles. Without a Stremio " +
+                        "account they stay on this phone."
+                } else {
+                    "The same addon set the Stremio apps use. Order decides which sources show first."
+                },
+            ) {
+                GroupRow(onClick = { model.showAddons(true) }) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("Installed addons", WpType.Body, Wp.Label)
+                        val enabled = state.addons.count { it.enabled }
+                        WpText(
+                            when {
+                                state.addons.isEmpty() -> "Cinemeta and Torrentio"
+                                enabled == state.addons.size -> "${state.addons.size} installed"
+                                else -> "$enabled of ${state.addons.size} enabled"
+                            },
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            InsetGroup(
                 header = "Server",
                 footer = state.engineTestMessage ?: "The server turns a torrent into a video stream. " +
                     "This phone's Stremio app starts fastest; the built-in engine needs nothing else " +
@@ -249,6 +280,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
 
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
     if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
+    if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
 }
 
 /** Update controls: progress while it runs, the reason and a retry when it stops. */

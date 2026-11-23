@@ -121,6 +121,14 @@ object WpIcons {
         }
     }
 
+    val ChevronUp: ImageVector = wpIcon("wp-chevron-up") {
+        p(strokeW = 2f) {
+            moveTo(5.2f, 14.6f)
+            lineTo(12f, 7.8f)
+            lineTo(18.8f, 14.6f)
+        }
+    }
+
     val ChevronDown: ImageVector = wpIcon("wp-chevron-down") {
         p(strokeW = 2f) {
             moveTo(5.2f, 9.4f)

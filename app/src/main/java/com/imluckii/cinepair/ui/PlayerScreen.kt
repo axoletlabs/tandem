@@ -591,25 +591,7 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
     WpSheet(onDismiss = onDismiss, modal = false) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            WpText(
-                "Audio & subtitles",
-                WpType.Title,
-                Wp.Label,
-                Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-            )
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = WpMetrics.ScreenMargin)
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                WpText("Done", WpType.SubMedium, Wp.Accent)
-            }
-        }
+        SheetTitleRow("Audio & subtitles", onDismiss = onDismiss)
         LazyColumn(Modifier.heightIn(max = maxListHeight)) {
             item {
                 if (state.audioTracks.isEmpty() && state.subtitleTracks.isEmpty()) {
@@ -639,6 +621,52 @@ private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Un
                 itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
                     if (index > 0) GroupDivider()
                     TrackRow(track) { model.selectTrack(track.id); onDismiss() }
+                }
+            }
+            // Subtitles from the installed addons. They are a separate list from the tracks
+            // muxed into the stream, and choosing one re-attaches the same stream with the
+            // file as a Media3 subtitle configuration.
+            if (state.addonSubtitles.isNotEmpty()) {
+                item {
+                    WpText(
+                        "Addon subtitles",
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp),
+                    )
+                    GroupDivider()
+                }
+                itemsIndexed(state.addonSubtitles, key = { _, option -> "x-${option.id}" }) { index, option ->
+                    if (index > 0) GroupDivider()
+                    GroupRow(onClick = {
+                        model.selectSubtitle(option)
+                        onDismiss()
+                    }, pressedColor = Wp.PressedRaised) {
+                        WpText(
+                            option.lang,
+                            WpType.Body,
+                            if (state.selectedSubtitle == option.id) Wp.Accent else Wp.Label,
+                            Modifier.weight(1f),
+                        )
+                        if (option.addon.isNotBlank()) {
+                            WpText(option.addon, WpType.Micro, Wp.SecondaryLabel)
+                        }
+                        if (state.selectedSubtitle == option.id) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                if (state.selectedSubtitle != null) {
+                    item {
+                        GroupDivider()
+                        GroupRow(onClick = {
+                            model.selectSubtitle(null)
+                            onDismiss()
+                        }, pressedColor = Wp.PressedRaised) {
+                            WpText("Turn off", WpType.Body, Wp.Label, Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }

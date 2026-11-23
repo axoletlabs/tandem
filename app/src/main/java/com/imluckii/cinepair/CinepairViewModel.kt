@@ -7,7 +7,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem as VideoItem
+import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -15,11 +15,16 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.imluckii.cinepair.data.AddonException
+import com.imluckii.cinepair.data.AddonHubEntry
 import com.imluckii.cinepair.data.AddonRepository
+import com.imluckii.cinepair.data.AddonStore
+import com.imluckii.cinepair.data.AddonProtocol
 import com.imluckii.cinepair.data.AccountStore
 import com.imluckii.cinepair.data.CatalogRail
 import com.imluckii.cinepair.data.ContinueItem
 import com.imluckii.cinepair.data.Episode
+import com.imluckii.cinepair.data.InstalledAddon
 import com.imluckii.cinepair.data.LibraryStore
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.data.OkHttpTransport
@@ -29,6 +34,7 @@ import com.imluckii.cinepair.data.StremioAccount
 import com.imluckii.cinepair.data.StremioAccountClient
 import com.imluckii.cinepair.data.StremioApiException
 import com.imluckii.cinepair.data.StremioSync
+import com.imluckii.cinepair.data.SubtitleOption
 import com.imluckii.cinepair.data.progressKey
 import com.imluckii.cinepair.engine.EngineMedia
 import com.imluckii.cinepair.engine.EngineMode
@@ -83,7 +89,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private val mutableState = MutableStateFlow(UiState(settings = settingsStore.load()))
     override val state = mutableState.asStateFlow()
     override val player: ExoPlayer = app.player
-    private val repository = AddonRepository(app, app.client)
+    private val addonStore = AddonStore(app, OkHttpTransport(app.client))
+    private val repository = AddonRepository(app, app.client) { addonStore.enabled() }
     private val room = WatchRoom(app.client, viewModelScope)
     private val roomStore = RoomPersistence(app)
     private val libraryStore = LibraryStore(app)
@@ -102,8 +109,10 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private var homeJob: Job? = null
     private var detailJob: Job? = null
     private var sourcesJob: Job? = null
+    private var subtitleJob: Job? = null
     private var playbackJob: Job? = null
     private var currentMedia: EngineMedia? = null
+    private var activeSubtitle: SubtitleOption? = null
     private var currentSource: StreamOption? = null
     private var currentItem: MediaItem? = null
     private var lastRemote: PlaybackSnapshot? = null
@@ -165,6 +174,11 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 mutableState.update { it.copy(account = saved) }
                 syncAccount(pushLocal = false)
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Reading the installed set touches assets and preferences; never on the main thread.
+            val installed = addonStore.addons()
+            mutableState.update { it.copy(addons = installed) }
         }
         refreshHome()
         probeEngine()
@@ -507,6 +521,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                     ?.takeIf { it.fraction < 0.95f }
                     ?.positionMs
                     ?: 0L
+                activeSubtitle = null
                 startPlayer(media.url, title, item.poster, resume, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }
@@ -568,18 +583,56 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private fun startPlayer(url: String, title: String, poster: String?, position: Long, playing: Boolean) {
         playerStartedAt = SystemClock.elapsedRealtime()
         rememberItem(currentItem)
+        loadAddonSubtitles(currentItem, state.value.selectedEpisode)
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
         android.util.Log.i(PLAYBACK_TAG, "media item attached; waiting for first frame")
-        player.setMediaItem(VideoItem.Builder().setUri(url).setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtworkUri(poster?.let(Uri::parse)).build()).build(), position)
-        player.prepare()
-        player.playWhenReady = playing
+        attachMedia(url, title, poster, position, playing, activeSubtitle)
         runCatching { app.startService(Intent(app, PlaybackService::class.java)) }
         mutableState.update { it.copy(playback = it.playback.copy(visible = true, expanded = true, title = title, poster = poster, error = null, buffering = true)) }
     }
 
+    /**
+     * Attaches the stream, with the chosen addon subtitle when there is one. Media3 only reads
+     * subtitle configurations at prepare time, so switching a track re-attaches the same stream
+     * at the current position.
+     */
+    private fun attachMedia(
+        url: String,
+        title: String,
+        poster: String?,
+        position: Long,
+        playing: Boolean,
+        subtitle: SubtitleOption?,
+    ) {
+        val builder = PlayerItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtworkUri(poster?.let(Uri::parse))
+                    .build(),
+            )
+        if (subtitle != null) {
+            builder.setSubtitleConfigurations(
+                listOf(
+                    PlayerItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                        .setMimeType(AddonProtocol.subtitleMimeType(subtitle.url))
+                        .setLanguage(subtitle.lang.take(12))
+                        .setLabel(subtitle.lang)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build(),
+                ),
+            )
+        }
+        player.setMediaItem(builder.build(), position)
+        player.prepare()
+        player.playWhenReady = playing
+    }
+
     override fun closePlayer() {
         playbackJob?.cancel()
+        subtitleJob?.cancel()
         saveProgressIfNeeded(force = true)
         player.stop()
         if (room.session.value.role == RoomRole.HOST) room.leave()
@@ -595,9 +648,17 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             engineBase = null
         }
         currentMedia = null
+        activeSubtitle = null
         lastRemote = null
         guestSourceKey = null
-        mutableState.update { it.copy(playback = PlaybackUi(), roomSheet = false) }
+        mutableState.update {
+            it.copy(
+                playback = PlaybackUi(),
+                roomSheet = false,
+                addonSubtitles = emptyList(),
+                selectedSubtitle = null,
+            )
+        }
         app.stopService(Intent(app, PlaybackService::class.java))
     }
 
@@ -608,15 +669,24 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
      */
     override fun minimizePlayer() {
         playbackJob?.cancel()
+        subtitleJob?.cancel()
         saveProgressIfNeeded(force = true)
         player.stop()
         playerStartedAt = 0L
         viewModelScope.launch { engine?.stop() }
         streamProxy.close()
         currentMedia = null
+        activeSubtitle = null
         lastRemote = null
         guestSourceKey = null
-        mutableState.update { it.copy(playback = PlaybackUi(), sourceSheet = false) }
+        mutableState.update {
+            it.copy(
+                playback = PlaybackUi(),
+                sourceSheet = false,
+                addonSubtitles = emptyList(),
+                selectedSubtitle = null,
+            )
+        }
         app.stopService(Intent(app, PlaybackService::class.java))
     }
     override fun expandPlayer() { mutableState.update { it.copy(playback = it.playback.copy(visible = true, expanded = true), detail = null) } }
@@ -1045,6 +1115,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     0
                 }
+                val addedAddons = syncAddons(account, pushLocal)
                 mutableState.update {
                     it.copy(
                         library = result.library,
@@ -1055,7 +1126,11 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                             .take(12),
                         syncing = false,
                         lastSyncAt = System.currentTimeMillis(),
-                        syncMessage = if (pushed > 0) "Uploaded $pushed titles." else null,
+                        syncMessage = when {
+                            pushed > 0 -> "Uploaded $pushed titles."
+                            addedAddons > 0 -> "Added $addedAddons addons from Stremio."
+                            else -> null
+                        },
                     )
                 }
             } catch (e: CancellationException) {
@@ -1092,6 +1167,217 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         is StremioApiException -> error.message ?: "Stremio couldn't do that."
         else -> error.message?.takeIf { it.isNotBlank() }
             ?: "Couldn't reach Stremio. Check your connection and try again."
+    }
+
+    // ------------------------------------------------------------------ addons
+
+    override fun showAddons(show: Boolean) {
+        mutableState.update { it.copy(addonSheet = show, addonError = null, addonMessage = null) }
+        if (show) {
+            loadAddons()
+            refreshConfiguredAddons()
+        }
+    }
+
+    override fun addAddon(url: String) {
+        if (state.value.addonBusy) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(addonBusy = true, addonError = null, addonMessage = null) }
+            try {
+                val installed = withContext(Dispatchers.IO) { addonStore.install(url) }
+                val all = withContext(Dispatchers.IO) { addonStore.addons() }
+                mutableState.update {
+                    it.copy(addons = all, addonBusy = false, addonMessage = "Added ${installed.name}.")
+                }
+                addonsChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(addonBusy = false, addonError = addonMessageFor(e)) }
+            }
+        }
+    }
+
+    override fun removeAddon(transportUrl: String) {
+        mutateAddons { addonStore.remove(transportUrl) }
+    }
+
+    override fun toggleAddon(transportUrl: String, enabled: Boolean) {
+        mutateAddons { addonStore.setEnabled(transportUrl, enabled) }
+    }
+
+    override fun moveAddon(transportUrl: String, up: Boolean) {
+        mutateAddons { addonStore.move(transportUrl, up) }
+    }
+
+    override fun showAddonHub(show: Boolean) {
+        mutableState.update { it.copy(addonHubVisible = show, addonHubError = null) }
+        if (show && state.value.addonHub.isEmpty() && !state.value.addonHubLoading) refreshAddonHub()
+    }
+
+    override fun refreshAddonHub() {
+        if (state.value.addonHubLoading) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(addonHubLoading = true, addonHubError = null) }
+            try {
+                val entries = withContext(Dispatchers.IO) { addonStore.hub() }
+                mutableState.update { it.copy(addonHub = entries, addonHubLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(addonHubLoading = false, addonHubError = addonMessageFor(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the configuration page the addon publishes at `<transport>/configure`, then re-reads
+     * its manifest when the user comes back, because a configured addon serves a different one.
+     */
+    override fun configureAddon(transportUrl: String) {
+        val addon = state.value.addons.firstOrNull { it.transportUrl == transportUrl } ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(addon.configureUrl))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = runCatching { app.startActivity(intent) }.isSuccess
+        if (!opened) {
+            message("No browser is available to open this addon's settings.")
+            return
+        }
+        viewModelScope.launch {
+            delay(2_000)
+            runCatching { withContext(Dispatchers.IO) { addonStore.refresh(transportUrl) } }
+            loadAddons()
+        }
+    }
+
+    private fun loadAddons() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val installed = addonStore.addons()
+            mutableState.update { it.copy(addons = installed) }
+        }
+    }
+
+    /** Configurable addons are the only ones whose manifest can change behind our back. */
+    private fun refreshConfiguredAddons() {
+        val targets = state.value.addons.filter { it.configurable }.map { it.transportUrl }
+        if (targets.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var changed = false
+            targets.forEach { url ->
+                if (runCatching { addonStore.refresh(url) }.isSuccess) changed = true
+            }
+            if (changed) {
+                val installed = addonStore.addons()
+                mutableState.update { it.copy(addons = installed) }
+            }
+        }
+    }
+
+    private fun mutateAddons(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { block() }
+                loadAddons()
+                addonsChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(addonError = addonMessageFor(e)) }
+            }
+        }
+    }
+
+    /** A changed addon set changes catalogs, sources and the account's collection. */
+    private fun addonsChanged() {
+        refreshHome()
+        state.value.account?.let { account ->
+            viewModelScope.launch {
+                try {
+                    val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
+                    accountClient.setAddons(account, descriptors)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The local set is authoritative for this phone; the next sync retries.
+                }
+            }
+        }
+    }
+
+    /** Pulls the account's addon collection and writes back anything this phone added. */
+    private suspend fun syncAddons(account: StremioAccount, pushLocal: Boolean): Int {
+        return try {
+            val remote = accountClient.addons(account)
+            val added = withContext(Dispatchers.IO) { addonStore.mergeRemote(remote) }
+            val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
+            // A pristine account gets this phone's set; a divergent one is reconciled once.
+            if (descriptors.isNotEmpty() && (pushLocal || added > 0 || remote.size != descriptors.size)) {
+                accountClient.setAddons(account, descriptors)
+            }
+            val installed = withContext(Dispatchers.IO) { addonStore.addons() }
+            mutableState.update { it.copy(addons = installed) }
+            if (added > 0) refreshHome()
+            added
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Signing in must not fail because the addon collection is unavailable.
+            android.util.Log.w(PLAYBACK_TAG, "addon sync failed: ${e.message}")
+            0
+        }
+    }
+
+    private fun addonMessageFor(error: Throwable): String = when (error) {
+        is AddonException -> error.message ?: "That addon couldn't be added."
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: "That addon couldn't be added. Check the link and your connection."
+    }
+
+    // ------------------------------------------------------------------ subtitles
+
+    /**
+     * Asks every installed subtitle addon once per attach. Empty is a normal answer, so a failure
+     * here never interrupts playback or surfaces an error over the film.
+     */
+    private fun loadAddonSubtitles(item: MediaItem?, episode: Episode?) {
+        val id = when {
+            item == null -> return
+            item.type == "series" -> episode?.id
+            else -> item.id
+        }
+        if (id.isNullOrBlank()) return
+        subtitleJob?.cancel()
+        mutableState.update { it.copy(addonSubtitles = emptyList(), selectedSubtitle = null) }
+        subtitleJob = viewModelScope.launch {
+            val tracks = try {
+                repository.subtitles(item.type, id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            mutableState.update { it.copy(addonSubtitles = tracks) }
+        }
+    }
+
+    override fun selectSubtitle(subtitle: SubtitleOption?) {
+        val media = currentMedia ?: return
+        val position = player.currentPosition.coerceAtLeast(0)
+        val playing = player.playWhenReady
+        activeSubtitle = subtitle
+        attachMedia(
+            url = media.url,
+            title = state.value.playback.title,
+            poster = state.value.playback.poster,
+            position = position,
+            playing = playing,
+            subtitle = subtitle,
+        )
+        mutableState.update {
+            it.copy(selectedSubtitle = subtitle?.id, playback = it.playback.copy(buffering = true))
+        }
     }
 
     /**

@@ -737,7 +737,12 @@ fun SheetHandle() {
  * sheet can never trap the user behind a swipe gesture the panel has swallowed.
  */
 @Composable
-fun SheetTitleRow(title: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun SheetTitleRow(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) {
     Box(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
         WpText(
             title,
@@ -747,6 +752,17 @@ fun SheetTitleRow(title: String, onDismiss: () -> Unit, modifier: Modifier = Mod
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (onBack != null) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .size(WpMetrics.MinTouch)
+                    .clickableNoRipple(onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(WpIcons.ChevronLeft, contentDescription = "Back", tint = Wp.Accent, modifier = Modifier.size(20.dp))
+            }
+        }
         Box(
             Modifier
                 .align(Alignment.CenterEnd)

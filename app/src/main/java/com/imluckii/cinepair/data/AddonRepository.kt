@@ -13,23 +13,32 @@ import java.io.File
 import java.io.IOException
 
 /**
- * The Cinemeta + Torrentio data source, driven entirely by the addons' manifests.
+ * The addon data source, driven entirely by the installed addons' manifests.
  *
- * Every response is cached on disk, duplicate in-flight requests share one network call, and all
- * network work runs on [Dispatchers.IO]. A live catalog is never replaced by invented data: when
- * a source is unreachable the caller receives the real (older) cached payload plus an explanation
- * where the model allows one, or a [AddonException] with a message fit for the UI.
+ * Nothing here knows the name of an addon. [installed] is the authoritative ordered set; a
+ * resource is only requested from an addon whose manifest advertises it, and catalogs, metadata,
+ * sources and subtitles all arrive through the same protocol. Every response is cached on disk,
+ * duplicate in-flight requests share one network call, and all network work runs on
+ * [Dispatchers.IO]. A live catalog is never replaced by invented data: when a source is
+ * unreachable the caller receives the real (older) cached payload plus an explanation where the
+ * model allows one, or an [AddonException] with a message fit for the UI.
  */
 class AddonRepository internal constructor(
     cacheRoot: File,
     private val transport: HttpTransport,
     private val clock: () -> Long,
+    private val installed: () -> List<InstalledAddon> = { DEFAULT_SET },
 ) {
 
-    constructor(context: Context, client: OkHttpClient) : this(
+    constructor(
+        context: Context,
+        client: OkHttpClient,
+        installed: () -> List<InstalledAddon>,
+    ) : this(
         cacheRoot = File(context.applicationContext.cacheDir, "addons"),
         transport = OkHttpTransport(client),
         clock = System::currentTimeMillis,
+        installed = installed,
     )
 
     private val disk = DiskCache(cacheRoot, clock)
@@ -175,6 +184,40 @@ class AddonRepository internal constructor(
         merged.values.toList()
     }
 
+    /**
+     * Every subtitle the installed addons offer for one id. A failing subtitle addon is silent:
+     * the film still plays, it just has no extra track from that source.
+     */
+    suspend fun subtitles(type: String, id: String): List<SubtitleOption> = coroutineScope {
+        val mediaType = normalizeType(type)
+        val mediaId = id.trim()
+        if (mediaId.isEmpty()) return@coroutineScope emptyList()
+        val entries = manifestsFor("subtitles")
+        val prefixId = mediaId.substringBefore(':')
+        val addons = entries.filter { it.manifest.supports("subtitles", mediaType, prefixId) }
+        if (addons.isEmpty()) return@coroutineScope emptyList()
+        addons.map { entry ->
+            async(Dispatchers.IO) { subtitlesOne(entry.manifest, mediaType, mediaId) }
+        }.awaitAll().flatten().distinctBy { it.id }
+    }
+
+    private suspend fun subtitlesOne(
+        manifest: AddonManifest,
+        type: String,
+        id: String,
+    ): List<SubtitleOption> = try {
+        val response = fetchRaw(
+            AddonProtocol.subtitlesUrl(manifest.baseUrl, type, id),
+            SUBTITLE_TTL_MS,
+            META_TIMEOUT_MS,
+        )
+        AddonProtocol.parseSubtitles(response.body).map { it.copy(addon = manifest.name) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     // ---------------------------------------------------------------------------------------
     // Manifests
     // ---------------------------------------------------------------------------------------
@@ -185,31 +228,38 @@ class AddonRepository internal constructor(
      * Loads only the manifests that can serve the requested resource. In particular, opening the
      * home screen never waits for Torrentio: stream-only addons stay untouched until the user
      * asks for sources. The fetched manifest is still the authority for catalogs and capabilities;
-     * the embedded definition is only the offline/first-run fallback.
+     * the copy stored at install time is only the offline fallback. One unreachable addon is
+     * dropped rather than failing the whole screen.
      */
     private suspend fun manifestsFor(resource: String): List<ManifestEntry> = coroutineScope {
-        val relevant = BUILT_INS.filter { definition ->
-            definition.fallback.resources.any { it.name == resource }
-        }
-        relevant.map { definition ->
-            async(Dispatchers.IO) { ManifestEntry(loadManifest(definition), clock()) }
-        }.awaitAll()
+        val relevant = installed().filter { it.enabled && it.provides(resource) }
+        relevant.map { addon ->
+            async(Dispatchers.IO) {
+                try {
+                    ManifestEntry(loadManifest(addon), clock())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
     }
 
-    private suspend fun loadManifest(definition: BuiltInAddon): AddonManifest {
+    private suspend fun loadManifest(addon: InstalledAddon): AddonManifest {
         return try {
             val response = fetchRaw(
-                "${definition.baseUrl}/manifest.json",
+                "${addon.transportUrl}/manifest.json",
                 MANIFEST_TTL_MS,
                 MANIFEST_TIMEOUT_MS,
             )
-            AddonProtocol.parseManifest(definition.baseUrl, response.body)
+            AddonProtocol.parseManifest(addon.transportUrl, response.body)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The embedded definition mirrors the known public manifest. It keeps the addon
-            // usable offline without pretending that any catalog rows exist.
-            definition.fallback
+            // The stored manifest is the offline copy; it still describes real catalogs and
+            // capabilities, so the addon keeps working while the network is away.
+            addon.manifest ?: throw AddonException("The ${addon.name} addon is unreachable.")
         }
     }
 
@@ -235,6 +285,8 @@ class AddonRepository internal constructor(
 
     private fun resolveRails(entries: List<ManifestEntry>): List<RailTarget> {
         val resolved = ArrayList<RailTarget>()
+        // Every catalog already surfaced, keyed by addon+type+id, so an addon rail cannot repeat
+        // a planned rail just because the plan matched the same catalog under another name.
         val used = HashSet<String>()
         for (spec in RAIL_PLANS) {
             val match = entries.firstNotNullOfOrNull { entry ->
@@ -252,11 +304,11 @@ class AddonRepository internal constructor(
                     null
                 }
             }
-            if (match != null && used.add(match.key)) resolved.add(match)
+            if (match != null && used.add(catalogKey(match))) resolved.add(match)
         }
-        if (resolved.isNotEmpty()) return resolved
 
-        // Manifest changed: fall back to the first real catalogs that need no extra parameter.
+        // Then every other catalog the installed addons advertise. This is what puts a community
+        // addon's rows on Discover without any per-addon code.
         for (entry in entries) {
             for (catalog in entry.manifest.catalogs) {
                 if (catalog.type !in MEDIA_TYPES || catalog.requiresExtras) continue
@@ -271,11 +323,14 @@ class AddonRepository internal constructor(
                 resolved.add(
                     RailTarget(key, title, catalog.type, entry.manifest, catalog),
                 )
-                if (resolved.size >= 6) return resolved
+                if (resolved.size >= MAX_RAILS) return resolved
             }
         }
         return resolved
     }
+
+    private fun catalogKey(target: RailTarget): String =
+        "${target.manifest.id}:${target.catalog.type}:${target.catalog.id}"
 
     /**
      * Cinemeta's `year` catalogs require `genre=<year>`; the live manifest lists the available
@@ -517,6 +572,7 @@ class AddonRepository internal constructor(
         const val CATALOG_TTL_MS = 10L * 60 * 1000
         const val META_TTL_MS = 30L * 60 * 1000
         const val STREAM_TTL_MS = 10L * 60 * 1000
+        const val SUBTITLE_TTL_MS = 30L * 60 * 1000
 
         const val MANIFEST_TIMEOUT_MS = 4_000L
         const val CATALOG_TIMEOUT_MS = 12_000L
@@ -537,71 +593,24 @@ class AddonRepository internal constructor(
             RailSpec("new-series", "New series", "series", "year"),
         )
 
-        val BUILT_INS: List<BuiltInAddon> = listOf(
-            BuiltInAddon(
-                id = "cinemeta",
-                baseUrl = CINEMETA_URL,
-                fallback = AddonManifest(
-                    id = "com.linvo.cinemeta",
-                    name = "Cinemeta",
-                    baseUrl = CINEMETA_URL,
-                    types = MEDIA_TYPES,
-                    resources = listOf(
-                        AddonResource("catalog"),
-                        AddonResource("meta"),
-                    ),
-                    catalogs = listOf(
-                        catalog("movie", "top", "Popular", search = true),
-                        catalog("series", "top", "Popular", search = true),
-                        catalog("movie", "imdbRating", "Featured"),
-                        catalog("series", "imdbRating", "Featured"),
-                        catalog("movie", "year", "New", requiredGenre = true),
-                        catalog("series", "year", "New", requiredGenre = true),
-                    ),
-                ),
+        /**
+         * Only used by the JVM tests and by any caller that has not wired the addon store, so a
+         * networked run still knows which two addons to ask. The app always passes the store.
+         */
+        val DEFAULT_SET: List<InstalledAddon> = listOf(
+            InstalledAddon(
+                transportUrl = CINEMETA_URL,
+                enabled = true,
+                resources = listOf("catalog", "meta"),
             ),
-            BuiltInAddon(
-                id = "torrentio",
-                baseUrl = TORRENTIO_URL,
-                fallback = AddonManifest(
-                    id = "com.stremio.torrentio.addon",
-                    name = "Torrentio",
-                    baseUrl = TORRENTIO_URL,
-                    types = MEDIA_TYPES,
-                    idPrefixes = listOf("tt"),
-                    resources = listOf(
-                        AddonResource(
-                            name = "stream",
-                            types = MEDIA_TYPES,
-                            idPrefixes = listOf("tt"),
-                        ),
-                    ),
-                ),
+            InstalledAddon(
+                transportUrl = TORRENTIO_URL,
+                enabled = true,
+                resources = listOf("stream"),
             ),
         )
 
-        fun catalog(
-            type: String,
-            id: String,
-            name: String,
-            search: Boolean = false,
-            requiredGenre: Boolean = false,
-        ): AddonCatalog = AddonCatalog(
-            type = type,
-            id = id,
-            name = name,
-            extraSupported = buildSet {
-                add("skip")
-                if (search) add("search")
-                add("genre")
-            },
-            extraRequired = if (requiredGenre) setOf("genre") else emptySet(),
-        )
+        const val MAX_RAILS = 12
+
     }
 }
-
-internal data class BuiltInAddon(
-    val id: String,
-    val baseUrl: String,
-    val fallback: AddonManifest,
-)

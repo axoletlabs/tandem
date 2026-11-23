@@ -1,13 +1,16 @@
 package com.imluckii.cinepair.ui
 
 import androidx.media3.exoplayer.ExoPlayer
+import com.imluckii.cinepair.data.AddonHubEntry
 import com.imluckii.cinepair.data.CatalogRail
 import com.imluckii.cinepair.data.ContinueItem
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.data.Episode
+import com.imluckii.cinepair.data.InstalledAddon
 import com.imluckii.cinepair.data.StorageBucket
 import com.imluckii.cinepair.data.StreamOption
 import com.imluckii.cinepair.data.StremioAccount
+import com.imluckii.cinepair.data.SubtitleOption
 import com.imluckii.cinepair.engine.EngineMode
 import com.imluckii.cinepair.engine.EngineStatus
 import com.imluckii.cinepair.sync.GuestRequest
@@ -130,6 +133,19 @@ data class UiState(
     val syncing: Boolean = false,
     val lastSyncAt: Long = 0,
     val syncMessage: String? = null,
+    /** The installed addon set, in the order that decides sources and Discover rails. */
+    val addons: List<InstalledAddon> = emptyList(),
+    val addonSheet: Boolean = false,
+    val addonBusy: Boolean = false,
+    val addonError: String? = null,
+    val addonMessage: String? = null,
+    val addonHub: List<AddonHubEntry> = emptyList(),
+    val addonHubVisible: Boolean = false,
+    val addonHubLoading: Boolean = false,
+    val addonHubError: String? = null,
+    /** Subtitle tracks the installed addons offer for the title currently playing. */
+    val addonSubtitles: List<SubtitleOption> = emptyList(),
+    val selectedSubtitle: String? = null,
 )
 
 interface CinepairModel {
@@ -192,4 +208,13 @@ interface CinepairModel {
     fun signInWithToken(token: String)
     fun signOut()
     fun syncNow()
+    fun showAddons(show: Boolean)
+    fun addAddon(url: String)
+    fun removeAddon(transportUrl: String)
+    fun toggleAddon(transportUrl: String, enabled: Boolean)
+    fun moveAddon(transportUrl: String, up: Boolean)
+    fun configureAddon(transportUrl: String)
+    fun showAddonHub(show: Boolean)
+    fun refreshAddonHub()
+    fun selectSubtitle(subtitle: SubtitleOption?)
 }

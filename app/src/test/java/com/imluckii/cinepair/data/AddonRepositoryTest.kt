@@ -69,6 +69,23 @@ class AddonRepositoryTest {
     private fun catalogType(url: String): String =
         if (url.contains("/catalog/series/")) "series" else "movie"
 
+    /**
+     * The app always keeps the manifest it fetched at install time, which is the offline copy the
+     * repository falls back to. These fixtures make that same contract explicit here.
+     */
+    private fun storedDefaultSet(): List<InstalledAddon> = listOf(
+        InstalledAddon(
+            transportUrl = "https://v3-cinemeta.strem.io",
+            manifestJson = cinemetaManifest,
+            resources = listOf("catalog", "meta"),
+        ),
+        InstalledAddon(
+            transportUrl = "https://torrentio.strem.fun",
+            manifestJson = torrentioManifest,
+            resources = listOf("stream"),
+        ),
+    )
+
     @Test
     fun homeUsesCinemetaOnlyAndSendsTheRequiredYear() {
         val transport = FakeHttpTransport { call ->
@@ -226,7 +243,7 @@ class AddonRepositoryTest {
 
         var now = start + 11 * 60 * 1000L // Catalog TTL expired, manifest still fresh.
         val offline = FakeHttpTransport { throw IOException("offline") }
-        val second = AddonRepository(cacheRoot, offline, clock = { now })
+        val second = AddonRepository(cacheRoot, offline, clock = { now }, installed = ::storedDefaultSet)
 
         val rails = kotlinx.coroutines.runBlocking { second.home() }
 
@@ -239,7 +256,12 @@ class AddonRepositoryTest {
     @Test
     fun unreachableAddonsProduceRailsWithErrorsInsteadOfFakeCatalogRows() {
         val transport = FakeHttpTransport { throw IOException("offline") }
-        val repository = AddonRepository(temp.newFolder("addons"), transport, clock = { start })
+        val repository = AddonRepository(
+            temp.newFolder("addons"),
+            transport,
+            clock = { start },
+            installed = ::storedDefaultSet,
+        )
 
         val rails = kotlinx.coroutines.runBlocking { repository.home() }
 
@@ -265,5 +287,157 @@ class AddonRepositoryTest {
             assertNotNull(expected.message)
             assertTrue(expected.message!!.contains("no longer available"))
         }
+    }
+
+    @Test
+    fun aCommunityCatalogBecomesItsOwnDiscoverRail() {
+        val transport = FakeHttpTransport { call ->
+            when {
+                call.url.startsWith("https://v3-cinemeta.strem.io/manifest.json") ->
+                    jsonResponse(cinemetaManifest)
+
+                call.url.startsWith("https://films.example/manifest.json") -> jsonResponse(
+                    """
+                    {
+                      "id": "films.example", "name": "Films Co", "types": ["movie"],
+                      "resources": ["catalog", "subtitles"],
+                      "catalogs": [{"type": "movie", "id": "hidden-gems", "name": "Hidden Gems"}]
+                    }
+                    """.trimIndent(),
+                )
+
+                call.url.contains("/catalog/movie/hidden-gems.json") -> jsonResponse(
+                    """{"metas":[{"id":"tt0080684","name":"The Empire Strikes Back","type":"movie"}]}""",
+                )
+
+                call.url.contains("/catalog/") -> jsonResponse(catalogResponse(catalogType(call.url)))
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val installed = storedDefaultSet() + InstalledAddon(
+            transportUrl = "https://films.example",
+            manifestJson = """
+                {
+                  "id": "films.example", "name": "Films Co", "types": ["movie"],
+                  "resources": ["catalog", "subtitles"],
+                  "catalogs": [{"type": "movie", "id": "hidden-gems", "name": "Hidden Gems"}]
+                }
+            """.trimIndent(),
+            resources = listOf("catalog", "subtitles"),
+        )
+        val repository = AddonRepository(
+            temp.newFolder("addons"),
+            transport,
+            clock = { start },
+            installed = { installed },
+        )
+
+        val rails = kotlinx.coroutines.runBlocking { repository.home() }
+        val custom = rails.firstOrNull { it.title.contains("Hidden Gems") }
+
+        assertNotNull("the addon catalog should be a rail", custom)
+        assertEquals(listOf("The Empire Strikes Back"), custom!!.items.map { it.name })
+        // Planned Cinemeta rails keep their place in front of addon rails.
+        assertEquals("popular-movies", rails.first().key)
+    }
+
+    @Test
+    fun disabledAddonsAreNeverCalled() {
+        val transport = FakeHttpTransport { call ->
+            if (call.url.contains("torrentio")) throw IOException("a disabled addon was called")
+            throw IOException("offline")
+        }
+        val repository = AddonRepository(
+            temp.newFolder("addons"),
+            transport,
+            clock = { start },
+            installed = {
+                listOf(
+                    InstalledAddon(
+                        transportUrl = "https://torrentio.strem.fun",
+                        manifestJson = torrentioManifest,
+                        enabled = false,
+                        resources = listOf("stream"),
+                    ),
+                )
+            },
+        )
+
+        try {
+            kotlinx.coroutines.runBlocking { repository.streams("movie", "tt0133093") }
+            fail("Expected AddonException")
+        } catch (expected: AddonException) {
+            assertTrue(expected.message!!.contains("No addon"))
+        }
+        assertTrue("a disabled addon must not be called", transport.calls.isEmpty())
+    }
+
+    @Test
+    fun subtitleAddonsAreAskedForTheExactIdAndFailuresStaySilent() {
+        val transport = FakeHttpTransport { call ->
+            when {
+                call.url.startsWith("https://subs.example/manifest.json") -> jsonResponse(
+                    """
+                    {
+                      "id": "subs.example", "name": "Subs Co", "types": ["movie"],
+                      "resources": ["subtitles"],
+                      "idPrefixes": ["tt"]
+                    }
+                    """.trimIndent(),
+                )
+
+                call.url.endsWith("/subtitles/movie/tt0133093.json") -> jsonResponse(
+                    """
+                    {"subtitles":[
+                      {"id":"1","url":"https://subs.example/1.srt","lang":"English"},
+                      {"id":"2","url":"https://subs.example/2.vtt","lang":"French"}
+                    ]}
+                    """.trimIndent(),
+                )
+
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val repository = AddonRepository(
+            temp.newFolder("addons"),
+            transport,
+            clock = { start },
+            installed = {
+                listOf(
+                    InstalledAddon(
+                        transportUrl = "https://subs.example",
+                        manifestJson = """
+                            {"id":"subs.example","name":"Subs Co","types":["movie"],
+                             "resources":["subtitles"],"idPrefixes":["tt"]}
+                        """.trimIndent(),
+                        resources = listOf("subtitles"),
+                    ),
+                )
+            },
+        )
+
+        val subtitles = kotlinx.coroutines.runBlocking { repository.subtitles("movie", "tt0133093") }
+
+        assertEquals(listOf("English", "French"), subtitles.map { it.lang })
+        assertTrue(subtitles.all { it.addon == "Subs Co" })
+    }
+
+    @Test
+    fun subtitleParsingSkipsInlineDataAndDedupesUrls() {
+        val parsed = AddonProtocol.parseSubtitles(
+            """
+            {"subtitles":[
+              {"id":"a","url":"https://subs.example/a.srt","lang":"English"},
+              {"id":"a2","url":"https://subs.example/a.srt","lang":"English"},
+              {"id":"b","data":"raw cue text","lang":"Inline"},
+              {"id":"c","url":"ftp://subs.example/c.srt","lang":"Wrong scheme"}
+            ]}
+            """.trimIndent(),
+        )
+
+        assertEquals(1, parsed.size)
+        assertEquals("https://subs.example/a.srt", parsed.single().id)
+        assertEquals("application/x-subrip", AddonProtocol.subtitleMimeType("https://subs.example/a.srt?x=1"))
+        assertEquals("text/vtt", AddonProtocol.subtitleMimeType("https://subs.example/a.VTT"))
     }
 }

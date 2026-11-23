@@ -52,7 +52,17 @@ internal data class AddonManifest(
     val idPrefixes: List<String> = emptyList(),
     val resources: List<AddonResource> = emptyList(),
     val catalogs: List<AddonCatalog> = emptyList(),
+    val description: String = "",
+    val logo: String? = null,
+    val version: String = "",
+    /** The addon ships its own configuration page at `<transport>/configure`. */
+    val configurable: Boolean = false,
+    /** It cannot be used until that page has been visited once. */
+    val configurationRequired: Boolean = false,
 ) {
+    /** `<transport>/configure`, the page the addon itself publishes. */
+    val configureUrl: String get() = baseUrl.trimEnd('/') + "/configure"
+
     fun supports(resourceName: String, type: String, id: String = ""): Boolean {
         val resource = resources.firstOrNull { it.name == resourceName } ?: return false
         val resourceTypes = resource.types.ifEmpty { types }
@@ -138,6 +148,7 @@ internal object AddonProtocol {
         }
         val id = root.string("id")?.ifBlank { baseUrl } ?: baseUrl
         val name = root.string("name")?.ifBlank { id } ?: id
+        val hints = root["behaviorHints"] as? JsonObject
         return AddonManifest(
             id = id,
             name = displayText(name),
@@ -146,6 +157,13 @@ internal object AddonProtocol {
             idPrefixes = idPrefixes,
             resources = resources,
             catalogs = catalogs,
+            description = root.text("description")?.let(::displayText).orEmpty(),
+            logo = root.string("logo") ?: root.string("icon"),
+            version = root.string("version") ?: hints?.string("version").orEmpty(),
+            configurable = root.boolean("configurable") == true ||
+                hints?.boolean("configurable") == true ||
+                root["config"] != null,
+            configurationRequired = hints?.boolean("configurationRequired") == true,
         )
     }
 
@@ -172,6 +190,9 @@ internal object AddonProtocol {
 
     fun streamUrl(baseUrl: String, type: String, id: String): String =
         "${baseUrl.trimEnd('/')}/stream/$type/$id.json"
+
+    fun subtitlesUrl(baseUrl: String, type: String, id: String): String =
+        "${baseUrl.trimEnd('/')}/subtitles/$type/$id.json"
 
     fun parseCatalog(body: String, fallbackType: String): List<MediaItem> {
         val root = parseObject(body, "catalog")
@@ -228,6 +249,46 @@ internal object AddonProtocol {
             )
         }
         return out
+    }
+
+    /** `{ subtitles: [{ id, url, lang }] }`; inline-`data` subtitles are not supported. */
+    fun parseSubtitles(body: String): List<SubtitleOption> {
+        val root = parseObject(body, "subtitle list")
+        val list = root.array("subtitles") ?: return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<SubtitleOption>(list.size)
+        for (element in list) {
+            val raw = element as? JsonObject ?: continue
+            val url = raw.string("url")?.trim()
+                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                ?: continue
+            if (!seen.add(url)) continue
+            val lang = raw.string("lang")?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown"
+            out.add(
+                SubtitleOption(
+                    id = url,
+                    url = url,
+                    lang = displayText(lang),
+                    addon = "",
+                ),
+            )
+        }
+        return out
+    }
+
+    /**
+     * Media3 picks a decoder from the MIME type, and addon subtitle URLs are plain files, so the
+     * extension is the only reliable signal. Unknown extensions are treated as SubRip, which is
+     * by far the most common thing a subtitle addon returns.
+     */
+    fun subtitleMimeType(url: String): String {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            path.endsWith(".vtt") -> "text/vtt"
+            path.endsWith(".ass") || path.endsWith(".ssa") -> "text/x-ssa"
+            path.endsWith(".ttml") || path.endsWith(".dfxp") -> "application/ttml+xml"
+            else -> "application/x-subrip"
+        }
     }
 
     private fun toMediaItem(

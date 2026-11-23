@@ -52,3 +52,14 @@ data class CatalogRail(
     val items: List<MediaItem> = emptyList(),
     val error: String? = null,
 )
+
+/**
+ * One subtitle an addon offers for the current title. [id] is the URL, so the same pick is
+ * stable across a re-prepare; [addon] names the source in the track sheet.
+ */
+data class SubtitleOption(
+    val id: String,
+    val url: String,
+    val lang: String,
+    val addon: String = "",
+)
