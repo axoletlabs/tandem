@@ -1,20 +1,28 @@
 package com.imluckii.cinepair.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,41 +31,47 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.imluckii.cinepair.data.MediaItem
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.imluckii.cinepair.LocalInPictureInPicture
+import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.sync.GuestRequest
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 /**
  * Root shell owned by [CinepairModel]: tab content, detail and player overlays, sheets, and
@@ -186,60 +200,181 @@ private fun RowScope.TabItem(label: String, icon: ImageVector, isSelected: Boole
 }
 
 /**
- * Host nudge for the newest guest ask: who asked, what they asked for, and both answers inline.
- * It hides itself after a few seconds or on an upward flick; either way the ask stays in the
- * Together tray, so nothing is lost by letting the toast go.
+ * Host nudge for the newest guest ask. Who and what sit on separate lines, and the two answers
+ * are real buttons. It drops in from the top, hides itself after a few seconds, and flicks up
+ * to leave. Not now only hides the banner. The ask stays in the Together tray.
  */
 @Composable
 private fun RequestToast(model: CinepairModel, request: GuestRequest?, modifier: Modifier = Modifier) {
-    if (request == null) return
-    var drag by remember(request.id) { mutableFloatStateOf(0f) }
-    LaunchedEffect(request.id) {
-        delay(4500)
+    val haptics = rememberHaptics()
+    // The timer lives here, not inside the animated card. The exiting card stays composed for
+    // the leave animation, and its own timer would dismiss whatever ask arrived next.
+    LaunchedEffect(request?.id) {
+        if (request == null) return@LaunchedEffect
+        haptics.confirm()
+        delay(6_000)
         model.dismissRequestToast()
     }
-    Column(
-        modifier
+    AnimatedContent(
+        targetState = request,
+        modifier = modifier
+            .zIndex(4f)
             .statusBarsPadding()
-            .padding(top = 8.dp, start = 14.dp, end = 14.dp)
-            .offset { IntOffset(0, drag.roundToInt()) }
+            .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+        contentAlignment = Alignment.TopCenter,
+        contentKey = { it?.id },
+        transitionSpec = {
+            val ease = FastOutSlowInEasing
+            val enter = fadeIn(tween(180)) +
+                slideInVertically(tween(280, easing = ease)) { -it } +
+                scaleIn(tween(280, easing = ease), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 0f))
+            val exit = fadeOut(tween(150)) +
+                slideOutVertically(tween(220, easing = ease)) { -it }
+            (enter togetherWith exit).using(
+                SizeTransform(clip = false) { _, _ -> tween(220, easing = ease) },
+            )
+        },
+        label = "request-toast",
+    ) { current ->
+        if (current == null) {
+            Box(Modifier.fillMaxWidth())
+        } else {
+            RequestToastCard(model, current)
+        }
+    }
+}
+
+@Composable
+private fun RequestToastCard(model: CinepairModel, request: GuestRequest) {
+    var dragY by remember(request.id) { mutableFloatStateOf(0f) }
+    var dragging by remember(request.id) { mutableStateOf(false) }
+    var flung by remember(request.id) { mutableStateOf(false) }
+    val settled by animateFloatAsState(
+        targetValue = if (dragging || flung) dragY else 0f,
+        animationSpec = if (dragging) tween(durationMillis = 0) else spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "request-toast-drag",
+    )
+    val translation = if (dragging || flung) dragY else settled
+    Column(
+        Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                translationY = translation
+                alpha = if (translation < 0f) (1f + translation / 280f).coerceIn(0.35f, 1f) else 1f
+            }
+            .shadow(
+                elevation = 16.dp,
+                shape = WpGroupShape,
+                clip = false,
+                ambientColor = Color(0x73000000),
+                spotColor = Color(0xA6000000),
+            )
             .clip(WpGroupShape)
             .background(Wp.Raised)
+            .border(0.5.dp, Color.White.copy(alpha = 0.10f), WpGroupShape)
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .pointerInput(request.id) {
                 detectVerticalDragGestures(
+                    onDragStart = { dragging = true },
                     onVerticalDrag = { change, amount ->
                         change.consume()
-                        drag += amount
+                        val proposed = if (dragY >= 0f && amount > 0f) dragY + amount * 0.35f else dragY + amount
+                        // Up leaves freely. Down resists, so a miss still feels attached to the top.
+                        dragY = proposed.coerceIn(-280f, 28f)
                     },
                     onDragEnd = {
-                        if (drag > 36f) model.dismissRequestToast() else drag = 0f
+                        dragging = false
+                        if (dragY < -72f) {
+                            flung = true
+                            model.dismissRequestToast()
+                        } else {
+                            dragY = 0f
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        if (!flung) dragY = 0f
                     },
                 )
             }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(16.dp),
     ) {
-        WpText(requestLabel(request), WpType.Sub, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(8.dp))
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .heightIn(min = 36.dp)
-                    .clickableNoRipple { model.resolve(request.id, true) }
-                    .padding(end = 22.dp),
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Wp.Accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                WpText("Accept", WpType.SubMedium, Wp.Accent)
+                Icon(
+                    if (request.kind == "pause") WpIcons.Pause else WpIcons.Play,
+                    contentDescription = null,
+                    tint = Wp.Accent,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            Box(
-                Modifier
-                    .heightIn(min = 36.dp)
-                    .clickableNoRipple { model.dismissRequestToast() },
-                contentAlignment = Alignment.Center,
-            ) {
-                WpText("Dismiss", WpType.SubMedium, Wp.Red)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                WpText(requestWho(request), WpType.Title, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                WpText(
+                    requestAsk(request),
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToastChoice(
+                text = "Not now",
+                container = Wp.PressedRaised,
+                pressedContainer = Wp.Tertiary,
+                confirm = false,
+                onClick = model::dismissRequestToast,
+                modifier = Modifier.weight(1f),
+            )
+            ToastChoice(
+                text = requestAcceptLabel(request),
+                container = Wp.Accent,
+                pressedContainer = Wp.AccentPressed,
+                confirm = true,
+                onClick = { model.resolve(request.id, true) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** Equal banner actions. Filled blue is the thing that happens. Graphite only hides the banner. */
+@Composable
+private fun ToastChoice(
+    text: String,
+    container: Color,
+    pressedContainer: Color,
+    confirm: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Box(
+        modifier
+            .pressScale(pressed)
+            .height(48.dp)
+            .clip(WpButtonShape)
+            .background(if (pressed) pressedContainer else container)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                if (confirm) haptics.confirm() else haptics.tap()
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText(text, WpType.SubMedium, Wp.Label)
     }
 }
 

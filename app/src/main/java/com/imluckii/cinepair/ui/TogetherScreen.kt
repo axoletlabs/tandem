@@ -796,6 +796,25 @@ internal fun requestLabel(request: GuestRequest): String {
     }
 }
 
+/** Name on the host banner. Blank stays "Guest" so the line never opens with a hole. */
+internal fun requestWho(request: GuestRequest): String =
+    request.name.trim().ifEmpty { "Guest" }
+
+/** The ask, without the name, so the banner can show who and what on two lines. */
+internal fun requestAsk(request: GuestRequest): String = when (request.kind) {
+    "movie" -> "Wants to play “${request.payload?.title?.takeIf { it.isNotBlank() } ?: "a title"}”"
+    "pause" -> "Wants to pause"
+    "play" -> "Wants to play"
+    else -> "Sent a request"
+}
+
+/** What Accept will actually do, named on the button. */
+internal fun requestAcceptLabel(request: GuestRequest): String = when (request.kind) {
+    "pause" -> "Pause"
+    "play", "movie" -> "Play"
+    else -> "Accept"
+}
+
 private fun shareText(context: android.content.Context, text: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
