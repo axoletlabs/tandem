@@ -42,8 +42,11 @@ jobs:
       - name: Lint, unit tests, release APK
         run: |
           # GitHub expressions have no arithmetic; the version math lives in the shell.
+          # versionCode must only ever increase; the name comes from the CHANGELOG heading so
+          # the manifest, the APK and the release notes never disagree.
           VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          VERSION_NAME="0.1.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="$(head -1 CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+          VERSION_NAME="${VERSION_NAME:-0.1.${GITHUB_RUN_NUMBER}}"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           ./gradlew lintRelease testReleaseUnitTest assembleRelease --no-daemon --stacktrace \
@@ -51,11 +54,18 @@ jobs:
             -PcinepairVersionName="$VERSION_NAME"
       - name: Verify the signing key
         run: |
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -path '*/apksigner' | sort -V | tail -1)"
-          DIGEST="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          fi
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+          DIGEST="$(grep -i 'certificate SHA-256 digest' /tmp/certs.txt | head -1 | awk '{print $NF}' \
+            | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "digest: $DIGEST"
           if [ "$DIGEST" != "$CINEPAIR_CERT_SHA256" ]; then
-            echo "release APK signed by $DIGEST, expected $CINEPAIR_CERT_SHA256" >&2
+            echo "release APK signed by '$DIGEST', expected $CINEPAIR_CERT_SHA256" >&2
             exit 1
           fi
       - name: Prepare APK and update manifest
