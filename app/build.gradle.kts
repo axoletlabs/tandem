@@ -14,10 +14,10 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt()
             ?: providers.gradleProperty("watchpartyVersionCode").orNull?.toInt()
-            ?: 1310
+            ?: 2710
         versionName = providers.gradleProperty("cinepairVersionName").orNull
             ?: providers.gradleProperty("watchpartyVersionName").orNull
-            ?: "0.1.4"
+            ?: "0.1.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
