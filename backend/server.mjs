@@ -128,21 +128,23 @@ wss.on('connection', (ws) => {
     if (m.t === 'create') {
       if (role) return;
       const wanted = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      // A host that reconnects inside the grace window keeps its old code and its guests. The
+      // room is still in the map, so this check has to come before "is the code free".
+      const held = /^[A-Z0-9]{6}$/.test(wanted) ? rooms.get(wanted) : null;
+      if (held && held.host === null && held.hostGrace) {
+        clearTimeout(held.hostGrace);
+        held.hostGrace = null;
+        held.host = ws;
+        held.hostName = cleanName(m.name, held.hostName || 'Host');
+        code = wanted;
+        role = 'host';
+        send(ws, { t: 'room', code, state: held.state });
+        broadcastRoster(held);
+        return;
+      }
       const reusable = /^[A-Z0-9]{6}$/.test(wanted) && !rooms.has(wanted);
       code = reusable ? wanted : newCode();
       while (rooms.has(code)) code = newCode();
-      // A host that reconnects inside the grace window keeps its old code and its guests.
-      const existing = rooms.get(code);
-      if (existing && existing.hostGrace) {
-        clearTimeout(existing.hostGrace);
-        existing.hostGrace = null;
-        existing.host = ws;
-        existing.hostName = cleanName(m.name, existing.hostName || 'Host');
-        role = 'host';
-        send(ws, { t: 'room', code, state: existing.state });
-        broadcastRoster(existing);
-        return;
-      }
       const room = {
         host: ws,
         hostName: cleanName(m.name, 'Host'),
