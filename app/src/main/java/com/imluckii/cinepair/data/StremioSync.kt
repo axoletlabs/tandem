@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  * (`timeOffset` / `duration` / `video_id`). Pull merges them in one pass so a title cannot end up
  * on the shelf with its resume point missing.
  */
-class StremioSync(
+internal class StremioSync(
     private val client: StremioAccountClient,
     private val store: LibraryStore,
 ) {

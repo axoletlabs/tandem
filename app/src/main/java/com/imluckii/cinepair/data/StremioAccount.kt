@@ -94,7 +94,7 @@ class AccountStore(context: Context) {
  * `libraryItem` collection for library, watched and resume state. No Cinepair-owned account or
  * server exists.
  */
-class StremioAccountClient(
+internal class StremioAccountClient(
     private val transport: HttpTransport,
     private val baseUrl: String = API_URL,
 ) {
