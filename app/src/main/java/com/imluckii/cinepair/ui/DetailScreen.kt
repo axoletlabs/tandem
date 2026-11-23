@@ -173,8 +173,8 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
                 // without measuring the whole list at once.
                 val shape = when {
                     episodes.size == 1 -> WpGroupShape
-                    index == 0 -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                    index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+                    index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                    index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
                     else -> RectangleShape
                 }
                 Column(
@@ -439,7 +439,8 @@ private fun ActionGroup(
 ) {
     val hasTrailer = detail.trailer != null
     val hasImdb = detail.id.startsWith("tt")
-    InsetGroup(header = "More") {
+    // No header: "More" named nothing the rows don't say themselves.
+    InsetGroup {
         if (hasTrailer) {
             GroupRow(onClick = onTrailer) {
                 Icon(WpIcons.Play, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
