@@ -219,11 +219,13 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
+                // A corrupt store must not leave `settingsLoaded` unset: play() would wait for
+                // a gate that never opens. Defaults are the honest fallback.
                 LoadedStartup(
-                    settings = settingsStore.load(),
-                    library = libraryStore.library(),
-                    watched = libraryStore.watched(),
-                    continueWatching = libraryStore.continueWatching(),
+                    settings = runCatching { settingsStore.load() }.getOrDefault(AppSettings()),
+                    library = runCatching { libraryStore.library() }.getOrDefault(emptyList()),
+                    watched = runCatching { libraryStore.watched() }.getOrDefault(emptySet()),
+                    continueWatching = runCatching { libraryStore.continueWatching() }.getOrDefault(emptyList()),
                 )
             }
             mutableState.update {
