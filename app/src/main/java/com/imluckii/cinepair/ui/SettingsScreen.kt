@@ -238,7 +238,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         item {
             InsetGroup(
                 header = "Storage",
-                footer = "Artwork and catalogs rebuild themselves. Torrent pieces are deleted as soon as playback ends.",
+                footer = "Artwork and catalogs rebuild themselves. Torrent pieces are kept for quick restarts, up to about 4 GB, and older titles are dropped first.",
             ) {
                 GroupRow(onClick = { storageOpen = true }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {

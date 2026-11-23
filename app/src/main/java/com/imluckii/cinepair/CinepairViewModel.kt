@@ -9,7 +9,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -30,6 +32,7 @@ import com.imluckii.cinepair.data.LibraryStore
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.data.OkHttpTransport
 import com.imluckii.cinepair.data.SettingsStore
+import com.imluckii.cinepair.data.SourceRanking
 import com.imluckii.cinepair.data.StreamOption
 import com.imluckii.cinepair.data.StremioAccount
 import com.imluckii.cinepair.data.StremioAccountClient
@@ -130,6 +133,30 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private var lastProgressPushAt = 0L
     private val rememberLock = Mutex()
 
+    /** Tap timestamp for honest tap→attached→first-frame lines in logcat. */
+    private var tapStartedAt = 0L
+
+    /** Estimated hostClock − thisPhoneClock, refreshed from every room snapshot. */
+    @Volatile
+    private var clockOffsetMs = 0L
+    private var clockSamples = 0
+
+    /** Set once so a phone without Stremio says so on the first play, not on every one. */
+    private var stremioFallbackNoticed = false
+
+    /** Monotonic state sequence for this host session; guests drop reordered frames. */
+    private var broadcastSeq = 0L
+    private var lastSnapshotSeq = 0L
+
+    /** Streams fetched while the detail sheet was still opening; shown instantly when asked. */
+    private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, CachedSources>()
+
+    private data class CachedSources(val at: Long, val list: List<StreamOption>)
+
+    /** Persist/service work only when the room's identity actually changes, not on every frame. */
+    private var roomMarker: String? = null
+    private var rosterMarker: String? = null
+
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             refreshPlayback()
@@ -155,6 +182,13 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                     PLAYBACK_TAG,
                     "first frame after ${SystemClock.elapsedRealtime() - playerStartedAt} ms (decode ${renderTimeMs} ms)",
                 )
+            }
+            if (tapStartedAt != 0L) {
+                android.util.Log.i(
+                    PLAYBACK_TAG,
+                    "tap→first frame ${SystemClock.elapsedRealtime() - tapStartedAt} ms",
+                )
+                tapStartedAt = 0L
             }
         }
     }
@@ -182,7 +216,9 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             mutableState.update { it.copy(addons = installed) }
         }
         refreshHome()
-        probeEngine()
+        // A loopback HTTP probe costs nothing; a native session start on every launch does. The
+        // built-in engine is probed when it is actually needed (first play or the Settings Test).
+        warmEngineVerdict()
         updater.check()
         viewModelScope.launch { updater.state.collect { value -> mutableState.update { it.copy(update = value) } } }
         viewModelScope.launch { app.online.collect { online -> mutableState.update { it.copy(online = online) } } }
@@ -192,6 +228,17 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 mutableState.update { it.copy(room = session) }
                 persistRoom(session)
                 updateRequestToast(session)
+                if (session.role == RoomRole.HOST && session.phase == RoomPhase.LIVE) {
+                    // A guest that just joined is holding the last stored frame, which can be
+                    // stale (an old `at`, an old position). Re-broadcast as soon as the roster
+                    // changes so the join starts from the truth.
+                    val roster = session.participants.joinToString(",") { it.id + it.connected }
+                    if (roster != rosterMarker) {
+                        rosterMarker = roster
+                        if (currentMedia != null) broadcast()
+                    }
+                }
+                if (session.phase == RoomPhase.IDLE) rosterMarker = null
                 if (session.role == RoomRole.GUEST) {
                     val remote = session.lastState
                     if (remote != null && remote != lastRemote) {
@@ -398,6 +445,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                         watched = mergedWatched ?: it.watched,
                     )
                 }
+                warmSources(meta, first)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) } }
         }
@@ -434,6 +482,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
      */
     private fun playEpisode(item: MediaItem, episode: Episode) {
         val title = "${item.name} · S${episode.season} E${episode.episode}"
+        tapStartedAt = SystemClock.elapsedRealtime()
         currentItem = item
         lastRemote = null
         guestSourceKey = null
@@ -459,13 +508,14 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playbackJob = viewModelScope.launch {
             try {
                 player.stop()
-                currentMedia = null
-                val streams = repository.streams(item.type, episode.id)
-                val next = streams.firstOrNull { it.infoHash != null } ?: streams.firstOrNull()
+                val memoryKey = progressKey(item.id, episode)
+                val streams = rankedStreams(item.type, episode.id, memoryKey)
+                val next = streams.firstOrNull()
                     ?: error("No sources found for this episode.")
                 currentSource = next
                 val media = resolveSource(next, state.value.settings.engineMode)
                 currentMedia = media
+                rememberSource(memoryKey, next)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
                 startPlayer(media.url, title, item.poster, 0L, true)
@@ -488,19 +538,75 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         mutableState.update { it.copy(sourceSheet = true, loadingSources = true, sources = emptyList(), sourceError = null) }
         sourcesJob = viewModelScope.launch {
             try {
-                val sources = repository.streams(detail.type, id)
+                val memoryKey = if (detail.type == "series") progressKey(detail.id, state.value.selectedEpisode) else progressKey(detail.id, null)
+                val sources = rankedStreams(detail.type, id, memoryKey)
                 mutableState.update { it.copy(loadingSources = false, sources = sources, sourceError = if (sources.isEmpty()) "No sources found for this title. Try another episode or check again later." else null) }
+                preloadTopSource(sources)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingSources = false, sourceError = friendlyError(e, "Could not load sources.")) } }
         }
     }
 
-    override fun dismissSources() { sourcesJob?.cancel(); mutableState.update { it.copy(sourceSheet = false, loadingSources = false) } }
+    override fun dismissSources() {
+        sourcesJob?.cancel()
+        engine?.cancelPreload()
+        mutableState.update { it.copy(sourceSheet = false, loadingSources = false) }
+    }
+
+    /**
+     * Metadata and peer discovery for the top-ranked torrent start while the person is still
+     * reading the sheet. Files stay at IGNORE, so the cost is a few hundred KB of chatter, and
+     * the same handle is reused if that row is the one tapped.
+     */
+    private fun preloadTopSource(sources: List<StreamOption>) {
+        if (state.value.settings.engineMode != EngineMode.STANDALONE) return
+        val warm = sources.firstOrNull { !it.infoHash.isNullOrBlank() && it.url.isNullOrBlank() } ?: return
+        val hash = warm.infoHash ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { getEngine(EngineMode.STANDALONE).preload(hash, warm.sources) }
+        }
+    }
+
+    /** One ordered list: the remembered pick first, then the ranking. */
+    private suspend fun rankedStreams(type: String, id: String, memoryKey: String?): List<StreamOption> {
+        val cacheKey = "$type:$id"
+        val now = System.currentTimeMillis()
+        val hit = sourceCache[cacheKey]?.takeIf { now - it.at < SOURCE_TTL_MS }?.list
+        val sources = hit ?: repository.streams(type, id).also {
+            sourceCache[cacheKey] = CachedSources(now, it)
+        }
+        val preferred = memoryKey?.let { key -> withContext(Dispatchers.IO) { libraryStore.lastSource(key) } }
+        return SourceRanking.rank(sources, preferred)
+    }
+
+    /**
+     * The sheet is usually opened after a few seconds of reading, so the addon round trip starts
+     * as soon as the detail is known and the top torrent warms its metadata in the background.
+     */
+    private fun warmSources(item: MediaItem, episode: Episode?) {
+        viewModelScope.launch {
+            try {
+                val id = episode?.id ?: item.id
+                val list = rankedStreams(item.type, id, progressKey(item.id, episode))
+                preloadTopSource(list)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A warm-up that fails is invisible: the sheet does the real request.
+            }
+        }
+    }
+
+    private fun rememberSource(memoryKey: String, source: StreamOption) {
+        val key = SourceRanking.key(source) ?: return
+        viewModelScope.launch(Dispatchers.IO) { libraryStore.rememberSource(memoryKey, key) }
+    }
 
     override fun play(source: StreamOption) {
         if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE) { message("Ask the host to change the film."); return }
         val item = state.value.detail ?: currentItem ?: return
         val episode = state.value.selectedEpisode
+        tapStartedAt = SystemClock.elapsedRealtime()
         // Pause the previous selection for everyone while the next torrent obtains metadata.
         if (currentMedia != null) { player.pause(); broadcast() }
         currentSource = source
@@ -515,17 +621,23 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playbackJob = viewModelScope.launch {
             try {
                 player.stop()
-                currentMedia = null
-                val media = resolveSource(source, state.value.settings.engineMode)
+                // Keep `currentMedia` until the new source resolves: resolveSource uses it to
+                // decide whether the running torrent can be reused instead of stopped.
+                val saved = withContext(Dispatchers.IO) {
+                    libraryStore.entryFor(item.id, episode)?.takeIf { it.fraction < 0.95f }
+                }
+                val media = resolveSource(
+                    source,
+                    state.value.settings.engineMode,
+                    startOffsetMs = saved?.positionMs ?: 0L,
+                    durationMs = saved?.durationMs ?: 0L,
+                )
                 currentMedia = media
+                rememberSource(progressKey(item.id, episode), source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
-                val resume = libraryStore.entryFor(item.id, episode)
-                    ?.takeIf { it.fraction < 0.95f }
-                    ?.positionMs
-                    ?: 0L
                 activeSubtitle = null
-                startPlayer(media.url, title, item.poster, resume, true)
+                startPlayer(media.url, title, item.poster, saved?.positionMs ?: 0L, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -534,23 +646,52 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun resolveSource(source: StreamOption, mode: EngineMode): EngineMedia {
+    private suspend fun resolveSource(
+        source: StreamOption,
+        mode: EngineMode,
+        startOffsetMs: Long = 0,
+        durationMs: Long = 0,
+    ): EngineMedia {
         val startedAt = SystemClock.elapsedRealtime()
         source.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let {
             android.util.Log.i(PLAYBACK_TAG, "direct stream resolved in ${SystemClock.elapsedRealtime() - startedAt} ms")
             return EngineMedia(it, "", 0)
         }
         val hash = source.infoHash ?: error("This source cannot be played here. Choose another source.")
-        val provider = getEngine(mode)
+        val provider = playbackEngine(mode)
         // Re-picking another file from the torrent already running would throw away a warm
-        // session and re-fetch metadata (tens of seconds). Only stop for a real switch.
-        if (currentMedia?.infoHash != hash) provider.stop()
-        val resolved = provider.prepare(EngineRequest(hash, source.fileIdx, source.behaviorHints?.get("filename")?.toString()?.trim('"'), source.sources))
+        // session and re-fetch metadata (tens of seconds). prepare() switches a different
+        // torrent itself, so stopping here would only kill a preloaded handle.
+        val resolved = provider.prepare(
+            EngineRequest(
+                hash,
+                source.fileIdx,
+                source.behaviorHints?.get("filename")?.toString()?.trim('"'),
+                source.sources,
+                startOffsetMs = startOffsetMs,
+                durationMs = durationMs,
+            ),
+        )
         android.util.Log.i(
             PLAYBACK_TAG,
             "${mode.name.lowercase()} prepared in ${SystemClock.elapsedRealtime() - startedAt} ms",
         )
         return resolved
+    }
+
+    /**
+     * The engine for playback, using the verdict the startup probe already paid for. A phone
+     * without Stremio must not burn 2.5-7.5 s on a loopback detect before falling back.
+     */
+    private suspend fun playbackEngine(mode: EngineMode): TorrentEngine {
+        if (mode == EngineMode.STREMIO && state.value.engineAvailable == false) {
+            if (!stremioFallbackNoticed) {
+                stremioFallbackNoticed = true
+                message("Stremio isn't running, so the built-in engine is playing this.")
+            }
+            return getEngine(EngineMode.STANDALONE)
+        }
+        return getEngine(mode)
     }
 
     private companion object {
@@ -561,6 +702,21 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
 
         /** This close to the end counts as finished rather than resumable. */
         const val FINISH_WINDOW_MS = 20_000L
+
+        /** A prefetched addon response is still fresh enough to show without a second request. */
+        const val SOURCE_TTL_MS = 60_000L
+
+        /** A clock difference beyond this is a real jump, not drift to nudge with playback speed. */
+        const val HARD_SEEK_MS = 5_000L
+
+        /** Stay this far from the end so a seek never lands on ENDED. */
+        const val END_GUARD_MS = 500L
+
+        /** A guest ask older than this is treated as lost, not as a reason to block the next. */
+        const val PENDING_ASK_MS = 30_000L
+
+        /** A host frame older than this is stale (a stored join frame, not a live clock). */
+        const val STALE_SNAPSHOT_MS = 30_000L
 
         /**
          * Resume points reach the account at most once a minute during playback, and at once on
@@ -590,9 +746,23 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
         android.util.Log.i(PLAYBACK_TAG, "media item attached; waiting for first frame")
+        if (tapStartedAt != 0L) {
+            android.util.Log.i(PLAYBACK_TAG, "tap→attached ${SystemClock.elapsedRealtime() - tapStartedAt} ms")
+        }
         attachMedia(url, title, poster, position, playing, activeSubtitle)
         runCatching { app.startService(Intent(app, PlaybackService::class.java)) }
         mutableState.update { it.copy(playback = it.playback.copy(visible = true, expanded = true, title = title, poster = poster, error = null, buffering = true)) }
+    }
+
+    /** An explicit container hint saves ExoPlayer a sniffing read and a class of misdetection. */
+    private fun mimeFor(url: String): String? = when (url.substringBefore('?').substringAfterLast('.', "").lowercase()) {
+        "mp4", "m4v" -> MimeTypes.VIDEO_MP4
+        "mkv" -> MimeTypes.VIDEO_MATROSKA
+        "webm" -> MimeTypes.VIDEO_WEBM
+        "ts", "m2ts", "mts" -> MimeTypes.VIDEO_MP2T
+        "mov" -> MimeTypes.VIDEO_QUICKTIME
+        "avi" -> MimeTypes.VIDEO_AVI
+        else -> null
     }
 
     /**
@@ -610,6 +780,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     ) {
         val builder = PlayerItem.Builder()
             .setUri(url)
+            .setMimeType(mimeFor(url))
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -704,7 +875,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     }
     override fun seekTo(positionMs: Long) {
         if (isGuest()) { message("The host controls seeking."); return }
-        player.seekTo(positionMs.coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        player.seekTo(clampToMedia(positionMs))
         broadcast()
     }
     override fun retryPlayback() {
@@ -827,8 +998,26 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         if (session.role != RoomRole.HOST || session.phase != RoomPhase.LIVE) return
         val media = currentMedia ?: return
         val playback = state.value.playback
-        val sharedUrl = if (session.local) session.hostAddress?.let { "http://$it:${LanStreamProxy.PORT}/stream" } else media.url.takeIf { !it.contains("127.0.0.1") && !it.contains("localhost") }
-        room.broadcast(PlaybackSnapshot(media.infoHash, media.fileIndex, playback.title, playback.poster, player.isPlaying, player.currentPosition.coerceAtLeast(0) / 1000.0, System.currentTimeMillis(), streamUrl = sharedUrl))
+        val sharedUrl = if (session.local) session.hostAddress?.let { "http://$it:${streamProxy.port}/stream" } else media.url.takeIf { !it.contains("127.0.0.1") && !it.contains("localhost") }
+        // Intent, not `isPlaying`: a host that is buffering still wants guests to play.
+        val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        broadcastSeq += 1
+        room.broadcast(
+            PlaybackSnapshot(
+                infoHash = media.infoHash,
+                fileIdx = media.fileIndex,
+                title = playback.title,
+                poster = playback.poster,
+                playing = playing,
+                position = player.currentPosition.coerceAtLeast(0) / 1000.0,
+                at = System.currentTimeMillis(),
+                streamUrl = sharedUrl,
+                trackers = currentSource?.sources.orEmpty(),
+                filename = currentSource?.behaviorHints?.get("filename")?.toString()?.trim('"'),
+                buffering = playback.buffering,
+                seq = broadcastSeq,
+            ),
+        )
         lastBroadcastAt = System.currentTimeMillis()
     }
 
@@ -839,6 +1028,17 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             return
         }
         if (snapshot.infoHash.isBlank() && snapshot.streamUrl.isNullOrBlank()) return
+        // A stored (or out-of-order) frame must not seek a fresh guest to an old position. Before
+        // any clock sample exists, only the raw stamp can tell; afterwards the sequence does.
+        if (snapshot.playing && snapshot.at > 0 && clockSamples == 0 &&
+            System.currentTimeMillis() - snapshot.at > STALE_SNAPSHOT_MS
+        ) return
+        noteClock(snapshot)
+        if (snapshot.seq > 0) {
+            if (snapshot.seq == 1L) lastSnapshotSeq = 0L
+            if (snapshot.seq < lastSnapshotSeq) return
+            lastSnapshotSeq = snapshot.seq
+        }
         val sourceKey = "${snapshot.infoHash}/${snapshot.fileIdx}/${snapshot.streamUrl.orEmpty()}"
         if (guestSourceKey != sourceKey || !state.value.playback.visible) {
             guestSourceKey = sourceKey
@@ -861,7 +1061,14 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                     val media = if (direct != null) EngineMedia(direct, snapshot.infoHash, snapshot.fileIdx) else {
                         var mode = state.value.settings.engineMode
                         if (mode == EngineMode.STREMIO && !getEngine(mode).probe()) { mode = EngineMode.STANDALONE; message("Using the built-in engine for this room.") }
-                        getEngine(mode).prepare(EngineRequest(snapshot.infoHash, snapshot.fileIdx))
+                        getEngine(mode).prepare(
+                            EngineRequest(
+                                infoHash = snapshot.infoHash,
+                                fileIndex = snapshot.fileIdx,
+                                fileName = snapshot.filename,
+                                trackers = snapshot.trackers,
+                            ),
+                        )
                     }
                     currentMedia = media
                     val latest = lastRemote ?: snapshot
@@ -872,30 +1079,88 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         } else followClock(snapshot)
     }
 
+    /**
+     * The two phones do not share a clock. Each snapshot carries the host's send stamp, so its
+     * distance from this phone's clock estimates the offset; an exponential average keeps a
+     * single slow frame from shifting playback by seconds.
+     */
+    private fun noteClock(snapshot: PlaybackSnapshot) {
+        if (snapshot.at <= 0) return
+        val sample = snapshot.at - System.currentTimeMillis()
+        clockOffsetMs = if (clockSamples == 0) sample else (clockOffsetMs * 0.8 + sample * 0.2).toLong()
+        if (clockSamples < 30) clockSamples++
+    }
+
     private fun targetPosition(snapshot: PlaybackSnapshot): Long {
-        val elapsed = if (snapshot.playing) (System.currentTimeMillis() - snapshot.at).coerceAtLeast(0) / 1000.0 else 0.0
+        val elapsed = if (snapshot.playing) {
+            (System.currentTimeMillis() + clockOffsetMs - snapshot.at).coerceAtLeast(0) / 1000.0
+        } else {
+            0.0
+        }
         return ((snapshot.position + elapsed) * 1000).toLong().coerceAtLeast(0)
     }
 
     private fun followClock(snapshot: PlaybackSnapshot) {
         if (snapshot.end || !state.value.playback.visible || player.mediaItemCount == 0) return
         val target = targetPosition(snapshot)
-        // A moving clock must wait for an in-flight read/decoder startup. A paused
-        // clock is fixed, so apply it once even while buffering (including host seeks).
-        if ((player.playbackState == Player.STATE_READY || !snapshot.playing) &&
-            abs(player.currentPosition - target) > 2_000) player.seekTo(target)
-        if (player.playWhenReady != snapshot.playing) player.playWhenReady = snapshot.playing
+        val current = player.currentPosition
+        val drift = target - current
+        // Small drift is corrected by playing 3% fast or slow for a moment; a big one is a real
+        // jump (a join, a pause, a host seek) and is applied at once, clamped inside the film.
+        if (snapshot.playing && player.playbackState == Player.STATE_READY &&
+            abs(drift) in 250..HARD_SEEK_MS
+        ) {
+            val speed = (1.0 + drift.toDouble() / 4_000.0).coerceIn(0.97, 1.03)
+            player.setPlaybackSpeed(speed.toFloat())
+        } else {
+            if (player.playbackParameters.speed != 1f) player.setPlaybackSpeed(1f)
+            if (snapshot.playing || player.playbackState != Player.STATE_READY) {
+                if (abs(drift) > HARD_SEEK_MS && snapshot.playing) player.seekTo(clampToMedia(target))
+                else if (!snapshot.playing && abs(drift) > 2_000) player.seekTo(clampToMedia(target))
+            } else if (abs(drift) > 2_000) {
+                player.seekTo(clampToMedia(target))
+            }
+        }
+        if (player.playWhenReady != snapshot.playing) {
+            player.playWhenReady = snapshot.playing
+            if (!snapshot.playing) player.setPlaybackSpeed(1f)
+        }
+    }
+
+    /** Never seek to the last half second: ExoPlayer reports ENDED and the room jumps home. */
+    private fun clampToMedia(positionMs: Long): Long {
+        val duration = player.duration
+        return if (duration > 0 && duration != C.TIME_UNSET) {
+            positionMs.coerceIn(0, (duration - END_GUARD_MS).coerceAtLeast(0))
+        } else {
+            positionMs.coerceAtLeast(0)
+        }
     }
 
     override fun request(kind: String) {
-        if (room.session.value.pendingRequest != null) { message("The host is still answering your last request."); return }
+        if (blockedByPendingAsk()) return
         room.request(kind)
         message(if (kind == "pause") "Asked the host to pause." else "Asked the host to play.")
     }
     override fun requestMovie(item: MediaItem) {
-        if (room.session.value.pendingRequest != null) { message("The host is still answering your last request."); return }
+        if (blockedByPendingAsk()) return
         room.request("movie", MovieRequest(item.id, item.name, item.poster))
         message("Asked the host to play “${item.name}”.")
+    }
+
+    /** An ask the host never answered stops blocking; the next tap sends a fresh one. */
+    private fun blockedByPendingAsk(): Boolean {
+        val session = room.session.value
+        val pending = session.pendingRequest ?: return false
+        if (System.currentTimeMillis() - session.pendingSince > PENDING_ASK_MS) {
+            room.clearPending()
+            return false
+        }
+        message(
+            if (pending == "movie") "The host is still answering your last request."
+            else "The host is still answering your last request.",
+        )
+        return true
     }
     override fun requestTitle() {
         if (!isGuest()) { message("Join a room to ask the host for a title."); return }
@@ -987,12 +1252,14 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                         ),
                     )
                 }
-                val streams = repository.streams(meta.type, id)
-                val source = streams.firstOrNull { it.infoHash != null } ?: streams.firstOrNull()
+                val memoryKey = progressKey(meta.id, target)
+                val streams = rankedStreams(meta.type, id, memoryKey)
+                val source = streams.firstOrNull()
                     ?: error("No sources found for that title right now.")
                 currentSource = source
                 val media = resolveSource(source, state.value.settings.engineMode)
                 currentMedia = media
+                rememberSource(memoryKey, source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
                 activeSubtitle = null
@@ -1443,12 +1710,19 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playbackJob = viewModelScope.launch {
             try {
                 player.stop()
-                val streams = repository.streams(item.type, episode?.id ?: item.id)
-                val source = streams.firstOrNull { it.infoHash != null } ?: streams.firstOrNull()
+                val memoryKey = progressKey(item.id, episode)
+                val streams = rankedStreams(item.type, episode?.id ?: item.id, memoryKey)
+                val source = streams.firstOrNull()
                     ?: error("No sources found for this title right now.")
                 currentSource = source
-                val media = resolveSource(source, state.value.settings.engineMode)
+                val media = resolveSource(
+                    source,
+                    state.value.settings.engineMode,
+                    startOffsetMs = entry.positionMs,
+                    durationMs = entry.durationMs,
+                )
                 currentMedia = media
+                rememberSource(memoryKey, source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
                 activeSubtitle = null
@@ -1479,18 +1753,22 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         if (!force && now - lastProgressSavedAt < PROGRESS_INTERVAL_MS) return
         lastProgressSavedAt = now
         val episode = episodeFor(playback, item)
-        val saved = libraryStore.saveProgress(item, episode, playback.positionMs, playback.durationMs)
-        val rail = saved
-            .filter { entry: ContinueItem -> entry.fraction < 0.95f }
-            .sortedByDescending { entry: ContinueItem -> entry.at }
-            .take(12)
-        mutableState.update { it.copy(continueWatching = rail) }
-        rememberItem(item)
+        val position = playback.positionMs
+        val duration = playback.durationMs
         val account = state.value.account
-        if (account != null && (force || now - lastProgressPushAt >= REMOTE_PROGRESS_INTERVAL_MS)) {
-            lastProgressPushAt = now
-            libraryStore.entryFor(item.id, episode)?.let { entry ->
-                pushToAccount { stremioSync.pushItem(account, item, progress = entry) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = libraryStore.saveProgress(item, episode, position, duration)
+            val rail = saved
+                .filter { entry: ContinueItem -> entry.fraction < 0.95f }
+                .sortedByDescending { entry: ContinueItem -> entry.at }
+                .take(12)
+            withContext(Dispatchers.Main) { mutableState.update { it.copy(continueWatching = rail) } }
+            rememberItem(item)
+            if (account != null && (force || now - lastProgressPushAt >= REMOTE_PROGRESS_INTERVAL_MS)) {
+                lastProgressPushAt = now
+                libraryStore.entryFor(item.id, episode)?.let { entry ->
+                    pushToAccount { stremioSync.pushItem(account, item, progress = entry) }
+                }
             }
         }
     }
@@ -1504,13 +1782,20 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         watchedForThisPlayback = true
         val episode = episodeFor(playback, item)
         val key = progressKey(item.id, episode)
-        val watched = libraryStore.markWatched(key)
-        libraryStore.removeProgress(key)
-        mutableState.update { it.copy(watched = watched, continueWatching = libraryStore.continueWatching()) }
-        val account = state.value.account ?: return
-        libraryStore.remember(item)
-        pushToAccount {
-            stremioSync.pushItem(account, item, clearProgress = true)
+        val account = state.value.account
+        viewModelScope.launch(Dispatchers.IO) {
+            val watched = libraryStore.markWatched(key)
+            libraryStore.removeProgress(key)
+            val rail = libraryStore.continueWatching()
+            withContext(Dispatchers.Main) {
+                mutableState.update { it.copy(watched = watched, continueWatching = rail) }
+            }
+            if (account != null) {
+                libraryStore.remember(item)
+                pushToAccount {
+                    stremioSync.pushItem(account, item, clearProgress = true)
+                }
+            }
         }
     }
 
@@ -1588,14 +1873,24 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         if (state.value.engineChecking) return
         viewModelScope.launch {
             val settings = state.value.settings
-            mutableState.update { it.copy(engineChecking = true, engineAvailable = null, engineTestMessage = null) }
+            mutableState.update { it.copy(engineChecking = true, engineTestMessage = null) }
             var provider: TorrentEngine? = null
+            var adopted = false
             try {
                 provider = withContext(Dispatchers.IO) {
                     if (settings.engineMode == EngineMode.STREMIO) StremioEngine(app.client, settings.stremioUrl)
                     else StandaloneEngine(app)
                 }
                 val available = withContext(Dispatchers.IO) { provider.probe() }
+                withContext(Dispatchers.IO) {
+                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, available)
+                }
+                // The probe already paid for a live session or a bound server: keep it instead
+                // of closing it and starting the identical object on the first play.
+                val ready = provider
+                if (available && ready != null && !state.value.playback.visible) {
+                    adopted = adoptEngine(ready, settings.engineMode, settings.stremioUrl)
+                }
                 val explanation = when {
                     available && settings.engineMode == EngineMode.STREMIO ->
                         "Working: Stremio answered at ${settings.stremioUrl}."
@@ -1608,6 +1903,9 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                withContext(Dispatchers.IO) {
+                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, false)
+                }
                 mutableState.update {
                     it.copy(
                         engineChecking = false,
@@ -1616,9 +1914,47 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } finally {
-                withContext(kotlinx.coroutines.NonCancellable) { runCatching { provider?.close() } }
+                if (!adopted) {
+                    withContext(kotlinx.coroutines.NonCancellable) { runCatching { provider?.close() } }
+                }
             }
         }
+    }
+
+    /**
+     * Use a cached engine verdict when it is fresh, so a resume does not pay for a probe that
+     * said the same thing minutes ago. The Settings Test still forces a real probe.
+     */
+    private fun warmEngineVerdict() {
+        viewModelScope.launch {
+            val settings = state.value.settings
+            val cached = withContext(Dispatchers.IO) {
+                settingsStore.cachedVerdict(settings.engineMode, settings.stremioUrl)
+            }
+            when {
+                cached != null -> mutableState.update { it.copy(engineAvailable = cached) }
+                settings.engineMode == EngineMode.STREMIO -> probeEngine()
+            }
+        }
+    }
+
+    private fun adoptEngine(provider: TorrentEngine, mode: EngineMode, base: String): Boolean {
+        val settledBase = base.trim().trimEnd('/')
+        val current = engine
+        if (current === provider) return true
+        if (current != null && engineMode == mode && engineBase == settledBase) {
+            // A matching engine is already live; keep the probe's verdict, drop the extra session.
+            return false
+        }
+        engineStatusJob?.cancel()
+        engine?.close()
+        engine = provider
+        engineMode = mode
+        engineBase = settledBase
+        engineStatusJob = viewModelScope.launch {
+            provider.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } }
+        }
+        return true
     }
 
     override fun useBuiltInEngine() {
@@ -1673,7 +2009,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     override fun dismissUpdate() = updater.dismiss()
     fun onResume() {
         updater.onResume()
-        probeEngine()
+        warmEngineVerdict()
         resumeRoomIfNeeded()
     }
 
@@ -1709,13 +2045,18 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         // The initial IDLE emission arrives before the first resume; do not mistake it for
         // the user closing the room and wipe the session that is about to be restored.
         if (session.phase == RoomPhase.IDLE && !resumeChecked) return
+        // The session flow emits on every roster and snapshot change; only a real identity or
+        // phase change needs a disk write or a service call.
+        val marker = "${session.phase}|${session.role}|${session.code}|${session.local}"
+        if (marker == roomMarker) return
+        roomMarker = marker
         when (session.phase) {
             RoomPhase.LIVE -> {
                 roomStore.save(session, state.value.settings.name)
-                if (session.role == RoomRole.HOST && session.local) RoomService.start(app) else RoomService.stop(app)
+                if (session.role == RoomRole.HOST) RoomService.start(app) else RoomService.stop(app)
             }
             RoomPhase.CONNECTING, RoomPhase.RECONNECTING -> {
-                if (session.role == RoomRole.HOST && session.local) RoomService.start(app)
+                if (session.role == RoomRole.HOST) RoomService.start(app)
             }
             RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> {
                 roomStore.clear()

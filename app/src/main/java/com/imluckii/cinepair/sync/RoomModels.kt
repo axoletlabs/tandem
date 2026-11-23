@@ -59,6 +59,14 @@ data class PlaybackSnapshot(
     val at: Long = 0,
     val end: Boolean = false,
     val streamUrl: String? = null,
+    /** Announce URLs for this exact stream, so a guest does not have to search for peers again. */
+    val trackers: List<String> = emptyList(),
+    /** The file the host picked inside the torrent, when the addon named it. */
+    val filename: String? = null,
+    /** The host is waiting on data; the guest should keep the film open, not pause it. */
+    val buffering: Boolean = false,
+    /** Monotonic per host session; lets a guest drop a frame that arrived out of order. */
+    val seq: Long = 0,
 )
 
 /** Everything the UI needs to render the room, exposed as [WatchRoom.session]. */
@@ -75,6 +83,8 @@ data class RoomSession(
     val lastResult: RequestResult? = null,
     /** Kind of the guest ask that is still waiting for the host's answer. */
     val pendingRequest: String? = null,
+    /** When that ask was sent, so a host that never answers cannot block the next one forever. */
+    val pendingSince: Long = 0,
     val message: String? = null,
     /** Machine reason from the server, e.g. `not-found`, `full`, `host-away`. */
     val reason: String? = null,

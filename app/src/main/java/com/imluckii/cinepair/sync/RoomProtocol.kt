@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -25,6 +27,9 @@ internal object RoomWire {
 
     /** Same bound as the proven client's `MAX_BUFFER`. */
     const val MAX_FRAME_CHARS: Int = 512 * 1024
+
+    /** Announce URLs per state frame; a torrent never needs dozens. */
+    const val MAX_TRACKERS: Int = 24
 
     val json: Json = Json {
         ignoreUnknownKeys = true
@@ -76,6 +81,12 @@ internal object RoomWire {
         put("position", snapshot.position)
         if (snapshot.end) put("end", true)
         if (!snapshot.streamUrl.isNullOrEmpty()) put("streamUrl", snapshot.streamUrl)
+        if (snapshot.trackers.isNotEmpty()) {
+            put("trackers", buildJsonArray { snapshot.trackers.take(MAX_TRACKERS).forEach { add(it) } })
+        }
+        if (!snapshot.filename.isNullOrEmpty()) put("filename", snapshot.filename)
+        if (snapshot.buffering) put("buffering", true)
+        if (snapshot.seq > 0) put("seq", snapshot.seq)
     }
 
     fun request(rid: String, kind: String, payload: MovieRequest?): JsonObject = buildJsonObject {
@@ -114,6 +125,13 @@ internal object RoomWire {
         at = frame.long("at") ?: fallbackAt,
         end = frame.bool("end") ?: false,
         streamUrl = frame.string("streamUrl")?.takeIf { it.isNotEmpty() },
+        trackers = frame.array("trackers")
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { url -> url.isNotBlank() } }
+            ?.take(MAX_TRACKERS)
+            .orEmpty(),
+        filename = frame.string("filename")?.takeIf { it.isNotEmpty() },
+        buffering = frame.bool("buffering") ?: false,
+        seq = frame.long("seq") ?: 0,
     )
 
     fun toMovieRequest(obj: JsonObject): MovieRequest = MovieRequest(

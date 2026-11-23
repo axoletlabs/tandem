@@ -48,7 +48,8 @@ The JVM tests do not load native code. The only native integration test is
 ### Session
 
 * One `SessionManager` per `StandaloneEngine` instance, started on first `probe()`/`prepare()`.
-* Settings: 4 MiB metadata limit, 160 connections, 4 active torrents, 2 000 alert slots.
+* Settings: 4 MiB metadata limit, 220 connections, 6 active torrents, 2 000 alert slots, all
+  tracker tiers announced at once, 5 s request timeout and 8 s peer-connect timeout.
 * DHT explicitly enabled with `router.bittorrent.com:6881`, `dht.transmissionbt.com:6881`,
   `router.utorrent.com:6881` and `dht.libtorrent.org:25401`. (libtorrent4j also injects its own
   default routers when a settings pack has none — verified in `SessionManager.start` — but the

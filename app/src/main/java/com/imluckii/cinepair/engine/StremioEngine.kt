@@ -309,12 +309,7 @@ class StremioEngine internal constructor(
         put(
             "announce",
             buildJsonArray {
-                (request.trackers + DefaultTrackers.PUBLIC)
-                    .asSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .forEach { add(it) }
+                Trackers.withDefaults(request.trackers).forEach { add(it) }
             },
         )
         val name = request.fileName?.trim()?.takeIf { it.isNotEmpty() }

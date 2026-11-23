@@ -10,6 +10,9 @@ data class EngineRequest(
     val fileIndex: Int? = null,
     val fileName: String? = null,
     val trackers: List<String> = emptyList(),
+    /** Where playback will start, so the engine prioritises that region instead of the head. */
+    val startOffsetMs: Long = 0,
+    val durationMs: Long = 0,
 )
 
 data class EngineMedia(val url: String, val infoHash: String, val fileIndex: Int)
@@ -27,4 +30,13 @@ interface TorrentEngine : AutoCloseable {
     suspend fun probe(): Boolean
     suspend fun prepare(request: EngineRequest): EngineMedia
     suspend fun stop()
+
+    /**
+     * Warm metadata and peer discovery for a hash the user is likely to play next, without
+     * downloading video data. Engines that resolve everything at prepare time ignore this.
+     */
+    suspend fun preload(infoHash: String, trackers: List<String>) = Unit
+
+    /** Drop the warm-up started by [preload] when the user moved on. */
+    fun cancelPreload() = Unit
 }

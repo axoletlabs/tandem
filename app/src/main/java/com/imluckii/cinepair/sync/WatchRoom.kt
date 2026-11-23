@@ -222,12 +222,24 @@ class WatchRoom(
         // No host in the room, no one to answer: an ask sent into a host-away wait is lost.
         if (_session.value.phase != LIVE) return
         // Double taps and repeated asks while one is still pending would just stack up on the
-        // host's screen; the pending ask is the answer to every tap until it is resolved.
-        if (_session.value.pendingRequest != null) return
+        // host's screen; the pending ask is the answer to every tap until it is resolved, or
+        // until it has clearly been lost.
+        val pending = _session.value.pendingRequest
+        if (pending != null) {
+            if (System.currentTimeMillis() - _session.value.pendingSince < REQUEST_TIMEOUT_MS) return
+            patch(rt) { it.copy(pendingRequest = null, pendingSince = 0) }
+        }
         val rid = "c${requestSeq.incrementAndGet()}"
         if (rt.wire?.send(RoomWire.request(rid, kind, payload)) == true) {
-            patch(rt) { it.copy(pendingRequest = kind) }
+            patch(rt) { it.copy(pendingRequest = kind, pendingSince = System.currentTimeMillis()) }
         }
+    }
+
+    /** Drop a stale ask after the host stopped answering, so the next tap is not blocked. */
+    fun clearPending() {
+        val rt = runtime ?: return
+        if (rt.role != GUEST) return
+        patch(rt) { it.copy(pendingRequest = null, pendingSince = 0) }
     }
 
     /** Host: answer a guest request so their screen stops waiting. */
@@ -360,18 +372,23 @@ class WatchRoom(
             }
             if (rt.leaving || rt.finite || end.finite || !currentCoroutineContext().isActive) return
             if (end.fatal != null) fatal = end.fatal
-            if (rt.sawRoom) rt.retries = 0
-            rt.retries += 1
-            if (rt.retries > MAX_RETRIES) {
-                patch(rt) {
-                    it.copy(
-                        phase = ERROR,
-                        message = fatal ?: "Lost the sync server. Your room is closed.",
-                    )
+            if (rt.sawRoom) {
+                rt.retries = 0
+                rt.retryStartedAt = 0L
+            } else {
+                if (rt.retryStartedAt == 0L) rt.retryStartedAt = System.currentTimeMillis()
+                if (System.currentTimeMillis() - rt.retryStartedAt >= RETRY_WINDOW_MS) {
+                    patch(rt) {
+                        it.copy(
+                            phase = ERROR,
+                            message = fatal ?: "Lost the sync server. Your room is closed.",
+                        )
+                    }
+                    return
                 }
-                return
             }
-            delay(1_200L * rt.retries)
+            rt.retries += 1
+            delay(reconnectDelay(rt.retries))
         }
     }
 
@@ -409,23 +426,32 @@ class WatchRoom(
                 continue
             }
             // A dropped connection also drops the ask: never show "waiting" forever.
-            patch(rt) { it.copy(pendingRequest = null) }
+            patch(rt) { it.copy(pendingRequest = null, pendingSince = 0) }
             if (end.fatal != null) fatal = end.fatal
-            if (rt.sawRoom) rt.retries = 0
-            rt.retries += 1
-            if (rt.retries > MAX_RETRIES) {
-                val message = fatal ?: if (useHint) {
-                    "Could not stay connected to $host:${target.port}. Check that both phones are " +
-                        "on the same Wi-Fi and the host still has the room open."
-                } else {
-                    "Lost the room. The host may have closed it."
+            if (rt.sawRoom) {
+                rt.retries = 0
+                rt.retryStartedAt = 0L
+            } else {
+                if (rt.retryStartedAt == 0L) rt.retryStartedAt = System.currentTimeMillis()
+                if (System.currentTimeMillis() - rt.retryStartedAt >= RETRY_WINDOW_MS) {
+                    val message = fatal ?: if (useHint) {
+                        "Could not stay connected to $host:${target.port}. Check that both phones are " +
+                            "on the same Wi-Fi and the host still has the room open."
+                    } else {
+                        "Lost the room. The host may have closed it."
+                    }
+                    patch(rt) { it.copy(phase = ERROR, message = message) }
+                    return
                 }
-                patch(rt) { it.copy(phase = ERROR, message = message) }
-                return
             }
-            delay(1_200L * rt.retries)
+            rt.retries += 1
+            delay(reconnectDelay(rt.retries))
         }
     }
+
+    /** Fast at first, then settle at a few seconds: never give up inside [RETRY_WINDOW_MS]. */
+    private fun reconnectDelay(retries: Int): Long =
+        (1_200L * retries).coerceIn(1_200L, 8_000L)
 
     private suspend fun relayAttempt(
         rt: Runtime,
@@ -449,9 +475,17 @@ class WatchRoom(
             onFrame = { frame -> handleFrame(rt, frame) },
             onOpen = {
                 rt.wire = transport
+                rt.lastPongAt = System.currentTimeMillis()
                 heartbeat.set(rt.scope.launch {
                     while (isActive) {
                         delay(HEARTBEAT_MS)
+                        val now = System.currentTimeMillis()
+                        if (rt.lastPongAt > 0 && now - rt.lastPongAt > WATCHDOG_MS) {
+                            // A half-open socket (cell handoff, tunnel drop) never reports a
+                            // failure; no pong for this long means it is dead.
+                            finish(AttemptEnd(finite = rt.finite, fatal = null))
+                            break
+                        }
                         transport.send(RoomWire.ping())
                     }
                 })
@@ -515,12 +549,18 @@ class WatchRoom(
         )
         rt.wire = peer
         peer.start()
+        rt.lastPongAt = System.currentTimeMillis()
 
         val name = rt.settledName.get().ifBlank { rt.initialName }
         peer.send(RoomWire.join(code, name.ifBlank { null }))
         heartbeat = rt.scope.launch {
             while (isActive) {
                 delay(HEARTBEAT_MS)
+                val now = System.currentTimeMillis()
+                if (rt.lastPongAt > 0 && now - rt.lastPongAt > WATCHDOG_MS) {
+                    runCatching { peer.close() }
+                    break
+                }
                 peer.send(RoomWire.ping())
             }
         }
@@ -548,6 +588,8 @@ class WatchRoom(
             "req-result" -> if (rt.role == GUEST) onResult(rt, frame)
             "kicked" -> onKicked(rt, frame)
             "err" -> onError(rt, frame)
+            "pong" -> rt.lastPongAt = System.currentTimeMillis()
+            "ping" -> rt.wire?.send(RoomWire.pong())
             else -> Unit
         }
     }
@@ -655,13 +697,13 @@ class WatchRoom(
             message = frame.string("message"),
             reason = frame.string("reason"),
         )
-        patch(rt) { it.copy(lastResult = result, pendingRequest = null) }
+        patch(rt) { it.copy(lastResult = result, pendingRequest = null, pendingSince = 0) }
     }
 
     private fun onKicked(rt: Runtime, frame: JsonObject) {
         rt.finite = true
         val message = frame.string("msg") ?: "The host removed you from the room."
-        patch(rt) { it.copy(phase = ENDED, message = message, requests = emptyList(), pendingRequest = null) }
+        patch(rt) { it.copy(phase = ENDED, message = message, requests = emptyList(), pendingRequest = null, pendingSince = 0) }
         rt.wire?.close()
     }
 
@@ -677,6 +719,7 @@ class WatchRoom(
                     message = msg ?: "The host is reconnecting.",
                     reason = reason,
                     pendingRequest = null,
+                    pendingSince = 0,
                     participants = it.participants.map { p ->
                         if (p.id == "host") p.copy(connected = false) else p
                     },
@@ -731,6 +774,8 @@ class WatchRoom(
         @Volatile var sawRoom = false
         @Volatile var retries = 0
         @Volatile var wire: RoomPeer? = null
+        @Volatile var retryStartedAt = 0L
+        @Volatile var lastPongAt = 0L
 
         var coordinator: RoomCoordinator? = null
         var hostConnection: RoomConnection? = null
@@ -760,8 +805,12 @@ class WatchRoom(
         const val DEFAULT_PORT: Int = 8987
         const val DEFAULT_RELAY_URL: String = "wss://stremio.imlucky.me/sync"
 
-        private const val HEARTBEAT_MS = 20_000L
-        private const val MAX_RETRIES = 3
+        private const val HEARTBEAT_MS = 10_000L
+        private const val WATCHDOG_MS = 30_000L
+
+        /** Keep reconnecting for this long before declaring the room gone. */
+        private const val RETRY_WINDOW_MS = 120_000L
+        private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val MAX_TRAY = 12
 

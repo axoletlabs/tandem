@@ -80,7 +80,14 @@ class RoomService : Service() {
 
         fun start(context: Context) {
             runCatching {
-                context.startService(Intent(context, RoomService::class.java))
+                val intent = Intent(context, RoomService::class.java)
+                // From Android 8 a service started while the app is in the background must go
+                // foreground within seconds; start it explicitly that way.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 

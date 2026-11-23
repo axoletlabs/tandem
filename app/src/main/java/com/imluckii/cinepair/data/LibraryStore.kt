@@ -128,6 +128,28 @@ class LibraryStore(context: Context) {
         return progress().firstOrNull { it.key == key }
     }
 
+    /** The source that last started successfully for this title/episode, if any. */
+    fun lastSource(key: String): String? = sourceMemory()[key]
+
+    fun rememberSource(key: String, sourceKey: String?) {
+        if (key.isBlank() || sourceKey.isNullOrBlank()) return
+        val current = sourceMemory()
+        if (current[key] == sourceKey) return
+        val next = (current + (key to sourceKey)).entries
+            .takeLast(MAX_SOURCE_MEMORY)
+            .associate { it.key to it.value }
+        runCatching {
+            preferences.edit()
+                .putString(KEY_SOURCES, json.encodeToString(next))
+                .apply()
+        }
+    }
+
+    private fun sourceMemory(): Map<String, String> {
+        val raw = preferences.getString(KEY_SOURCES, null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
     fun saveProgress(
         item: MediaItem,
         episode: Episode?,
@@ -182,11 +204,13 @@ class LibraryStore(context: Context) {
         const val KEY_WATCHED = "watched"
         const val KEY_PROGRESS = "progress"
         const val KEY_KNOWN = "known"
+        const val KEY_SOURCES = "sources"
         const val MAX_LIBRARY = 120
         const val MAX_WATCHED = 4000
         const val MAX_CONTINUE = 40
         const val MAX_RAIL = 12
         const val MAX_KNOWN = 400
+        const val MAX_SOURCE_MEMORY = 200
 
         /** Below this a "resume" would just replay the opening titles. */
         const val MIN_RESUME_MS = 15_000L

@@ -41,4 +41,26 @@ class SettingsStore(context: Context) {
             .putBoolean("namePrompted", settled.namePrompted).apply()
         return settled.copy(customStremioUrl = custom)
     }
+
+    /**
+     * The last time a mode/address pair answered, so a resume does not pay a fresh round trip and
+     * a phone without Stremio falls back immediately instead of after a timeout.
+     */
+    fun cachedVerdict(mode: EngineMode, url: String, now: Long = System.currentTimeMillis()): Boolean? {
+        val key = verdictKey(mode, url)
+        val at = preferences.getLong("$key.at", 0L)
+        if (at == 0L || now - at > VERDICT_TTL_MS) return null
+        return preferences.getBoolean("$key.ok", false)
+    }
+
+    fun saveVerdict(mode: EngineMode, url: String, available: Boolean, now: Long = System.currentTimeMillis()) {
+        val key = verdictKey(mode, url)
+        preferences.edit().putLong("$key.at", now).putBoolean("$key.ok", available).apply()
+    }
+
+    private fun verdictKey(mode: EngineMode, url: String) = "verdict.${mode.name}.${url.trim().trimEnd('/')}"
+
+    private companion object {
+        const val VERDICT_TTL_MS = 10 * 60 * 1000L
+    }
 }

@@ -54,7 +54,12 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(45_000)
             .setAllowCrossProtocolRedirects(true)
-        ExoPlayer.Builder(this)
+        ExoPlayer.Builder(
+            this,
+            // A device without a working hardware decoder for this codec should quietly fall
+            // back to a software one instead of failing the film.
+            androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true),
+        )
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             // Start on a quarter-second of media instead of ExoPlayer's default full second: on a
             // torrent the first frame is what the user is waiting for, and the engine keeps
