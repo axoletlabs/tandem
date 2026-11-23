@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.imluckii.cinepair.sync.JoinLinks
 import com.imluckii.cinepair.sync.JoinTarget
 import com.imluckii.cinepair.sync.GuestRequest
+import com.imluckii.cinepair.sync.Participant
 import com.imluckii.cinepair.sync.RoomPhase
 import com.imluckii.cinepair.sync.RoomRole
 import com.imluckii.cinepair.sync.RoomSession
@@ -488,31 +490,61 @@ private fun RosterGroup(model: CinepairModel, room: RoomSession, isHost: Boolean
             if (index > 0) GroupDivider()
             GroupRow(onClick = null) {
                 Column(Modifier.weight(1f)) {
-                    WpText(participant.name.ifBlank { "Guest" }, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val status = when {
-                        participant.self && isHost -> "You · host"
-                        participant.self -> "You"
-                        participant.id == "host" -> "Host"
-                        !participant.connected -> "Reconnecting…"
-                        else -> null
-                    }
-                    if (status != null) {
-                        WpText(status, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
-                    }
+                    WpText(
+                        participant.name.ifBlank { "Guest" },
+                        WpType.Title,
+                        Wp.Label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    WpText(
+                        rosterStatus(participant, isHost),
+                        WpType.Micro,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (isHost && !participant.self && participant.id != "host") {
-                    WpText(
-                        "Remove",
-                        WpType.SubMedium,
-                        Wp.Red,
-                        Modifier
-                            .heightIn(min = WpMetrics.MinTouch)
-                            .clickableNoRipple { model.kick(participant.id) },
-                        textAlign = TextAlign.End,
-                    )
+                    Spacer(Modifier.width(12.dp))
+                    RemoveGuest { model.kick(participant.id) }
                 }
             }
         }
+    }
+}
+
+/** Role under the name, so a guest fills the row the same way "You · host" does. */
+private fun rosterStatus(participant: Participant, isHost: Boolean): String = when {
+    participant.self && isHost -> "You · host"
+    participant.self -> "You"
+    participant.id == "host" -> "Host"
+    !participant.connected -> "Reconnecting…"
+    else -> "Guest"
+}
+
+/**
+ * Trailing remove. The word has to live in a Box: a min height on the Text itself
+ * pins the glyphs to the top of the row, which is why Remove sat on the divider.
+ */
+@Composable
+private fun RemoveGuest(onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        Modifier
+            .heightIn(min = WpMetrics.MinRowHeight)
+            .widthIn(min = WpMetrics.MinTouch)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                haptics.tap()
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText("Remove", WpType.Body, Wp.Red)
     }
 }
 

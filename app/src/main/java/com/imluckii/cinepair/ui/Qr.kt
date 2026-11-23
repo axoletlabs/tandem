@@ -1,8 +1,12 @@
 package com.imluckii.cinepair.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -10,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +26,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,10 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -144,65 +149,100 @@ fun QrDialog(link: String, code: String, onDismiss: () -> Unit, immersive: Boole
                 .clickableNoRipple(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            // Fixed cap so the card cannot grow with the screen or shrink when the
+            // copy label changes. That resize was the popover softening on tap.
             Column(
                 Modifier
-                    .padding(horizontal = 40.dp)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 300.dp)
+                    .fillMaxWidth()
                     .clip(WpGroupShape)
                     .background(Wp.Raised)
                     .clickableNoRipple {} // swallow taps on the card itself
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 WpText("Scan to join", WpType.Title, Wp.Label)
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 WpText(
                     if (code.isBlank()) "Point the camera at this code." else "Or type the code ${code.uppercase()}.",
                     WpType.Sub,
                     Wp.SecondaryLabel,
+                    Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Box(
                     Modifier
-                        .pressScale(pressed, minScale = 0.94f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .pressScale(pressed, minScale = 0.97f)
                         .clickable(interactionSource = interaction, indication = null) { haptics.tap() },
                 ) {
                     QrCodeImage(text = link, size = 168.dp)
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CopyQrLink(link)
-                    Spacer(Modifier.width(18.dp))
-                    PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.width(140.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CopyQrLink(link, Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.weight(1f))
                 }
             }
         }
     }
 }
 
-/** Copy the invite beside the QR; the link is the fallback for a camera that will not focus. */
+/**
+ * Copy the invite beside the QR. Same height and width as Done, and the label
+ * swaps in place so the card does not reflow.
+ */
 @Composable
-private fun CopyQrLink(link: String) {
-    val clipboard = LocalClipboardManager.current
+private fun CopyQrLink(link: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
-            kotlinx.coroutines.delay(1500)
+            kotlinx.coroutines.delay(1600)
             copied = false
         }
     }
-    Box(
-        Modifier
-            .heightIn(min = WpMetrics.MinTouch)
-            .clickableNoRipple {
-                clipboard.setText(AnnotatedString(link))
-                copied = true
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        WpText(if (copied) "Copied" else "Copy link", WpType.SubMedium, Wp.Accent)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    val background = when {
+        copied -> Wp.Accent
+        pressed -> Wp.PressedRaised
+        else -> Wp.Group
     }
+    val content = if (copied) Wp.Label else Wp.Accent
+    Row(
+        modifier
+            .heightIn(min = 50.dp)
+            .clip(WpButtonShape)
+            .background(background)
+            .clickable(interactionSource = interaction, indication = null) {
+                if (copyRoomLink(context, link)) {
+                    haptics.confirm()
+                    copied = true
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (copied) {
+            Icon(WpIcons.Check, contentDescription = null, tint = content, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        WpText(if (copied) "Copied" else "Copy link", WpType.Title, content, maxLines = 1)
+    }
+}
+
+/** Copies [link] without the system preview bubble, which dims the dialog underneath. */
+private fun copyRoomLink(context: android.content.Context, link: String): Boolean {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    val clip = ClipData.newPlainText("Room link", link)
+    clip.description.extras = PersistableBundle().apply {
+        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+    }
+    return runCatching { clipboard.setPrimaryClip(clip) }.isSuccess
 }
 
 /** Opens the ZXing scanner after making sure camera permission was asked for. */@Composable
