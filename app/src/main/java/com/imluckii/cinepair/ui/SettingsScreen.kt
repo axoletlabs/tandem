@@ -16,10 +16,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,24 +28,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.BuildConfig
 import com.imluckii.cinepair.engine.EngineMode
+import com.imluckii.cinepair.images.ImageDiagnostics
 import com.imluckii.cinepair.update.UpdatePhase
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 fun SettingsScreen(model: CinepairModel, state: UiState) {
-    val pullState = rememberPullToRefreshState()
-    val refreshing = state.update.phase == UpdatePhase.CHECKING
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = model::checkForUpdates,
-        state = pullState,
-        modifier = Modifier.fillMaxSize(),
-        indicator = {
-            if (refreshing || pullState.distanceFraction > 0.05f) {
-                Spinner(size = 22.dp, color = Wp.Accent, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
-            }
-        },
-    ) { SettingsContent(model, state) }
+    SettingsContent(model, state)
 }
 
 @Composable
@@ -64,34 +51,23 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            InsetGroup(header = "Profile", footer = "Your name shows to other people in the room. It saves as you type.") {
-                GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
-                    WpText("Name", WpType.Body, Wp.Label)
-                    Spacer(Modifier.width(12.dp))
-                    CommitTextField(
-                        value = settings.name,
-                        onCommit = { model.updateSettings(settings.copy(name = it.trim())) },
-                        modifier = Modifier.weight(1f),
-                        placeholder = "Add your name",
-                        alignment = TextAlign.Start,
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-        }
-
-        item {
-            InsetGroup(header = "Playback engine") {
+            InsetGroup(
+                header = "Playback engine",
+                footer = "The Stremio engine borrows the Stremio app already on this phone: " +
+                    "it starts in seconds, but needs Stremio installed and running. The built-in " +
+                    "engine handles the torrent itself, so it works without Stremio — slower to " +
+                    "start and heavier on battery.",
+            ) {
                 RadioRow(
                     title = "Stremio engine",
-                    subline = "Uses the Stremio app running on this device",
+                    subline = "Shares the Stremio app's downloader. Fastest start, needs Stremio.",
                     selected = settings.engineMode == EngineMode.STREMIO,
                     onClick = { model.updateSettings(settings.copy(engineMode = EngineMode.STREMIO)) },
                 )
                 GroupDivider()
                 RadioRow(
                     title = "Built-in engine",
-                    subline = "Torrents download inside the app",
+                    subline = "Downloads inside Cinepair. No Stremio needed, slower to start.",
                     selected = settings.engineMode == EngineMode.STANDALONE,
                     onClick = { model.updateSettings(settings.copy(engineMode = EngineMode.STANDALONE)) },
                 )
@@ -99,7 +75,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                     GroupDivider()
                     GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
                         WpText("Server URL", WpType.Body, Wp.Label)
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(16.dp))
                         CommitTextField(
                             value = settings.stremioUrl,
                             onCommit = { model.updateSettings(settings.copy(stremioUrl = it.trim())) },
@@ -107,7 +83,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                             placeholder = "http://127.0.0.1:11470",
                             style = WpType.Sub,
                             keyboardType = KeyboardType.Uri,
-                            alignment = TextAlign.Start,
+                            alignment = TextAlign.End,
                             ellipsize = true,
                         )
                     }
@@ -137,9 +113,10 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
             InsetGroup(
                 header = "Rooms",
                 footer = if (settings.localRooms) {
-                    "Hosting on this Wi-Fi only. Guests must be on the same network and scan your code."
+                    "Guests must be on this Wi-Fi and scan your code. Nothing leaves the network."
                 } else {
-                    "Rooms host over the relay by default, so a code works from any network. Turn on Local network rooms to host on this Wi-Fi instead."
+                    "A room code works from any network through the relay. Turn on Host on this " +
+                        "Wi-Fi to keep the room on your own network instead."
                 },
             ) {
                 SwitchRow(
@@ -147,27 +124,34 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                     checked = settings.localRooms,
                     onChange = { model.updateSettings(settings.copy(localRooms = it)) },
                 )
-                GroupDivider()
-                GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
-                    WpText("Relay server", WpType.Body, Wp.Label)
-                    Spacer(Modifier.width(12.dp))
-                    CommitTextField(
-                        value = settings.relayUrl,
-                        onCommit = { model.updateSettings(settings.copy(relayUrl = it.trim())) },
-                        modifier = Modifier.weight(1f),
-                        placeholder = "wss://…",
-                        style = WpType.Sub,
-                        keyboardType = KeyboardType.Uri,
-                        alignment = TextAlign.Start,
-                        ellipsize = true,
-                    )
+                if (!settings.localRooms) {
+                    GroupDivider()
+                    GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
+                        WpText("Relay server", WpType.Body, Wp.Label)
+                        Spacer(Modifier.width(16.dp))
+                        CommitTextField(
+                            value = settings.relayUrl,
+                            onCommit = { model.updateSettings(settings.copy(relayUrl = it.trim())) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = "wss://…",
+                            style = WpType.Sub,
+                            keyboardType = KeyboardType.Uri,
+                            alignment = TextAlign.End,
+                            ellipsize = true,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(18.dp))
         }
 
         item {
-            InsetGroup(header = "Updates") {
+            InsetGroup(
+                header = "Updates",
+                footer = "Artwork shows how many posters and stills loaded this session; if it stays at 0, the image CDN is unreachable on this network.",
+            ) {
+                ArtworkRow()
+                GroupDivider()
                 GroupRow(onClick = null) {
                     WpText("Version", WpType.Body, Wp.Label, Modifier.weight(1f))
                     WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
@@ -249,6 +233,34 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
 
 /** Extra height on field rows keeps the text caret handle off the row divider (K4). */
 private fun Modifier.heightIn64(): Modifier = this.heightIn(min = 64.dp)
+
+/** Poster pipeline health, so a blank grid can be diagnosed on the phone itself. */
+@Composable
+private fun ArtworkRow() {
+    val diagnostics by ImageDiagnostics.state.collectAsState()
+    val failure = diagnostics.lastFailure
+    GroupRow(onClick = null) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            WpText("Artwork", WpType.Body, Wp.Label)
+            if (failure != null && failure.host != "unknown") {
+                WpText(
+                    "Last failure: ${failure.host} · ${failure.reason}",
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 1.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        WpText(
+            diagnostics.summary ?: "No posters yet",
+            WpType.Sub,
+            if (diagnostics.loaded == 0 && diagnostics.failed > 0) Wp.Red else Wp.SecondaryLabel,
+        )
+    }
+}
 
 @Composable
 private fun EngineAvailabilityLabel(state: UiState) {

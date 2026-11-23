@@ -31,9 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshState
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,59 +84,33 @@ fun DiscoverScreen(model: CinepairModel, state: UiState) {
 
 @Composable
 private fun UpdateFeed(model: CinepairModel, state: UiState, filter: Int) {
-    val pullState = rememberPullToRefreshState()
-    val refreshing = state.loadingHome && state.rails.isNotEmpty()
-
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = model::refreshHome,
-        state = pullState,
-        indicator = { PullIndicator(pullState, refreshing) },
-    ) {
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
-            val update = state.update
-            if (update.available != null && !update.dismissed) {
-                item(key = "update-card") {
-                    UpdateCard(model, update)
-                    Spacer(Modifier.height(14.dp))
-                }
-            }
-            val rails = state.rails.filter { rail ->
-                // The mixed rail is the headline feed; it stays under every filter.
-                if (rail.type.equals("mixed", ignoreCase = true)) return@filter true
-                when (filter) {
-                    1 -> rail.type.contains("movie", ignoreCase = true)
-                    2 -> rail.type.contains("series", ignoreCase = true)
-                    else -> true
-                }
-            }
-            rails.forEach { rail ->
-                item(key = rail.key) {
-                    RailSection(rail, onOpen = model::openMedia, onRetry = model::refreshHome)
-                }
-            }
-            if (rails.isEmpty()) {
-                item {
-                    StateMessage(message = "Nothing in this category yet. Pull to refresh or try another filter.")
-                }
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
+        val update = state.update
+        if (update.available != null && !update.dismissed) {
+            item(key = "update-card") {
+                UpdateCard(model, update)
+                Spacer(Modifier.height(14.dp))
             }
         }
-    }
-}
-
-/** Custom pull indicator: one quiet accent spinner, no Material ring. */
-@Composable
-private fun PullIndicator(state: PullToRefreshState, refreshing: Boolean) {
-    val fraction = if (refreshing) 1f else state.distanceFraction
-    if (fraction <= 0.02f) return
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Spinner(
-            size = 22.dp,
-            color = Wp.Accent,
-            modifier = Modifier
-                .graphicsLayer { alpha = (fraction * 2).coerceIn(0f, 1f) }
-                .offset(y = 12.dp + 26.dp * fraction.coerceAtMost(1.2f)),
-        )
+        val rails = state.rails.filter { rail ->
+            // The mixed rail is the headline feed; it stays under every filter.
+            if (rail.type.equals("mixed", ignoreCase = true)) return@filter true
+            when (filter) {
+                1 -> rail.type.contains("movie", ignoreCase = true)
+                2 -> rail.type.contains("series", ignoreCase = true)
+                else -> true
+            }
+        }
+        rails.forEach { rail ->
+            item(key = rail.key) {
+                RailSection(rail, onOpen = model::openMedia, onRetry = model::refreshHome)
+            }
+        }
+        if (rails.isEmpty()) {
+            item {
+                StateMessage(message = "Nothing in this category yet. Try another filter.")
+            }
+        }
     }
 }
 

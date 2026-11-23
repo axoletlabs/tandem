@@ -1,5 +1,9 @@
 package com.imluckii.cinepair.ui
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,12 +12,16 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -166,4 +174,43 @@ fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = composed {
         indication = null,
         onClick = onClick,
     )
+}
+
+/**
+ * Spring press: 0.97 while held, released with a short overshooting spring so a tap reads as
+ * physical rather than a flat color swap. Apply to buttons, tiles and chips, not full rows.
+ */
+@Composable
+fun Modifier.pressScale(pressed: Boolean, minScale: Float = 0.965f): Modifier {
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) minScale else 1f,
+        animationSpec = if (pressed) {
+            tween(durationMillis = 80, easing = LinearOutSlowInEasing)
+        } else {
+            spring(dampingRatio = 0.45f, stiffness = 650f)
+        },
+        label = "press-scale",
+    )
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** Light tick on tap, heavier one for actions that change state (join, play, install). */
+@Composable
+fun rememberHaptics(): WpHaptics {
+    val view = LocalView.current
+    return remember(view) { WpHaptics(view) }
+}
+
+class WpHaptics(private val view: View) {
+    fun tap() {
+        // No FLAG_IGNORE_GLOBAL_SETTING: if the phone has touch feedback switched off, stay quiet.
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    fun confirm() {
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+    }
 }

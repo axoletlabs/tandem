@@ -1,6 +1,7 @@
 package com.imluckii.cinepair.ui
 
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,14 +18,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -56,6 +60,100 @@ fun TogetherScreen(model: CinepairModel, state: UiState) {
             RoomPhase.CONNECTING -> ConnectingContent(model, room)
             RoomPhase.LIVE, RoomPhase.RECONNECTING -> LiveContent(model, state)
         }
+    }
+    if (state.profilePrompt) ProfileOnboarding(model)
+}
+
+/**
+ * First visit to Together: ask what to call you, then explain how rooms reach the guest.
+ * Two steps, both skippable; the name is no longer a Settings row.
+ */
+@Composable
+private fun ProfileOnboarding(model: CinepairModel) {
+    var step by remember { mutableIntStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    WpSheet(onDismiss = model::dismissProfilePrompt) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(4.dp))
+            when (step) {
+                0 -> {
+                    WpText("What should we call you?", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    WpText(
+                        "People in a room see this name. You can leave it blank.",
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .clip(WpGroupShape)
+                            .background(Wp.Group)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        PlainTextField(
+                            value = name,
+                            onValueChange = { name = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = "Your name",
+                            alignment = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton("Continue", onClick = { step = 1 }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    PlainAction("Skip", onClick = model::dismissProfilePrompt)
+                }
+                else -> {
+                    WpText("How rooms connect", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
+                    OnboardingPoint(
+                        "A code works anywhere",
+                        "Rooms start over the relay, so a guest needs only the six-character code.",
+                    )
+                    OnboardingPoint(
+                        "Or stay on your Wi-Fi",
+                        "Turn on Host on this Wi-Fi in Settings and the room never leaves your network.",
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    PrimaryButton(
+                        if (name.isBlank()) "Done" else "Continue as $name",
+                        onClick = { model.saveProfileName(name) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            Spacer(Modifier.navigationBarsPadding().height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun OnboardingPoint(title: String, body: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.padding(top = 7.dp).size(6.dp).background(Wp.Accent, CircleShape))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            WpText(title, WpType.Body, Wp.Label)
+            WpText(body, WpType.Sub, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlainAction(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = WpMetrics.MinTouch)
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText(text, WpType.Body, Wp.Accent)
     }
 }
 
@@ -178,6 +276,7 @@ private fun LiveContent(model: CinepairModel, state: UiState) {
 
 @Composable
 private fun LazyRoomColumn(model: CinepairModel, room: RoomSession, isHost: Boolean, online: Boolean) {
+    var showQr by remember(room.code) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         when {
             !online -> WpText(
@@ -195,7 +294,7 @@ private fun LazyRoomColumn(model: CinepairModel, room: RoomSession, isHost: Bool
             )
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = rememberTabBarPadding().calculateBottomPadding())) {
-            RoomCodeGroup(model, room, isHost)
+            RoomCodeGroup(model, room, isHost, onShowQr = { showQr = true })
             Spacer(Modifier.height(18.dp))
             RosterGroup(model, room, isHost)
             if (isHost && room.requests.isNotEmpty()) {
@@ -225,10 +324,16 @@ private fun LazyRoomColumn(model: CinepairModel, room: RoomSession, isHost: Bool
             Spacer(Modifier.height(24.dp))
         }
     }
+    if (showQr) QrDialog(link = joinLinkFor(room), code = room.code, onDismiss = { showQr = false })
 }
 
 @Composable
-private fun RoomCodeGroup(model: CinepairModel, room: RoomSession, isHost: Boolean) {
+private fun RoomCodeGroup(
+    model: CinepairModel,
+    room: RoomSession,
+    isHost: Boolean,
+    onShowQr: () -> Unit,
+) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val link = remember(room.code, room.local, room.hostAddress, room.port) {
@@ -255,7 +360,7 @@ private fun RoomCodeGroup(model: CinepairModel, room: RoomSession, isHost: Boole
         }
         if (isHost) {
             GroupDivider()
-            GroupRow(onClick = { model.showRoom(true) }) {
+            GroupRow(onClick = onShowQr) {
                 Icon(WpIcons.Qr, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
                 Spacer(Modifier.width(12.dp))
                 WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
@@ -458,7 +563,7 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             }
             return@WpSheet
         }
-        var showQr by remember(room.code) { mutableStateOf(room.participants.size <= 1) }
+        var showQr by remember(room.code) { mutableStateOf(false) }
         Column(
             Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -488,13 +593,12 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             }
             RosterGroup(model, room, room.role == RoomRole.HOST)
             Spacer(Modifier.height(14.dp))
-            GroupRow(onClick = { showQr = !showQr }) {
-                WpText(if (showQr) "Hide QR code" else "Show QR code", WpType.Body, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            InsetGroup {
+                GroupRow(onClick = { showQr = true }) {
+                    WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
             }
-            if (showQr) {
-                QrCodeImage(text = link, size = 220.dp)
-                Spacer(Modifier.height(12.dp))
-            }
+            Spacer(Modifier.height(12.dp))
             InsetGroup {
                 GroupRow(onClick = model::leaveRoom) {
                     WpText(if (room.role == RoomRole.HOST) "End room" else "Leave room", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -502,6 +606,7 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             }
             Spacer(Modifier.navigationBarsPadding().height(20.dp))
         }
+        if (showQr) QrDialog(link = link, code = room.code, onDismiss = { showQr = false })
     }
 }
 

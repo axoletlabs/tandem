@@ -136,18 +136,41 @@ class StremioEngine internal constructor(
 
                 // `create` can time out while the server is still obtaining metadata. Asking
                 // for stats is cheap and avoids failing a torrent that is already starting.
-                val deadline = System.currentTimeMillis() + metadataWaitMs
+                val startedAt = System.currentTimeMillis()
+                val deadline = startedAt + metadataWaitMs
+                var lastNoteAt = 0L
                 while (System.currentTimeMillis() < deadline) {
                     val snapshot = stats
                     if (snapshot != null && snapshot.files.isNotEmpty()) break
                     currentCoroutineContext().ensureActive()
                     if (closed) throw EngineException("The Stremio engine has been closed.")
+                    val now = System.currentTimeMillis()
+                    if (now - lastNoteAt >= 1_000) {
+                        lastNoteAt = now
+                        mutableStatus.update { current ->
+                            current.copy(
+                                phase = EnginePhase.METADATA,
+                                message = when {
+                                    snapshot == null && createFailure != null -> "Waiting for the engine…"
+                                    (snapshot?.peers ?: 0) > 0 -> "Getting the file list…"
+                                    now - startedAt > 12_000 -> "Still looking for peers…"
+                                    else -> "Loading torrent…"
+                                },
+                                peers = snapshot?.peers ?: current.peers,
+                                downloadBytesPerSecond = snapshot?.downloadSpeed ?: current.downloadBytesPerSecond,
+                            )
+                        }
+                    }
                     delay(statsPollMs)
                     val response = get("$base/$hash/stats.json", 10_000) ?: continue
                     if (response.code in 200..299) {
                         stats = parseStatsOrNull(response.body) ?: stats
                     }
                 }
+                android.util.Log.i(
+                    "CinepairPlayback",
+                    "stremio metadata after ${System.currentTimeMillis() - startedAt} ms",
+                )
 
                 if (closed) throw EngineException("The Stremio engine has been closed.")
                 val parsed = stats
@@ -344,8 +367,8 @@ class StremioEngine internal constructor(
     private companion object {
         const val DEFAULT_BASE_URL = "http://127.0.0.1:11470"
         const val DETECTION_TTL_MS = 10_000L
-        const val CREATE_TIMEOUT_MS = 45_000L
-        const val METADATA_WAIT_MS = 25_000L
+        const val CREATE_TIMEOUT_MS = 20_000L
+        const val METADATA_WAIT_MS = 30_000L
         val INFO_HASH = Regex("^[a-f0-9]{40}$")
     }
 }

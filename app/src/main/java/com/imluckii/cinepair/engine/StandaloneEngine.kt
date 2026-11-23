@@ -478,7 +478,8 @@ class StandaloneEngine internal constructor(
     }
 
     private suspend fun awaitMetadata(handle: TorrentHandle, token: Int): TorrentInfo {
-        val deadline = System.currentTimeMillis() + METADATA_TIMEOUT_MS
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + METADATA_TIMEOUT_MS
         var lastStatusAt = 0L
         while (System.currentTimeMillis() < deadline) {
             ensureCurrent(token)
@@ -487,23 +488,29 @@ class StandaloneEngine internal constructor(
             } catch (e: Exception) {
                 null
             }
-            if (info != null && info.isValid && info.numFiles() > 0) return info
+            if (info != null && info.isValid && info.numFiles() > 0) {
+                android.util.Log.i("CinepairPlayback", "metadata after ${System.currentTimeMillis() - startedAt} ms")
+                return info
+            }
 
             val now = System.currentTimeMillis()
-            if (now - lastStatusAt >= 2_000) {
+            if (now - lastStatusAt >= 1_000) {
                 lastStatusAt = now
-                val peers = runCatching { handle.status().numPeers() }.getOrDefault(0)
+                val status = runCatching { handle.status() }.getOrNull()
+                val peers = status?.numPeers() ?: 0
+                val speed = status?.downloadPayloadRate()?.toLong() ?: 0L
                 mutableStatus.value = EngineStatus(
                     phase = EnginePhase.METADATA,
-                    message = if (peers > 0) {
-                        "Getting the file list…"
-                    } else {
-                        "Looking for peers…"
+                    message = when {
+                        peers > 0 -> "Getting the file list…"
+                        now - startedAt > 12_000 -> "Still looking for peers…"
+                        else -> "Looking for peers…"
                     },
                     peers = peers,
+                    downloadBytesPerSecond = speed,
                 )
             }
-            delay(250)
+            delay(200)
         }
         throw EngineException("Couldn't get this torrent's metadata. Try another source.")
     }
@@ -603,11 +610,15 @@ class StandaloneEngine internal constructor(
         val params = SessionParams()
         val settings = params.settings
         settings.setMaxMetadataSize(4 * 1024 * 1024)
-        settings.connectionsLimit(160)
-        settings.activeLimit(4)
+        settings.connectionsLimit(220)
+        settings.activeLimit(6)
         settings.alertQueueSize(2_000)
         settings.setEnableDht(true)
         settings.setDhtBootstrapNodes(DefaultTrackers.DHT_ROUTERS)
+        // Multi-source discovery: DHT alone can sit idle for a minute on a fresh magnet. Peer
+        // exchange finds peers from the first connected one, LSD finds the same torrent on the
+        // local network, and NAT-PMP/UPnP open a return path where the router allows it.
+        runCatching { settings.setEnableLsd(true) }
         params.settings = settings
         created.start(params)
         manager = created

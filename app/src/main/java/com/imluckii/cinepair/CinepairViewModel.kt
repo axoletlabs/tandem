@@ -146,7 +146,19 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         detailJob?.cancel()
         sourcesJob?.cancel()
         mutableState.update { it.copy(tab = tab, detail = null, loadingDetail = false, sourceSheet = false,
+            profilePrompt = if (tab == AppTab.PARTY && !it.settings.namePrompted) true else it.profilePrompt,
             playback = if (it.playback.visible) it.playback.copy(expanded = false) else it.playback) }
+    }
+
+    override fun saveProfileName(name: String) {
+        val trimmed = name.trim().take(24)
+        updateSettings(state.value.settings.copy(name = trimmed, namePrompted = true))
+        mutableState.update { it.copy(profilePrompt = false) }
+    }
+
+    override fun dismissProfilePrompt() {
+        updateSettings(state.value.settings.copy(namePrompted = true))
+        mutableState.update { it.copy(profilePrompt = false) }
     }
 
     override fun refreshHome() {
@@ -274,11 +286,23 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun resolveSource(source: StreamOption, mode: EngineMode): EngineMedia {
-        source.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let { return EngineMedia(it, "", 0) }
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        source.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let {
+            android.util.Log.i(PLAYBACK_TAG, "direct stream resolved in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+            return EngineMedia(it, "", 0)
+        }
         val hash = source.infoHash ?: error("This source cannot be played here. Choose another source.")
         val provider = getEngine(mode)
-        provider.stop()
-        return provider.prepare(EngineRequest(hash, source.fileIdx, source.behaviorHints?.get("filename")?.toString()?.trim('"'), source.sources))
+        // Re-picking another file from the torrent already running would throw away a warm
+        // session and re-fetch metadata (tens of seconds). Only stop for a real switch.
+        if (currentMedia?.infoHash != hash) provider.stop()
+        val resolved = provider.prepare(EngineRequest(hash, source.fileIdx, source.behaviorHints?.get("filename")?.toString()?.trim('"'), source.sources))
+        android.util.Log.i(PLAYBACK_TAG, "${mode.name.lowercase()} prepared in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+        return resolved
+    }
+
+    private companion object {
+        const val PLAYBACK_TAG = "CinepairPlayback"
     }
 
     private fun getEngine(mode: EngineMode): TorrentEngine {

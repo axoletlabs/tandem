@@ -220,6 +220,24 @@ object WpIcons {
         }
     }
 
+    /** Four corner brackets, for cycling the video resize mode. */
+    val Aspect: ImageVector = wpIcon("wp-aspect") {
+        p {
+            moveTo(9.2f, 4.6f)
+            lineTo(4.6f, 4.6f)
+            lineTo(4.6f, 9.2f)
+            moveTo(14.8f, 4.6f)
+            lineTo(19.4f, 4.6f)
+            lineTo(19.4f, 9.2f)
+            moveTo(19.4f, 14.8f)
+            lineTo(19.4f, 19.4f)
+            lineTo(14.8f, 19.4f)
+            moveTo(9.2f, 19.4f)
+            lineTo(4.6f, 19.4f)
+            lineTo(4.6f, 14.8f)
+        }
+    }
+
     val Check: ImageVector = wpIcon("wp-check") {
         p(strokeW = 2.2f) {
             moveTo(5f, 12.8f)

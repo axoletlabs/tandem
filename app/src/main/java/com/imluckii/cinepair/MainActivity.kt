@@ -6,11 +6,15 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.viewModels
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,6 +29,9 @@ class MainActivity : ComponentActivity() {
     private val model: CinepairViewModel by viewModels()
     private val inPip = androidx.compose.runtime.mutableStateOf(false)
 
+    /** Mirrors the last requested immersive state so it can be re-applied after focus loss. */
+    private var immersive = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -37,9 +44,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             model.state.map { it.playback.visible && it.playback.expanded }.distinctUntilChanged().collect { expanded ->
                 requestedOrientation = if (expanded) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER
+                immersive = expanded
+                setPlayerImmersive(expanded)
             }
         }
         intent?.dataString?.let(model::joinRoom)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A dialog, a notification shade or a permission prompt hands the bars back; take them
+        // away again as soon as the player owns the window once more.
+        if (hasFocus && immersive) setPlayerImmersive(true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,5 +81,21 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip.value = isInPictureInPictureMode
+    }
+
+    /**
+     * True fullscreen while the player is expanded: both system bars go away and a swipe only
+     * brings them back transiently, so the picture owns the whole display.
+     */
+    private fun setPlayerImmersive(immersive: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (immersive) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 }

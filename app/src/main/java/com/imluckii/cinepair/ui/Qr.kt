@@ -8,6 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,8 +27,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -79,6 +87,46 @@ fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) 
             )
         } else {
             Box(Modifier.size(size))
+        }
+    }
+}
+
+/**
+ * Layered popover with the room QR: scrim, one floating card, tap outside to dismiss. Used
+ * from both the Together tab and the player's room sheet so the sheet body stays short.
+ */
+@Composable
+fun QrDialog(link: String, code: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .clickableNoRipple(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .padding(horizontal = 32.dp)
+                    .clip(WpGroupShape)
+                    .background(Wp.Raised)
+                    .clickableNoRipple {} // swallow taps on the card itself
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                WpText("Scan to join", WpType.Title, Wp.Label)
+                Spacer(Modifier.height(4.dp))
+                WpText(
+                    "Point the camera at this code, or type ${code.ifBlank { "the room code" }}.",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(16.dp))
+                QrCodeImage(text = link, size = 220.dp)
+                Spacer(Modifier.height(18.dp))
+                PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

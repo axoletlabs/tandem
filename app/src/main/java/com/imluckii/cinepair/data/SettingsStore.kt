@@ -14,6 +14,7 @@ class SettingsStore(context: Context) {
         stremioUrl = preferences.getString("stremioUrl", "http://127.0.0.1:11470").orEmpty(),
         localRooms = preferences.getBoolean("localRooms", false),
         relayUrl = preferences.getString("relayUrl", "wss://stremio.imlucky.me/sync").orEmpty(),
+        namePrompted = preferences.getBoolean("namePrompted", false),
     )
 
     fun save(settings: AppSettings): AppSettings {
@@ -24,7 +25,8 @@ class SettingsStore(context: Context) {
         require(relay.matches(Regex("wss?://[^\\s/]+(?:/[^\\s]*)?"))) { "Use a full ws:// or wss:// room address." }
         val settled = settings.copy(name = name, stremioUrl = engine, relayUrl = relay)
         preferences.edit().putString("name", name).putString("engine", settled.engineMode.name)
-            .putString("stremioUrl", engine).putBoolean("localRooms", settled.localRooms).putString("relayUrl", relay).apply()
+            .putString("stremioUrl", engine).putBoolean("localRooms", settled.localRooms).putString("relayUrl", relay)
+            .putBoolean("namePrompted", settled.namePrompted).apply()
         return settled
     }
 }

@@ -20,6 +20,8 @@ data class AppSettings(
     /** Host on this phone's Wi-Fi instead of the relay. Off by default: a code works anywhere. */
     val localRooms: Boolean = false,
     val relayUrl: String = "wss://stremio.imlucky.me/sync",
+    /** True once the first-run Together name prompt was answered or skipped. */
+    val namePrompted: Boolean = false,
 )
 
 data class PlaybackUi(
@@ -65,6 +67,8 @@ data class UiState(
     val settings: AppSettings = AppSettings(),
     val room: RoomSession = RoomSession(),
     val roomSheet: Boolean = false,
+    /** First-run Together setup: name, then a one-screen explainer. */
+    val profilePrompt: Boolean = false,
     val online: Boolean = true,
     val message: String? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
@@ -103,6 +107,8 @@ interface CinepairModel {
     fun kick(id: String)
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
+    fun saveProfileName(name: String)
+    fun dismissProfilePrompt()
     fun probeEngine()
     fun openStremio()
     fun clearMessage()

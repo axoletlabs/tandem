@@ -1,4 +1,5 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.imluckii.cinepair.ui
 
@@ -9,6 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,13 +45,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.imluckii.cinepair.LocalInPictureInPicture
 import com.imluckii.cinepair.engine.EngineMode
@@ -64,6 +72,20 @@ import com.imluckii.cinepair.engine.EnginePhase
 import com.imluckii.cinepair.engine.EngineStatus
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+/** How the video surface fills the window; cycles like a mainstream player. */
+enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1f) {
+    /** Crops the sides to fill the screen; no bars. The default for a full-bleed player. */
+    FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    /** Whole frame, bars where the aspect differs. */
+    FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    /** Fills the frame and distorts to the screen aspect. */
+    STRETCH("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL),
+    /** Crops further into the frame. */
+    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, extraScale = 1.18f);
+
+    fun next(): PlayerFit = entries[(ordinal + 1) % entries.size]
+}
 
 /**
  * Media3 video surface with hand-drawn Cupertino controls. The activity owns player setup and
@@ -76,21 +98,32 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
     val inPip = LocalInPictureInPicture.current
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showTracks by remember { mutableStateOf(false) }
+    var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
     BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet) { model.minimizePlayer() }
 
-    Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
                     setBackgroundColor(android.graphics.Color.BLACK)
                     useController = false
+                    resizeMode = fit.mode
                     player = model.player
                 }
             },
-            update = { view -> if (view.player !== model.player) view.player = model.player },
+            update = { view ->
+                if (view.player !== model.player) view.player = model.player
+                if (view.resizeMode != fit.mode) view.resizeMode = fit.mode
+            },
             onRelease = { view -> view.player = null },
-            modifier = Modifier.fillMaxSize(),
+            // Full-bleed: the surface covers the window, bars only appear in Fit mode.
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = fit.extraScale
+                    scaleY = fit.extraScale
+                },
         )
 
         // Buffering indicator stays visible in PiP: it is playback state, not chrome.
@@ -120,6 +153,8 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                 Controls(
                     model = model,
                     state = state,
+                    fit = fit,
+                    onCycleFit = { fit = fit.next() },
                     onOpenTracks = { showTracks = true },
                     onOpenRoom = { model.showRoom(true) },
                 )
@@ -133,13 +168,29 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
 }
 
 @Composable
-private fun Controls(model: CinepairModel, state: UiState, onOpenTracks: () -> Unit, onOpenRoom: () -> Unit) {
+private fun Controls(
+    model: CinepairModel,
+    state: UiState,
+    fit: PlayerFit,
+    onCycleFit: () -> Unit,
+    onOpenTracks: () -> Unit,
+    onOpenRoom: () -> Unit,
+) {
     val playback = state.playback
     val hasError = playback.error != null
 
     Column(Modifier.fillMaxSize()) {
         val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) state.engineStatus.copy(phase = EnginePhase.READY) else state.engineStatus
-        TopBar(model, playback.title, playback.sourceLabel, engine, onOpenTracks, onOpenRoom, error = hasError)
+        TopBar(
+            model = model,
+            playback = playback,
+            engine = engine,
+            fit = fit,
+            onCycleFit = onCycleFit,
+            onOpenTracks = onOpenTracks,
+            onOpenRoom = onOpenRoom,
+            error = hasError,
+        )
         if (hasError) {
             ErrorPanel(
                 message = playback.error ?: "Playback failed.",
@@ -156,15 +207,22 @@ private fun Controls(model: CinepairModel, state: UiState, onOpenTracks: () -> U
                         model.seekTo((playback.positionMs - 15_000).coerceAtLeast(0))
                     }
                     Spacer(Modifier.width(28.dp))
+                    val playInteraction = remember { MutableInteractionSource() }
+                    val playPressed by playInteraction.collectIsPressedAsState()
+                    val haptics = rememberHaptics()
                     Box(
                         Modifier
+                            .pressScale(playPressed, minScale = 0.92f)
                             .size(72.dp)
-                            .clickableNoRipple(model::togglePlayback),
+                            .clickable(interactionSource = playInteraction, indication = null) {
+                                haptics.tap()
+                                model.togglePlayback()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         // A spinner behind the play glyph is invisible; swap the glyph instead.
                         if (playback.buffering) {
-                            Spinner(size = 30.dp, color = Wp.Label)
+                            Spinner(size = 40.dp, color = Wp.Label)
                         } else {
                             Icon(
                                 if (playback.playing) WpIcons.Pause else WpIcons.Play,
@@ -190,19 +248,28 @@ private fun Controls(model: CinepairModel, state: UiState, onOpenTracks: () -> U
 @Composable
 private fun TopBar(
     model: CinepairModel,
-    title: String,
-    sourceLabel: String,
+    playback: PlaybackUi,
     engine: EngineStatus,
+    fit: PlayerFit,
+    onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
     error: Boolean,
 ) {
+    // Chrome floats over the video: a soft top scrim instead of an opaque bar that would both
+    // push the picture down and reintroduce the letterbox the full-bleed player just removed.
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Wp.Chrome)
+            .background(
+                Brush.verticalGradient(
+                    0f to Color(0xCC000000),
+                    0.72f to Color(0x66000000),
+                    1f to Color.Transparent,
+                ),
+            )
             .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircleIconButton(
@@ -213,21 +280,23 @@ private fun TopBar(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             WpText(
-                title,
+                playback.title,
                 WpType.Title,
                 Wp.Label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             // The error body already says what failed; repeating it under the title is noise.
-            val status = if (error) null else engineStatusLine(engine)
+            val status = if (error) null else engineStatusLine(engine, playback.buffering)
             if (status != null) {
-                WpText(status, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp), maxLines = 1)
-            } else if (!error && sourceLabel.isNotBlank()) {
-                WpText(sourceLabel, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp), maxLines = 1)
+                WpText(status, WpType.Micro, Wp.Label, Modifier.padding(top = 1.dp), maxLines = 1)
+            } else if (!error && playback.sourceLabel.isNotBlank()) {
+                WpText(playback.sourceLabel, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp), maxLines = 1)
             }
         }
         if (!error) {
+            FitPill(fit, onCycleFit)
+            Spacer(Modifier.width(4.dp))
             Icon(
                 WpIcons.Together,
                 contentDescription = "Room",
@@ -256,6 +325,36 @@ private fun TopBar(
                     .padding(10.dp),
             )
         }
+    }
+}
+
+/** The resize control, small enough not to fight the transport row. */
+@Composable
+private fun FitPill(fit: PlayerFit, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Row(
+        Modifier
+            .pressScale(pressed, minScale = 0.92f)
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(Color(0x66000000))
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            WpIcons.Aspect,
+            contentDescription = "Video size: ${fit.label}",
+            tint = Wp.Label,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        WpText(fit.label, WpType.Caption, Wp.Label, maxLines = 1)
     }
 }
 
@@ -305,10 +404,17 @@ private fun ErrorPanel(
 
 @Composable
 private fun SeekStepButton(back: Boolean, iconSize: Dp, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Box(
         Modifier
+            .pressScale(pressed, minScale = 0.9f)
             .size(64.dp)
-            .clickableNoRipple(onClick),
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -335,7 +441,13 @@ private fun Timeline(model: CinepairModel, positionMs: Long, bufferedMs: Long, d
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Wp.Chrome)
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.45f to Color(0x99000000),
+                    1f to Color(0xCC000000),
+                ),
+            )
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
@@ -383,9 +495,11 @@ private fun Timeline(model: CinepairModel, positionMs: Long, bufferedMs: Long, d
         Row(Modifier.fillMaxWidth()) {
             WpText(formatTime(positionMs), WpType.Micro, Wp.Label)
             Spacer(Modifier.weight(1f))
-            if (durationMs > 0) {
-                WpText("-" + formatTime((durationMs - positionMs).coerceAtLeast(0)), WpType.Micro, Wp.Label)
-            }
+            WpText(
+                if (durationMs > 0) "-" + formatTime((durationMs - positionMs).coerceAtLeast(0)) else "—",
+                WpType.Micro,
+                Wp.Label,
+            )
         }
     }
 }
@@ -452,13 +566,18 @@ private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Un
         contentColor = Wp.Label,
         dragHandle = { SheetHandle() },
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WpText("Audio & subtitles", WpType.Title, Wp.Label, Modifier.weight(1f))
+        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            WpText(
+                "Audio & subtitles",
+                WpType.Title,
+                Wp.Label,
+                Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
             Box(
                 Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = WpMetrics.ScreenMargin)
                     .size(WpMetrics.MinTouch)
                     .clickableNoRipple(onDismiss),
                 contentAlignment = Alignment.Center,
@@ -473,13 +592,13 @@ private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Un
                         "No selectable tracks in this stream.",
                         WpType.Sub,
                         Wp.SecondaryLabel,
-                        Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 14.dp),
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                     )
                 }
             }
             if (state.audioTracks.isNotEmpty()) {
                 item {
-                    WpText("Audio", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = WpMetrics.ScreenMargin + 16.dp, top = 10.dp, bottom = 6.dp))
+                    WpText("Audio", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
                     GroupDivider()
                 }
                 itemsIndexed(state.audioTracks, key = { _, track -> "a-${track.id}" }) { index, track ->
@@ -489,7 +608,7 @@ private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Un
             }
             if (state.subtitleTracks.isNotEmpty()) {
                 item {
-                    WpText("Subtitles", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = WpMetrics.ScreenMargin + 16.dp, top = 10.dp, bottom = 6.dp))
+                    WpText("Subtitles", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
                     GroupDivider()
                 }
                 itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
@@ -513,18 +632,18 @@ private fun TrackRow(track: PlayerTrack, onClick: () -> Unit) {
 }
 
 /** One quiet status line under the title while the engine does its work. */
-private fun engineStatusLine(status: EngineStatus): String? {
-    val base = when (status.phase) {
-        EnginePhase.CHECKING -> "Connecting"
-        EnginePhase.METADATA -> "Loading torrent metadata"
-        EnginePhase.BUFFERING -> "Buffering"
-        EnginePhase.READY -> null // nothing to say once it just plays
-        EnginePhase.ERROR -> status.message.ifBlank { "Engine error" }
-        EnginePhase.IDLE -> null
-    } ?: return null
+private fun engineStatusLine(status: EngineStatus, buffering: Boolean): String? {
+    val base = when {
+        status.phase == EnginePhase.ERROR -> status.message.ifBlank { "Engine error" }
+        status.phase == EnginePhase.METADATA -> "Loading torrent metadata"
+        status.phase == EnginePhase.CHECKING -> "Connecting"
+        buffering && status.phase == EnginePhase.READY -> "Buffering"
+        status.phase == EnginePhase.BUFFERING -> "Buffering"
+        else -> return null
+    }
     val parts = mutableListOf<String>()
-    if (status.downloadBytesPerSecond > 0) parts.add("%.1f MB/s".format(status.downloadBytesPerSecond / 1_000_000.0))
     if (status.peers > 0) parts.add("${status.peers} peers")
+    if (status.downloadBytesPerSecond > 0) parts.add("%.1f MB/s".format(status.downloadBytesPerSecond / 1_000_000.0))
     if (status.phase == EnginePhase.BUFFERING && status.progress > 0f) {
         parts.add("%.0f%%".format(status.progress * 100))
     }

@@ -171,6 +171,7 @@ fun GroupRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     val background = if (pressed && onClick != null) pressedColor else Color.Transparent
     Row(
         modifier = modifier
@@ -179,7 +180,10 @@ fun GroupRow(
             .background(background)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                    Modifier.clickable(interactionSource = interaction, indication = null) {
+                        haptics.tap()
+                        onClick()
+                    }
                 } else {
                     Modifier
                 },
@@ -207,6 +211,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     val color = when {
         !enabled -> Wp.Tertiary
         pressed -> Wp.AccentPressed
@@ -214,10 +219,14 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     }
     Box(
         modifier = modifier
+            .pressScale(pressed && enabled)
             .heightIn(min = 50.dp)
             .clip(WpButtonShape)
             .background(color)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                haptics.confirm()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         WpText(text, WpType.Title, Wp.Label, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -229,12 +238,17 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
+            .pressScale(pressed)
             .heightIn(min = 50.dp)
             .clip(WpButtonShape)
             .background(if (pressed) Wp.Pressed else Wp.Group)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         WpText(text, WpType.Title, Wp.Accent, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -246,11 +260,16 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 fun IconActionPill(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Row(
         modifier = modifier
+            .pressScale(pressed)
             .clip(WpButtonShape)
             .background(if (pressed) Wp.Pressed else Wp.Group)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -272,12 +291,17 @@ fun CircleIconButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
+            .pressScale(pressed, minScale = 0.9f)
             .size(size)
             .clip(CircleShape)
             .background(if (pressed) Wp.Tertiary else Wp.Scrim)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(size * 0.52f))
@@ -328,6 +352,7 @@ fun Spinner(size: Dp = 20.dp, color: Color = Wp.SecondaryLabel, strokeWidth: Dp 
 fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "knob")
     val trackColor = if (checked) Wp.Accent else Wp.Tertiary
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
             .width(WpMetrics.MinTouch)
@@ -335,7 +360,10 @@ fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Mod
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { onChange(!checked) },
+            ) {
+                haptics.tap()
+                onChange(!checked)
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -508,6 +536,7 @@ fun CommitTextField(
                 Modifier.fillMaxWidth(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = alignment,
             )
         }
     }
@@ -592,9 +621,14 @@ fun Poster(
 fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifier, showName: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     Column(
         modifier = modifier
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .pressScale(pressed, minScale = 0.96f)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+            },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             Poster(item.poster, Modifier.fillMaxSize(), contentDescription = item.name)

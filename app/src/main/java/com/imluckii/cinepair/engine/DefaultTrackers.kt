@@ -15,6 +15,16 @@ internal object DefaultTrackers {
         "udp://tracker.openbittorrent.com:6969/announce",
         "udp://exodus.desync.com:6969/announce",
         "udp://tracker.dler.org:6969/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://tracker.moeking.me:6969/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://tracker.theoks.net:6969/announce",
+        "udp://retracker01-msk-virt.corbina.net:80/announce",
+        // HTTPS trackers survive carrier networks that drop UDP entirely.
+        "https://tracker.tamersunion.org:443/announce",
+        "https://tracker1.bt.moack.co.kr:443/announce",
+        "http://tracker.openbittorrent.com:80/announce",
     )
 
     const val DHT_ROUTERS =
