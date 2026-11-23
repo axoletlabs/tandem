@@ -439,7 +439,8 @@ private fun ActionGroup(
 ) {
     val hasTrailer = detail.trailer != null
     val hasImdb = detail.id.startsWith("tt")
-    InsetGroup(header = "More") {
+    // No header: "More" named nothing the rows don't say themselves.
+    InsetGroup {
         if (hasTrailer) {
             GroupRow(onClick = onTrailer) {
                 Icon(WpIcons.Play, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))

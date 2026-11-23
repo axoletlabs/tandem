@@ -554,10 +554,8 @@ private fun GuestRequestGroup(model: CinepairModel, room: RoomSession) {
     val pending = room.pendingRequest
     val hasFilm = room.lastState?.let { it.title.isNotBlank() || it.infoHash.isNotBlank() } == true
     val playing = room.lastState?.playing == true
-    InsetGroup(
-        header = "Requests",
-        footer = if (pending != null) "Waiting for the host to answer your request…" else null,
-    ) {
+    // No footer when a request is pending: the spinner row already says what is being waited for.
+    InsetGroup(header = "Requests") {
         if (pending != null) {
             GroupRow(onClick = null) {
                 Spinner(size = 18.dp)
