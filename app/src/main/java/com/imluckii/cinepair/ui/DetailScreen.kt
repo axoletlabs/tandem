@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -308,8 +309,29 @@ private fun TrailerDialog(videoId: String, onDismiss: () -> Unit) {
                 )
                 Row(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val context = LocalContext.current
+                    Box(
+                        Modifier
+                            .heightIn(min = WpMetrics.MinTouch)
+                            .padding(start = 14.dp)
+                            .clickableNoRipple {
+                                // If the embed is blocked on this device, the trailer is one tap away.
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://youtu.be/$videoId"),
+                                        ),
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WpText("Open in YouTube", WpType.Body, Wp.Accent)
+                    }
                     Box(
                         Modifier
                             .heightIn(min = WpMetrics.MinTouch)
