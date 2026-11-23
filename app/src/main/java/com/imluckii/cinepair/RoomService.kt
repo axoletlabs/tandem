@@ -29,6 +29,19 @@ class RoomService : Service() {
         return START_STICKY
     }
 
+    /**
+     * Android 15 caps a dataSync foreground service at six hours a day. A room that nobody has
+     * touched for that long is dormant anyway, so stop cleanly instead of letting the system
+     * kill the process under it. The room rebinds from the persisted session on the next launch.
+     */
+    override fun onTimeout(startId: Int) {
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // The process is going away with the task; the room will rebind on the next launch from
         // the persisted session rather than keep an empty notification forever.
