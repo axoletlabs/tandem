@@ -99,7 +99,7 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
                 onTrailer = { trailerOpen = true },
                 onImdb = { model.openImdb(detail.id) },
                 onLibrary = { model.toggleLibrary(detail) },
-                onWatched = { model.toggleWatched(watchedKey) },
+                onWatched = { model.toggleWatched(watchedKey, detail) },
             )
             Spacer(Modifier.height(18.dp))
         }
@@ -200,7 +200,7 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
                 episodesOpen = false
                 model.selectEpisode(episode)
             },
-            onToggleWatched = { episode -> model.toggleWatched(progressKey(detail.id, episode)) },
+            onToggleWatched = { episode -> model.toggleWatched(progressKey(detail.id, episode), detail) },
         )
     }
 }

@@ -7,6 +7,7 @@ import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.data.Episode
 import com.imluckii.cinepair.data.StorageBucket
 import com.imluckii.cinepair.data.StreamOption
+import com.imluckii.cinepair.data.StremioAccount
 import com.imluckii.cinepair.engine.EngineMode
 import com.imluckii.cinepair.engine.EngineStatus
 import com.imluckii.cinepair.sync.GuestRequest
@@ -121,6 +122,14 @@ data class UiState(
     val continueWatching: List<ContinueItem> = emptyList(),
     val storage: List<StorageBucket> = emptyList(),
     val storageTotal: Long = 0,
+    /** The signed-in Stremio account; null keeps library state on this phone only. */
+    val account: StremioAccount? = null,
+    val accountSheet: Boolean = false,
+    val accountBusy: Boolean = false,
+    val accountError: String? = null,
+    val syncing: Boolean = false,
+    val lastSyncAt: Long = 0,
+    val syncMessage: String? = null,
 )
 
 interface CinepairModel {
@@ -174,8 +183,13 @@ interface CinepairModel {
     fun installUpdate()
     fun dismissUpdate()
     fun toggleLibrary(item: MediaItem)
-    fun toggleWatched(key: String)
+    fun toggleWatched(key: String, item: MediaItem? = null)
     fun openContinue(entry: ContinueItem)
     fun refreshStorage()
     fun clearStorage(bucketId: String)
+    fun showAccount(show: Boolean)
+    fun signIn(email: String, password: String)
+    fun signInWithToken(token: String)
+    fun signOut()
+    fun syncNow()
 }

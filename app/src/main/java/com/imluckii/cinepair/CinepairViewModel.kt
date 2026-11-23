@@ -16,13 +16,19 @@ import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.imluckii.cinepair.data.AddonRepository
+import com.imluckii.cinepair.data.AccountStore
 import com.imluckii.cinepair.data.CatalogRail
 import com.imluckii.cinepair.data.ContinueItem
 import com.imluckii.cinepair.data.Episode
 import com.imluckii.cinepair.data.LibraryStore
 import com.imluckii.cinepair.data.MediaItem
+import com.imluckii.cinepair.data.OkHttpTransport
 import com.imluckii.cinepair.data.SettingsStore
 import com.imluckii.cinepair.data.StreamOption
+import com.imluckii.cinepair.data.StremioAccount
+import com.imluckii.cinepair.data.StremioAccountClient
+import com.imluckii.cinepair.data.StremioApiException
+import com.imluckii.cinepair.data.StremioSync
 import com.imluckii.cinepair.data.progressKey
 import com.imluckii.cinepair.engine.EngineMedia
 import com.imluckii.cinepair.engine.EngineMode
@@ -65,6 +71,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -79,6 +87,10 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private val room = WatchRoom(app.client, viewModelScope)
     private val roomStore = RoomPersistence(app)
     private val libraryStore = LibraryStore(app)
+    // The keystore-backed store does disk and crypto work; build and read it off the main thread.
+    private val accountStore by lazy { AccountStore(app) }
+    private val accountClient by lazy { StremioAccountClient(OkHttpTransport(app.client)) }
+    private val stremioSync by lazy { StremioSync(accountClient, libraryStore) }
     private val storageAudit by lazy { app.storageAudit }
     private val updater = UpdateManager(app, app.client, viewModelScope)
     private val streamProxy = LanStreamProxy(app.client)
@@ -105,6 +117,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     private val toastSeen = mutableSetOf<String>()
     private var watchedForThisPlayback = false
     private var lastProgressSavedAt = 0L
+    private var lastProgressPushAt = 0L
+    private val rememberLock = Mutex()
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -144,6 +158,13 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 watched = libraryStore.watched(),
                 continueWatching = libraryStore.continueWatching(),
             )
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { accountStore.load() }
+            if (saved != null && mutableState.value.account == null) {
+                mutableState.update { it.copy(account = saved) }
+                syncAccount(pushLocal = false)
+            }
         }
         refreshHome()
         probeEngine()
@@ -343,8 +364,25 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         detailJob = viewModelScope.launch {
             try {
                 val meta = repository.meta(item.type, item.id)
+                val remoteWatched = if (meta.type == "series") {
+                    stremioSync.watchedFromRemote(meta)
+                } else {
+                    emptySet()
+                }
+                val mergedWatched = withContext(Dispatchers.IO) {
+                    libraryStore.remember(meta)
+                    if (remoteWatched.isNotEmpty()) libraryStore.addWatched(remoteWatched) else null
+                }
                 val first = meta.videos.filter { it.season > 0 }.minWithOrNull(compareBy<Episode> { it.season }.thenBy { it.episode })
-                mutableState.update { it.copy(detail = meta, loadingDetail = false, selectedSeason = first?.season ?: 1, selectedEpisode = first) }
+                mutableState.update {
+                    it.copy(
+                        detail = meta,
+                        loadingDetail = false,
+                        selectedSeason = first?.season ?: 1,
+                        selectedEpisode = first,
+                        watched = mergedWatched ?: it.watched,
+                    )
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) } }
         }
@@ -505,6 +543,13 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
 
         /** This close to the end counts as finished rather than resumable. */
         const val FINISH_WINDOW_MS = 20_000L
+
+        /**
+         * Resume points reach the account at most once a minute during playback, and at once on
+         * pause or close. Every eight seconds would be a datastore write per viewer per minute
+         * with no benefit: the Stremio apps treat the offset as a hint.
+         */
+        const val REMOTE_PROGRESS_INTERVAL_MS = 60_000L
     }
 
     private fun getEngine(mode: EngineMode): TorrentEngine {
@@ -522,6 +567,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
 
     private fun startPlayer(url: String, title: String, poster: String?, position: Long, playing: Boolean) {
         playerStartedAt = SystemClock.elapsedRealtime()
+        rememberItem(currentItem)
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
         android.util.Log.i(PLAYBACK_TAG, "media item attached; waiting for first frame")
@@ -890,14 +936,174 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
     // ------------------------------------------------------------------ library
 
     override fun toggleLibrary(item: MediaItem) {
+        libraryStore.remember(item)
         val next = libraryStore.toggleLibrary(item)
         mutableState.update { it.copy(library = next) }
         message(if (next.any { it.id == item.id }) "Added to your library." else "Removed from your library.")
+        val account = state.value.account ?: return
+        val onShelf = next.any { it.id == item.id }
+        pushToAccount { stremioSync.pushItem(account, item, inLibrary = onShelf) }
     }
 
-    override fun toggleWatched(key: String) {
+    override fun toggleWatched(key: String, item: MediaItem?) {
         val watched = libraryStore.toggleWatched(key)
         mutableState.update { it.copy(watched = watched) }
+        val account = state.value.account ?: return
+        val target = item ?: libraryStore.knownItem(key.substringBefore('|')) ?: return
+        libraryStore.remember(target)
+        pushToAccount { stremioSync.pushItem(account, target) }
+    }
+
+    // ------------------------------------------------------------------ account
+
+    override fun showAccount(show: Boolean) {
+        mutableState.update { it.copy(accountSheet = show, accountError = null) }
+    }
+
+    override fun signIn(email: String, password: String) = authenticate {
+        accountClient.login(email, password)
+    }
+
+    override fun signInWithToken(token: String) = authenticate {
+        accountClient.loginWithToken(token)
+    }
+
+    override fun signOut() {
+        val account = state.value.account ?: return
+        mutableState.update { it.copy(accountBusy = true, accountError = null) }
+        viewModelScope.launch {
+            accountClient.logout(account)
+            accountStore.clear()
+            stremioSync.forget()
+            mutableState.update {
+                it.copy(
+                    account = null,
+                    accountBusy = false,
+                    accountError = null,
+                    accountSheet = false,
+                    syncing = false,
+                    lastSyncAt = 0,
+                    syncMessage = null,
+                )
+            }
+            message("Signed out of Stremio. The library stays on this phone.")
+        }
+    }
+
+    override fun syncNow() = syncAccount(pushLocal = true)
+
+    private fun authenticate(block: suspend () -> StremioAccount) {
+        if (state.value.accountBusy) return
+        if (!accountStore.secure) {
+            mutableState.update {
+                it.copy(accountError = "This phone can't store a sign-in securely, so Cinepair can't sign in here.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            mutableState.update { it.copy(accountBusy = true, accountError = null) }
+            try {
+                val account = block()
+                accountStore.save(account)
+                stremioSync.forget()
+                mutableState.update {
+                    it.copy(
+                        account = account,
+                        accountBusy = false,
+                        accountError = null,
+                        accountSheet = false,
+                    )
+                }
+                message("Signed in to Stremio.")
+                syncAccount(pushLocal = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(accountBusy = false, accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Pulls the Stremio library into the local mirror, then (on sign-in and on demand) uploads
+     * whatever the mirror has that the account does not. The first upload is how marks made
+     * before signing in become the account's.
+     */
+    private fun syncAccount(pushLocal: Boolean) {
+        val account = state.value.account ?: return
+        if (state.value.syncing) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(syncing = true, accountError = null, syncMessage = null) }
+            try {
+                val result = stremioSync.pull(account)
+                val pushed = if (pushLocal) {
+                    stremioSync.pushAll(account) { id ->
+                        libraryStore.knownItem(id) ?: libraryStore.library().firstOrNull { it.id == id }
+                    }
+                } else {
+                    0
+                }
+                mutableState.update {
+                    it.copy(
+                        library = result.library,
+                        watched = result.watched,
+                        continueWatching = result.progress
+                            .filter { entry -> entry.fraction < 0.95f }
+                            .sortedByDescending { entry -> entry.at }
+                            .take(12),
+                        syncing = false,
+                        lastSyncAt = System.currentTimeMillis(),
+                        syncMessage = if (pushed > 0) "Uploaded $pushed titles." else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(syncing = false, accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes a local change back without blocking or interrupting playback. A failed push is
+     * reported in the account sheet; the local mirror remains the fallback and the next Sync now
+     * retries it.
+     */
+    private fun pushToAccount(block: suspend () -> Unit) {
+        if (state.value.account == null) return
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    private fun accountMessage(error: Throwable): String = when (error) {
+        is StremioApiException -> error.message ?: "Stremio couldn't do that."
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: "Couldn't reach Stremio. Check your connection and try again."
+    }
+
+    /**
+     * Metadata for anything played is kept in the background so a later account push can name a
+     * watched mark created before the next detail fetch. Confined to one coroutine, so two plays
+     * cannot lose each other's record in a read-modify-write.
+     */
+    private fun rememberItem(item: MediaItem?) {
+        if (item == null || item.id.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            rememberLock.withLock { libraryStore.remember(item) }
+        }
     }
 
     /**
@@ -908,6 +1114,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         val item = entry.item
         val episode = entry.episode
         currentItem = item
+        rememberItem(item)
         currentSource = null
         currentMedia = null
         lastRemote = null
@@ -978,6 +1185,14 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             .sortedByDescending { entry: ContinueItem -> entry.at }
             .take(12)
         mutableState.update { it.copy(continueWatching = rail) }
+        rememberItem(item)
+        val account = state.value.account
+        if (account != null && (force || now - lastProgressPushAt >= REMOTE_PROGRESS_INTERVAL_MS)) {
+            lastProgressPushAt = now
+            libraryStore.entryFor(item.id, episode)?.let { entry ->
+                pushToAccount { stremioSync.pushItem(account, item, progress = entry) }
+            }
+        }
     }
 
     /** Reaching the end marks the film or episode watched and drops its resume point. */
@@ -992,6 +1207,11 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         val watched = libraryStore.markWatched(key)
         libraryStore.removeProgress(key)
         mutableState.update { it.copy(watched = watched, continueWatching = libraryStore.continueWatching()) }
+        val account = state.value.account ?: return
+        libraryStore.remember(item)
+        pushToAccount {
+            stremioSync.pushItem(account, item, clearProgress = true)
+        }
     }
 
     private fun episodeFor(playback: PlaybackUi, item: MediaItem): Episode? {

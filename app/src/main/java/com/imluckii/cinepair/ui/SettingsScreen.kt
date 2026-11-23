@@ -44,6 +44,7 @@ fun SettingsScreen(model: CinepairModel, state: UiState) {
 @Composable
 private fun SettingsContent(model: CinepairModel, state: UiState) {
     val settings = state.settings
+    val account = state.account
     var storageOpen by remember { mutableStateOf(false) }
     // Sizes are on disk: measure them off the main thread whenever this screen opens.
     LaunchedEffect(Unit) { model.refreshStorage() }
@@ -57,6 +58,52 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
     ) {
         item {
             LargeTitle("Settings", Modifier.padding(top = 8.dp, bottom = 14.dp))
+        }
+
+        item {
+            InsetGroup(
+                header = "Stremio account",
+                footer = if (account == null) {
+                    "Without an account the library, watched marks and resume points stay on this " +
+                        "phone only. Signing in makes them the ones in the Stremio apps."
+                } else {
+                    "Library, watched marks and resume points are the same records the Stremio " +
+                        "apps use. Changes save as you make them."
+                },
+            ) {
+                GroupRow(onClick = { model.showAccount(true) }) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText(
+                            if (account == null) "Sign in to Stremio" else account.email.ifBlank { "Stremio account" },
+                            WpType.Body,
+                            if (account == null) Wp.Accent else Wp.Label,
+                        )
+                        WpText(
+                            when {
+                                account == null -> "Use the library you already have there."
+                                state.syncing -> "Syncing…"
+                                state.lastSyncAt > 0 -> "Last synced at " + java.text.SimpleDateFormat(
+                                    "HH:mm",
+                                    java.util.Locale.getDefault(),
+                                ).format(java.util.Date(state.lastSyncAt))
+                                else -> "Signed in."
+                            },
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+                if (account != null) {
+                    GroupDivider()
+                    GroupRow(onClick = model::syncNow) {
+                        WpText("Sync now", WpType.Body, Wp.Label, Modifier.weight(1f))
+                        WpText(if (state.syncing) "Syncing…" else "Sync", WpType.Sub, Wp.Accent)
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
         }
 
         item {
@@ -201,6 +248,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
     }
 
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
+    if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
 }
 
 /** Update controls: progress while it runs, the reason and a retry when it stops. */

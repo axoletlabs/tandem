@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -450,6 +451,7 @@ fun PlainTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     alignment: TextAlign = TextAlign.Start,
     enabled: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     BasicTextField(
         value = value,
@@ -459,6 +461,7 @@ fun PlainTextField(
         textStyle = style.copy(color = textColor, textAlign = alignment),
         cursorBrush = SolidColor(Wp.Accent),
         singleLine = singleLine,
+        visualTransformation = visualTransformation,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = keyboardActions,
         decorationBox = { inner ->

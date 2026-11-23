@@ -56,6 +56,47 @@ class LibraryStore(context: Context) {
 
     fun watched(): Set<String> = readList<String>(KEY_WATCHED, emptyList()).toSet()
 
+    /** All watched keys for one title, e.g. every episode of a series. */
+    fun watchedKeysFor(id: String): Set<String> =
+        watched().filterTo(LinkedHashSet()) { it.startsWith("$id|") }
+
+    /**
+     * Replaces the whole local mirror after a Stremio account pull. The library, watched set and
+     * resume points always travel together: a half-applied sync would leave a show marked
+     * watched with no way to reach it.
+     */
+    fun replaceAll(
+        library: List<MediaItem>,
+        watched: Set<String>,
+        progress: List<ContinueItem>,
+    ) {
+        writeList(KEY_LIBRARY, library.distinctBy { it.id }.take(MAX_LIBRARY))
+        writeList(KEY_WATCHED, watched.take(MAX_WATCHED).toList())
+        writeList(KEY_PROGRESS, progress.take(MAX_CONTINUE))
+    }
+
+    /** Drops a library row (a remote tombstone) while leaving watched marks alone. */
+    fun removeFromLibrary(id: String): List<MediaItem> {
+        val next = library().filterNot { it.id == id }
+        writeList(KEY_LIBRARY, next)
+        return next
+    }
+
+    /**
+     * Minimal metadata for anything ever opened, so a watched mark or resume point created
+     * before signing in can still be pushed as a real Stremio record (which needs a name).
+     */
+    fun remember(item: MediaItem) {
+        if (item.id.isBlank()) return
+        val next = (listOf(item.copy(videos = item.videos.take(1), cast = emptyList(), director = emptyList(), genres = emptyList())) +
+            known().filterNot { it.id == item.id }).take(MAX_KNOWN)
+        writeList(KEY_KNOWN, next)
+    }
+
+    fun known(): List<MediaItem> = readList(KEY_KNOWN, emptyList())
+
+    fun knownItem(id: String): MediaItem? = known().firstOrNull { it.id == id }
+
     fun toggleWatched(key: String): Set<String> {
         val current = watched().toMutableSet()
         if (!current.add(key)) current.remove(key)
@@ -66,6 +107,16 @@ class LibraryStore(context: Context) {
     fun markWatched(key: String): Set<String> {
         val current = watched().toMutableSet()
         if (!current.add(key)) return current
+        writeList(KEY_WATCHED, current.toList().take(MAX_WATCHED))
+        return current
+    }
+
+    /** Adds marks discovered on the Stremio account without unmarking anything local. */
+    fun addWatched(keys: Collection<String>): Set<String> {
+        if (keys.isEmpty()) return watched()
+        val current = watched().toMutableSet()
+        val added = keys.filter { current.add(it) }
+        if (added.isEmpty()) return current
         writeList(KEY_WATCHED, current.toList().take(MAX_WATCHED))
         return current
     }
@@ -130,10 +181,12 @@ class LibraryStore(context: Context) {
         const val KEY_LIBRARY = "library"
         const val KEY_WATCHED = "watched"
         const val KEY_PROGRESS = "progress"
+        const val KEY_KNOWN = "known"
         const val MAX_LIBRARY = 120
         const val MAX_WATCHED = 4000
         const val MAX_CONTINUE = 40
         const val MAX_RAIL = 12
+        const val MAX_KNOWN = 400
 
         /** Below this a "resume" would just replay the opening titles. */
         const val MIN_RESUME_MS = 15_000L
