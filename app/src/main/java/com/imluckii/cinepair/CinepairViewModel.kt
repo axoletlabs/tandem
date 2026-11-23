@@ -19,6 +19,7 @@ import com.imluckii.cinepair.data.AddonException
 import com.imluckii.cinepair.data.AddonHubEntry
 import com.imluckii.cinepair.data.AddonRepository
 import com.imluckii.cinepair.data.AddonStore
+import com.imluckii.cinepair.data.normalizeAddonUrl
 import com.imluckii.cinepair.data.AddonProtocol
 import com.imluckii.cinepair.data.AccountStore
 import com.imluckii.cinepair.data.CatalogRail
@@ -1315,8 +1316,11 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             val remote = accountClient.addons(account)
             val added = withContext(Dispatchers.IO) { addonStore.mergeRemote(remote) }
             val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
-            // A pristine account gets this phone's set; a divergent one is reconciled once.
-            if (descriptors.isNotEmpty() && (pushLocal || added > 0 || remote.size != descriptors.size)) {
+            // Order is part of the collection: it decides which source is listed first, so the
+            // comparison is ordered, not a set.
+            val remoteOrder = remote.mapNotNull { descriptor -> addonUrlOf(descriptor) }
+            val localOrder = descriptors.mapNotNull { descriptor -> addonUrlOf(descriptor) }
+            if (descriptors.isNotEmpty() && (pushLocal || added > 0 || remoteOrder != localOrder)) {
                 accountClient.setAddons(account, descriptors)
             }
             val installed = withContext(Dispatchers.IO) { addonStore.addons() }
@@ -1330,6 +1334,12 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             android.util.Log.w(PLAYBACK_TAG, "addon sync failed: ${e.message}")
             0
         }
+    }
+
+    /** The transport root of a `Descriptor`, or null when it has none. */
+    private fun addonUrlOf(descriptor: kotlinx.serialization.json.JsonObject): String? {
+        val raw = (descriptor["transportUrl"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
+        return normalizeAddonUrl(raw)?.lowercase()
     }
 
     private fun addonMessageFor(error: Throwable): String = when (error) {
