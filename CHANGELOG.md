@@ -1,5 +1,8 @@
 Cinepair 0.2.1
 
+- Faster from the first second: Discover shows the feed already saved on your phone before the network answers, and rows appear one by one as they arrive instead of all at the end. Detail pages, posters and your own library no longer wait for each other.
+- Faster on play: the torrent that is already warm is reused, the last source you picked is remembered, trackers and torrent metadata are kept between plays, and a seek starts where you asked instead of waiting for a whole piece. Sources are ranked, so the first one is the one most likely to start.
+- Watch Together sends the host's trackers to guests, measures the clock instead of guessing it, nudges small drift without seeking, and reconnects for two minutes before giving up.
 - Watch Together is one tap from a film again: the icon sits next to sources and subtitles, and the room sheet opens over the video. Invite links and the QR stay in the Together tab.
 - The account sheet reads like an account: your initial and email at the top, the last sync in words ("Synced 5 minutes ago"), the number of titles in your library, a password reveal, and a plain explanation of when to use a sign-in token.
 - Signing out asks first, in the same sheet.

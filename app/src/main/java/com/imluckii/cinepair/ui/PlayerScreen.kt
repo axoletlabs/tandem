@@ -187,6 +187,9 @@ private fun Controls(
     onOpenRoom: () -> Unit,
 ) {
     val playback = state.playback
+    val progress by model.progress.collectAsState()
+    val positionMs = progress.positionMs
+    val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val hasError = playback.error != null
 
     Column(Modifier.fillMaxSize()) {

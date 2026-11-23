@@ -60,6 +60,7 @@ import com.imluckii.cinepair.sync.WatchRoom
 import com.imluckii.cinepair.ui.AppSettings
 import com.imluckii.cinepair.ui.AppTab
 import com.imluckii.cinepair.ui.PlaybackUi
+import com.imluckii.cinepair.ui.PlayerProgress
 import com.imluckii.cinepair.ui.PlayerTrack
 import com.imluckii.cinepair.ui.UiState
 import com.imluckii.cinepair.ui.CinepairModel
@@ -429,6 +430,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                     if (firstRail) {
                         firstRail = false
                         com.imluckii.cinepair.util.Startup.mark("first rails")
+                        prefetchPosters(feed)
                     }
                     mutableState.update { it.copy(rails = feed, homeError = null) }
                 }
@@ -475,6 +477,21 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    /** Warm the first screen of artwork so the rail fills without waiting for a scroll. */
+    private fun prefetchPosters(rails: List<CatalogRail>) {
+        val loader = runCatching { coil3.SingletonImageLoader.get(app) }.getOrNull() ?: return
+        rails.take(2)
+            .flatMap { rail -> rail.items.take(8) }
+            .mapNotNull { it.poster }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .forEach { url ->
+                runCatching {
+                    loader.enqueue(coil3.request.ImageRequest.Builder(app).data(url).build())
+                }
+            }
     }
 
     /** Trending first, then every rail in the order the repository resolved, not arrival order. */

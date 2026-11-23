@@ -80,7 +80,7 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(45_000)
             .setAllowCrossProtocolRedirects(true)
-        ExoPlayer.Builder(
+        val player = ExoPlayer.Builder(
             this,
             // A device without a working hardware decoder for this codec should quietly fall
             // back to a software one instead of failing the film.
@@ -102,6 +102,7 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_LOCAL)
             }
+        return player
     }
 
     override fun onCreate() {
@@ -118,8 +119,12 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
                 runCatching { player() }
                 // Resolve Inter here so the first text draw does not pay for four typefaces.
                 runCatching {
-                    androidx.compose.ui.text.font.createFontFamilyResolver(this)
-                        .preload(com.imluckii.cinepair.ui.Inter)
+                    // preload is suspending; this is already a background thread, so blocking
+                    // here costs nothing on the path to the first frame.
+                    kotlinx.coroutines.runBlocking {
+                        androidx.compose.ui.text.font.createFontFamilyResolver(this@CinepairApplication)
+                            .preload(com.imluckii.cinepair.ui.Inter)
+                    }
                 }
             } finally {
                 android.os.Trace.endSection()

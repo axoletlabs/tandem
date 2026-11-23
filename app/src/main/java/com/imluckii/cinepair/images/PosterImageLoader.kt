@@ -68,7 +68,7 @@ object PosterImageLoader {
                     .build()
             }
             // Coil skips this transition for decoded memory-cache hits.
-            .crossfade(180)
+            .crossfade(120)
             .eventListener(object : EventListener() {
                 override fun onSuccess(request: ImageRequest, result: SuccessResult) {
                     ImageDiagnostics.succeeded()
