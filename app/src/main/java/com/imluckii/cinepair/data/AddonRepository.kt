@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
@@ -69,22 +68,38 @@ class AddonRepository internal constructor(
         onRail: (order: List<String>, rail: CatalogRail) -> Unit = { _, _ -> },
     ): List<CatalogRail> = coroutineScope {
         val relevant = installed().filter { it.enabled && it.provides("catalog") }
-        // The manifest stored at install time already names the catalogs. Revalidate it behind
-        // the rails instead of spending a round trip before the first request.
-        val known = relevant.mapNotNull { addon -> addon.manifest?.let { ManifestEntry(it, clock()) } }
-        val entries = if (known.isEmpty()) manifestsFor("catalog") else known
+        val stored = relevant.mapNotNull { addon -> addon.manifest?.let { ManifestEntry(it, clock()) } }
+        val painted = HashSet<String>()
+
+        /**
+         * Whatever is already on disk for these targets, at any age, painted before any network
+         * work. The screen never waits for the manifest round trip to show rows it already has.
+         */
+        suspend fun paintFromDisk(targets: List<RailTarget>) {
+            if (targets.isEmpty()) return
+            val order = targets.map { it.key }
+            for (target in targets) {
+                if (target.key in painted) continue
+                val cached = withContext(Dispatchers.IO) { cachedRail(target) } ?: continue
+                painted += target.key
+                onRail(order, cached)
+            }
+        }
+
+        // The manifest stored at install time already names the catalogs, so the disk paint does
+        // not wait for the network. The fetched manifest stays the authority below, so a catalog
+        // an addon started advertising since install still appears.
+        paintFromDisk(runCatching { resolveRails(stored) }.getOrDefault(emptyList()))
+
+        val entries = manifestsFor("catalog").ifEmpty { stored }
         val targets = resolveRails(entries)
         if (targets.isEmpty()) {
             throw AddonException("The addons don't offer any browsable catalogs right now.")
         }
-        if (known.isNotEmpty()) {
-            launch(Dispatchers.IO) { relevant.forEach { runCatching { loadManifest(it) } } }
-        }
+        paintFromDisk(targets)
         val order = targets.map { it.key }
         targets.map { target ->
             async(Dispatchers.IO) {
-                // Paint whatever is on disk first, at any age, then replace it with the fetch.
-                cachedRail(target)?.let { onRail(order, it) }
                 val rail = loadRail(target)
                 onRail(order, rail)
                 rail

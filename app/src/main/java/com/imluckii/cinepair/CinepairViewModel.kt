@@ -417,7 +417,15 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         }.onFailure { message("Couldn't open IMDb.") }
     }
 
-    override fun refreshHome() {
+    override fun refreshHome() = loadHome(force = true)
+
+    /**
+     * [force] is the difference between a user asking for fresh rails and the addon sync arriving
+     * a moment after launch: the first restarts the feed, the second must not throw away requests
+     * that are already in flight.
+     */
+    private fun loadHome(force: Boolean) {
+        if (!force && homeJob?.isActive == true) return
         homeJob?.cancel()
         val hadRails = state.value.rails.isNotEmpty()
         homeJob = viewModelScope.launch {
@@ -1761,7 +1769,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             mutableState.update { it.copy(addons = installed) }
             // A running home load already has the new addons in `installed()`; cancelling it
             // just to start the same seven requests again doubled every signed-in launch.
-            if (added > 0 && homeJob?.isActive != true) refreshHome()
+            if (added > 0) loadHome(force = false)
             added
         } catch (e: CancellationException) {
             throw e
@@ -2197,22 +2205,31 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         if (resumeChecked) return
         resumeChecked = true
         if (state.value.room.phase != RoomPhase.IDLE) return
-        val stored = roomStore.load() ?: return
-        val settings = state.value.settings
-        val name = settings.name.ifBlank { stored.name }
-        mutableState.update { it.copy(tab = AppTab.PARTY) }
-        if (stored.role == RoomRole.HOST) {
-            if (stored.local) {
-                viewModelScope.launch { room.hostLocal(name, stored.port, stored.code) }
-            } else {
-                // The relay keeps a dropped room for a grace window; reclaim the code so every
-                // link already shared still works.
-                room.hostRelay(name, settings.relayUrl, stored.code)
+        viewModelScope.launch {
+            // Reading preferences is disk work, and this now runs behind the first frame.
+            val stored = withContext(Dispatchers.IO) { roomStore.load() } ?: return@launch
+            if (System.currentTimeMillis() - stored.at > RoomPersistence.MAX_AGE_MS) {
+                // The relay's grace window expired long ago and the guests left; rebuilding this
+                // room only bought a doomed reconnect and a tab switch on every launch.
+                withContext(Dispatchers.IO) { roomStore.clear() }
+                return@launch
             }
-        } else {
-            room.join(JoinTarget(stored.code, stored.hostAddress, stored.port), name, settings.relayUrl)
+            // No tab switch: the room shows up in Together, and Discover stays the first screen.
+            val settings = state.value.settings
+            val name = settings.name.ifBlank { stored.name }
+            if (stored.role == RoomRole.HOST) {
+                if (stored.local) {
+                    room.hostLocal(name, stored.port, stored.code)
+                } else {
+                    // The relay keeps a dropped room for a grace window; reclaim the code so
+                    // every link already shared still works.
+                    room.hostRelay(name, settings.relayUrl, stored.code)
+                }
+            } else {
+                room.join(JoinTarget(stored.code, stored.hostAddress, stored.port), name, settings.relayUrl)
+            }
+            message("Restoring room ${stored.code}.")
         }
-        message("Restoring room ${stored.code}.")
     }
 
     private fun persistRoom(session: RoomSession) {

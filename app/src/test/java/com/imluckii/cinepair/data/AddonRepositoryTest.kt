@@ -440,4 +440,77 @@ class AddonRepositoryTest {
         assertEquals("application/x-subrip", AddonProtocol.subtitleMimeType("https://subs.example/a.srt?x=1"))
         assertEquals("text/vtt", AddonProtocol.subtitleMimeType("https://subs.example/a.VTT"))
     }
+
+    @Test
+    fun homePaintsSavedRailsBeforeTheNetworkAnswers() {
+        val cacheRoot = temp.newFolder("addons")
+        val online = FakeHttpTransport { call ->
+            when {
+                call.url.startsWith("https://v3-cinemeta.strem.io/manifest.json") ->
+                    jsonResponse(cinemetaManifest)
+
+                call.url.contains("/catalog/") ->
+                    jsonResponse(catalogResponse(catalogType(call.url)))
+
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val warm = AddonRepository(cacheRoot, online, clock = { start }, installed = ::storedDefaultSet)
+        assertEquals(6, kotlinx.coroutines.runBlocking { warm.home() }.size)
+
+        // Half an hour later the catalog TTL has expired and the network is gone: the six saved
+        // rails must still paint the screen before the failing fetch replaces them.
+        val offline = FakeHttpTransport { throw IOException("offline") }
+        val repository = AddonRepository(
+            cacheRoot,
+            offline,
+            clock = { start + 30 * 60 * 1000L },
+            installed = ::storedDefaultSet,
+        )
+        // The fetch callbacks land on IO threads, so collect into a synchronized list.
+        val painted = java.util.Collections.synchronizedList(mutableListOf<CatalogRail>())
+        val rails = kotlinx.coroutines.runBlocking {
+            repository.home { _, rail -> painted += rail }
+        }
+
+        assertEquals(6, rails.size)
+        assertTrue("saved rails must paint first", painted.size >= 6)
+        assertTrue(painted.take(6).all { it.items.size == 1 && it.error == null })
+        assertTrue(rails.all { it.items.size == 1 && it.error?.contains("Showing saved results") == true })
+    }
+
+    @Test
+    fun aRedirectingHostIsRememberedForTheNextRequest() {
+        val original = "https://v3-cinemeta.strem.io/meta/movie/tt0133093.json"
+        val moved = "https://cinemeta-catalogs.strem.io/meta/movie/tt0133093.json"
+        val body = """
+            {"meta":{"id":"tt0133093","type":"movie","name":"The Matrix","runtime":"136 min"}}
+        """.trimIndent()
+        val transport = FakeHttpTransport { call ->
+            when {
+                call.url.startsWith("https://v3-cinemeta.strem.io/manifest.json") ->
+                    jsonResponse(cinemetaManifest)
+
+                call.url == original -> HttpResult(200, body, "application/json", finalUrl = moved)
+                call.url == moved -> jsonResponse(body)
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        var now = start
+        val repository = AddonRepository(
+            temp.newFolder("addons"),
+            transport,
+            clock = { now },
+            installed = ::storedDefaultSet,
+        )
+
+        kotlinx.coroutines.runBlocking { repository.meta("movie", "tt0133093") }
+        now = start + 31 * 60 * 1000L // Past the meta TTL, so the second call really goes out.
+        kotlinx.coroutines.runBlocking { repository.meta("movie", "tt0133093") }
+
+        assertEquals(
+            listOf(original, moved),
+            transport.callsTo("/meta/movie/tt0133093.json").map { it.url },
+        )
+    }
 }

@@ -92,17 +92,7 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        // Nothing about the player is needed to draw the browse screen. Attach after the first
-        // frame, then let the ViewModel start its background work (room restore, update check).
-        android.view.Choreographer.getInstance().postFrameCallback {
-            runCatching {
-                model.player.addListener(playingListener)
-                playingListenerAttached = true
-            }
-            com.imluckii.cinepair.util.Startup.mark("first frame")
-            model.onFirstFrame()
-            runCatching { reportFullyDrawn() }
-        }
+        awaitFirstContentFrame()
         lifecycleScope.launch {
             model.state.map { it.playback.visible }.distinctUntilChanged().collect { visible ->
                 if (!inPip.value) {
@@ -124,6 +114,28 @@ class MainActivity : ComponentActivity() {
             }
         }
         intent?.dataString?.let(model::handleJoinLink)
+    }
+
+    /**
+     * Runs once, after the first pixel is on screen. Nothing about the player, the room or an
+     * update is needed to draw Discover, so none of it is allowed onto the launch path.
+     */
+    private fun awaitFirstContentFrame() {
+        val view = window.decorView
+        view.viewTreeObserver.addOnDrawListener(
+            object : android.view.ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                    view.viewTreeObserver.removeOnDrawListener(this)
+                    com.imluckii.cinepair.util.Startup.mark("first frame")
+                    runCatching {
+                        model.player.addListener(playingListener)
+                        playingListenerAttached = true
+                    }
+                    model.onFirstFrame()
+                    runCatching { reportFullyDrawn() }
+                }
+            },
+        )
     }
 
     override fun onNewIntent(intent: Intent) {

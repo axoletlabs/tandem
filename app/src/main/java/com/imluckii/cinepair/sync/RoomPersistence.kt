@@ -10,6 +10,8 @@ data class StoredRoom(
     val hostAddress: String?,
     val port: Int,
     val name: String,
+    /** When the room was last live. A record older than [MAX_AGE_MS] is a dead room. */
+    val at: Long = 0,
 )
 
 /**
@@ -32,6 +34,7 @@ class RoomPersistence(context: Context) {
             hostAddress = preferences.getString("hostAddress", null)?.takeIf { it.isNotBlank() },
             port = preferences.getInt("port", WatchRoom.DEFAULT_PORT),
             name = preferences.getString("name", "").orEmpty(),
+            at = preferences.getLong("at", 0L),
         )
     }
 
@@ -44,10 +47,19 @@ class RoomPersistence(context: Context) {
             .putString("hostAddress", session.hostAddress)
             .putInt("port", session.port)
             .putString("name", name.take(24))
+            .putLong("at", System.currentTimeMillis())
             .apply()
     }
 
     fun clear() {
         preferences.edit().clear().apply()
+    }
+
+    companion object {
+        /**
+         * A room nobody reconnected to for this long is gone: the relay's grace window expired and
+         * the guests left. Rebuilding it hijacked the launch for a reconnect that could not work.
+         */
+        const val MAX_AGE_MS = 30L * 60 * 1000
     }
 }
