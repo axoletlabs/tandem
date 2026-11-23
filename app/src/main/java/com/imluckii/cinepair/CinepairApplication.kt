@@ -43,12 +43,38 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cache(httpCache)
+            // Six catalog rails go to one host on the first screen; OkHttp's default of five
+            // per host queues the sixth behind everything that came before it.
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    maxRequests = 16
+                    maxRequestsPerHost = 10
+                },
+            )
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
-    val player: ExoPlayer by lazy {
+    @Volatile private var playerRef: ExoPlayer? = null
+
+    /**
+     * The player is not needed to draw the first screen, and building it costs tens of
+     * milliseconds of class loading. Build it once, off the main thread, and hand out the same
+     * instance; a caller that arrives first (a play tap, the playback service) still gets one.
+     */
+    fun player(): ExoPlayer {
+        playerRef?.let { return it }
+        synchronized(this) {
+            playerRef?.let { return it }
+            return buildPlayer().also { playerRef = it }
+        }
+    }
+
+    /** Kept for call sites that already hold a player before anything is playing. */
+    val player: ExoPlayer get() = player()
+
+    private fun buildPlayer(): ExoPlayer {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("Cinepair/${BuildConfig.VERSION_NAME}")
             .setConnectTimeoutMs(15_000)
@@ -80,6 +106,25 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        com.imluckii.cinepair.util.Startup.mark("application")
+        // Build the HTTP stack, image loader and player off the main thread so the first frame
+        // never pays for class loading. Started before anything else touches them.
+        Thread({
+            android.os.Trace.beginSection("cinepair-warm")
+            try {
+                runCatching { client }
+                runCatching { imageLoader }
+                runCatching { storageAudit }
+                runCatching { player() }
+                // Resolve Inter here so the first text draw does not pay for four typefaces.
+                runCatching {
+                    androidx.compose.ui.text.font.createFontFamilyResolver(this)
+                        .preload(com.imluckii.cinepair.ui.Inter)
+                }
+            } finally {
+                android.os.Trace.endSection()
+            }
+        }, "cinepair-warmup").apply { isDaemon = true }.start()
         val manager = getSystemService(ConnectivityManager::class.java)
         if (manager != null) {
             _online.value = manager.hasInternet()
@@ -94,8 +139,10 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             }
         }
         // A crash or a force-stop can leave a torrent folder behind. No engine is running yet,
-        // so every instance folder at startup is stale and safe to delete.
+        // so every instance folder at startup is stale and safe to delete. It runs behind the
+        // first frame: deleting a big folder competes with the feed for disk.
         Thread({
+            Thread.sleep(1_500)
             runCatching {
                 File(cacheDir, "standalone").listFiles()
                     ?.filter { it.isDirectory && it.name.startsWith("instance-") }

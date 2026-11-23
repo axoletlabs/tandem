@@ -15,7 +15,9 @@ internal class ImageHeadersInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request().newBuilder()
             .header("User-Agent", USER_AGENT)
-            .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            // No AVIF: coil3 only decodes it with the separate coil-avif module, which this
+            // build does not ship, so advertising it could turn a poster into a grey box.
+            .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
             .header("Referer", "https://web.stremio.com/")
             .build()
 

@@ -77,6 +77,12 @@ data class PlaybackUi(
 
 data class PlayerTrack(val id: String, val label: String, val selected: Boolean)
 
+data class PlayerProgress(
+    val positionMs: Long = 0,
+    val bufferedMs: Long = 0,
+    val durationMs: Long = 0,
+)
+
 data class UiState(
     val tab: AppTab = AppTab.DISCOVER,
     val rails: List<CatalogRail> = emptyList(),
@@ -109,6 +115,8 @@ data class UiState(
     /** Plain-language result of the last Test, shown under the Server setting. */
     val engineTestMessage: String? = null,
     val settings: AppSettings = AppSettings(),
+    /** False until the settings and library have been decoded off the main thread. */
+    val settingsLoaded: Boolean = false,
     val room: RoomSession = RoomSession(),
     val roomSheet: Boolean = false,
     /** First-run Together setup: name, then a one-screen explainer. */
@@ -151,6 +159,10 @@ data class UiState(
 interface CinepairModel {
     val state: StateFlow<UiState>
     val player: ExoPlayer
+    /** Playback clock, kept out of [state] so the rest of the tree does not recompose twice a second. */
+    val progress: StateFlow<PlayerProgress>
+    /** Called by the activity once the first content frame is on screen. */
+    fun onFirstFrame()
     fun selectTab(tab: AppTab)
     fun refreshHome()
     fun search(query: String)

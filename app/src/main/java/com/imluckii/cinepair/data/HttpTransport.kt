@@ -26,6 +26,8 @@ internal data class HttpResult(
     val code: Int,
     val body: String,
     val contentType: String?,
+    /** Where the request actually landed after redirects; equal to the request URL normally. */
+    val finalUrl: String = "",
 )
 
 internal interface HttpTransport {
@@ -62,15 +64,20 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
         } catch (e: IOException) {
             throw HttpTransportException(friendlyNetworkMessage(e), e)
         }
-        val (code, text, responseType) = try {
+        val result = try {
             response.use {
-                Triple(it.code, it.body?.string().orEmpty(), it.header("Content-Type"))
+                HttpResult(
+                    code = it.code,
+                    body = it.body?.string().orEmpty(),
+                    contentType = it.header("Content-Type"),
+                    finalUrl = it.request.url.toString(),
+                )
             }
         } catch (e: IOException) {
             throw HttpTransportException("The connection dropped. Check your connection and try again.", e)
         }
-        if (code !in 200..299) throw HttpStatusException(code, text)
-        HttpResult(code, text, responseType)
+        if (result.code !in 200..299) throw HttpStatusException(result.code, result.body)
+        result
     }
 
     /**

@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity() {
     /** Mirrors the last requested immersive state so it can be re-applied after focus loss. */
     private var immersive = false
 
+    private var playingListenerAttached = false
+
     /**
      * PiP exists for one situation only: a film is playing on the Player screen. Browsing,
      * the detail page, a paused player and a closed player must never put the app in PiP.
@@ -90,7 +92,17 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        model.player.addListener(playingListener)
+        // Nothing about the player is needed to draw the browse screen. Attach after the first
+        // frame, then let the ViewModel start its background work (room restore, update check).
+        android.view.Choreographer.getInstance().postFrameCallback {
+            runCatching {
+                model.player.addListener(playingListener)
+                playingListenerAttached = true
+            }
+            com.imluckii.cinepair.util.Startup.mark("first frame")
+            model.onFirstFrame()
+            runCatching { reportFullyDrawn() }
+        }
         lifecycleScope.launch {
             model.state.map { it.playback.visible }.distinctUntilChanged().collect { visible ->
                 if (!inPip.value) {
@@ -135,7 +147,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
-        runCatching { model.player.removeListener(playingListener) }
+        if (playingListenerAttached) runCatching { model.player.removeListener(playingListener) }
         super.onDestroy()
     }
 

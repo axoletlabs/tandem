@@ -14,6 +14,8 @@ internal class DiskCache(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
+    private val writes = java.util.concurrent.atomic.AtomicInteger()
+
     data class Entry(val body: String, val fetchedAt: Long) {
         fun isFresh(ttlMs: Long, now: Long = System.currentTimeMillis()): Boolean =
             now - fetchedAt in 0..ttlMs
@@ -61,7 +63,7 @@ internal class DiskCache(
             } finally {
                 if (temp.exists()) temp.delete()
             }
-            prune()
+            maybePrune()
         } catch (e: IOException) {
             // A cache miss is never fatal; the caller already has a valid response.
         }
@@ -70,7 +72,16 @@ internal class DiskCache(
     /**
      * Keep the JSON cache bounded. Without this it grew for the life of the install: every
      * catalog page, meta response and search stayed on disk forever.
+     *
+     * The scan lists and sums the whole directory, so it must not run on every write: a cold
+     * home open writes about eight bodies. Once every 32 writes is often enough, and it can
+     * overshoot the cap by at most 32 small files.
      */
+    private fun maybePrune() {
+        if (writes.incrementAndGet() % PRUNE_EVERY != 0) return
+        prune()
+    }
+
     private fun prune() {
         val files = root.listFiles()?.filter { it.isFile && it.extension == "cache" } ?: return
         if (files.size <= MAX_FILES && files.sumOf { it.length() } <= MAX_BYTES) return
@@ -114,5 +125,6 @@ internal class DiskCache(
         const val HEADER_PREFIX = "v1:"
         const val MAX_FILES = 300
         const val MAX_BYTES = 24L * 1024 * 1024
+        const val PRUNE_EVERY = 32
     }
 }

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
  * playing so the Home rail can reopen the right episode.
  */
 @Serializable
+@androidx.compose.runtime.Immutable
 data class ContinueItem(
     val item: MediaItem,
     val episode: Episode? = null,
@@ -136,6 +137,7 @@ class LibraryStore(context: Context) {
         val current = sourceMemory()
         if (current[key] == sourceKey) return
         val next = (current + (key to sourceKey)).entries
+            .toList()
             .takeLast(MAX_SOURCE_MEMORY)
             .associate { it.key to it.value }
         runCatching {

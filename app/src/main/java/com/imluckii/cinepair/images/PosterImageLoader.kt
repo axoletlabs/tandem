@@ -23,9 +23,10 @@ import okio.Path.Companion.toOkioPath
 /** One application-wide loader; explicit registration also survives release shrinking. */
 object PosterImageLoader {
     /**
-     * Artwork is fetched through its own OkHttp client with a small dispatcher: at most three
-     * images in flight (two per host), so a rail of posters can never starve catalog or player
-     * requests, and the phone is not decoding a dozen bitmaps at once.
+     * Artwork is fetched through its own OkHttp client, so it can never evict catalog JSON from
+     * the shared HTTP cache. Ten in flight, eight per host: the CDN is HTTP/2 and a rail of
+     * posters otherwise loads in four to six serialised waves. Decode parallelism stays bounded
+     * by Coil's own decoder pool, so this does not mean a dozen bitmaps at once.
      */
     @OptIn(ExperimentalCoilApi::class)
     fun create(
@@ -34,8 +35,8 @@ object PosterImageLoader {
         cacheDirectory: File = File(context.cacheDir, "image_cache"),
     ): ImageLoader {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 3
-            maxRequestsPerHost = 2
+            maxRequests = 10
+            maxRequestsPerHost = 8
         }
         val imageClient = client.newBuilder()
             .cache(null)

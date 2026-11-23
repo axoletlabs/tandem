@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
@@ -55,21 +56,54 @@ class AddonRepository internal constructor(
     private val inflight = HashMap<String, CompletableDeferred<String>>()
     private val inflightLock = Any()
 
+    /** Where a URL last landed after an upstream 307, so the hop is paid once, not every time. */
+    private val redirects = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private data class CachedResponse(val body: String, val stale: Boolean, val error: String?)
 
     /**
      * Popular movies and series, their top-rated counterparts, and the honestly-labelled "New"
      * catalogs. A rail is only present when the addon actually advertises that catalog.
      */
-    suspend fun home(): List<CatalogRail> = coroutineScope {
-        val entries = manifestsFor("catalog")
+    suspend fun home(
+        onRail: (order: List<String>, rail: CatalogRail) -> Unit = { _, _ -> },
+    ): List<CatalogRail> = coroutineScope {
+        val relevant = installed().filter { it.enabled && it.provides("catalog") }
+        // The manifest stored at install time already names the catalogs. Revalidate it behind
+        // the rails instead of spending a round trip before the first request.
+        val known = relevant.mapNotNull { addon -> addon.manifest?.let { ManifestEntry(it, clock()) } }
+        val entries = if (known.isEmpty()) manifestsFor("catalog") else known
         val targets = resolveRails(entries)
         if (targets.isEmpty()) {
             throw AddonException("The addons don't offer any browsable catalogs right now.")
         }
+        if (known.isNotEmpty()) {
+            launch(Dispatchers.IO) { relevant.forEach { runCatching { loadManifest(it) } } }
+        }
+        val order = targets.map { it.key }
         targets.map { target ->
-            async(Dispatchers.IO) { loadRail(target) }
+            async(Dispatchers.IO) {
+                // Paint whatever is on disk first, at any age, then replace it with the fetch.
+                cachedRail(target)?.let { onRail(order, it) }
+                val rail = loadRail(target)
+                onRail(order, rail)
+                rail
+            }
         }.awaitAll()
+    }
+
+    /** A rail from disk with no TTL: the bytes to paint the screen are usually already here. */
+    private fun cachedRail(target: RailTarget): CatalogRail? {
+        val url = AddonProtocol.catalogUrl(target.manifest.baseUrl, target.catalog, target.extra)
+        val entry = disk.read(url) ?: return null
+        return runCatching {
+            CatalogRail(
+                key = target.key,
+                title = target.title,
+                type = target.type,
+                items = AddonProtocol.parseCatalog(entry.body, target.type),
+            )
+        }.getOrNull()
     }
 
     /** Searches every catalog that advertises the `search` extra, and merges the results. */
@@ -498,13 +532,26 @@ class AddonRepository internal constructor(
         }
 
         try {
-            val result = transport.execute("GET", url, timeoutMs = timeoutMs)
-            val body = result.body
-            try {
-                AddonProtocol.json.parseToJsonElement(body)
-            } catch (e: Exception) {
-                throw AddonException("The addon sent an unreadable response.", e)
+            val target = pinnedUrl(url) ?: url
+            val result = try {
+                transport.execute("GET", target, timeoutMs = timeoutMs)
+            } catch (e: HttpStatusException) {
+                // A pinned host that has moved on is a stale mapping, not a dead addon: forget
+                // it and ask the original URL once.
+                if (target != url && e.code in 400..599) {
+                    forgetRedirect(url)
+                    transport.execute("GET", url, timeoutMs = timeoutMs)
+                } else {
+                    throw e
+                }
             }
+            if (result.finalUrl.isNotEmpty() && result.finalUrl != target) {
+                rememberRedirect(url, result.finalUrl)
+            }
+            val body = result.body
+            if (body.isBlank()) throw AddonException("The addon sent an unreadable response.")
+            // Parsed once, by the caller. A second full DOM parse here doubled the cost of
+            // every rail and every stream list for nothing.
             withContext(Dispatchers.IO) { disk.write(url, body) }
             memoryPut(url, body, clock())
             deferred.complete(body)
@@ -527,6 +574,24 @@ class AddonRepository internal constructor(
         }
     }
 
+    private suspend fun pinnedUrl(url: String): String? {
+        redirects[url]?.let { return it }
+        val stored = withContext(Dispatchers.IO) { disk.read(REDIRECT_PREFIX + url)?.body }
+        if (!stored.isNullOrBlank()) redirects[url] = stored
+        return stored?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun rememberRedirect(from: String, to: String) {
+        if (from == to || to.isBlank()) return
+        redirects[from] = to
+        withContext(Dispatchers.IO) { runCatching { disk.write(REDIRECT_PREFIX + from, to) } }
+    }
+
+    private fun forgetRedirect(url: String) {
+        redirects.remove(url)
+        disk.delete(REDIRECT_PREFIX + url)
+    }
+
     private fun memoryGet(url: String): MemoryEntry? = synchronized(memoryLock) { memory[url] }
 
     private fun memoryPut(url: String, body: String, at: Long) {
@@ -542,6 +607,10 @@ class AddonRepository internal constructor(
         )
         is HttpTransportException -> AddonException(
             error.message ?: "Couldn't reach the addon.",
+            error,
+        )
+        is kotlinx.serialization.SerializationException -> AddonException(
+            "The addon sent an unreadable response.",
             error,
         )
         else -> AddonException(
@@ -566,6 +635,7 @@ class AddonRepository internal constructor(
         if (type == "series") "series" else "movie"
 
     private companion object {
+        const val REDIRECT_PREFIX = "redirect:"
         val MEDIA_TYPES = setOf("movie", "series")
 
         const val MANIFEST_TTL_MS = 24L * 60 * 60 * 1000

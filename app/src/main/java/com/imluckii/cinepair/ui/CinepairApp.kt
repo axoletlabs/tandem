@@ -71,9 +71,13 @@ fun CinepairApp(model: CinepairModel) {
     val focusManager = LocalFocusManager.current
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible) { focusManager.clearFocus() }
 
+    // Hoisted so switching tabs does not throw the feed's scroll position away with the subtree.
+    val discoverList = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver,
+    ) { androidx.compose.foundation.lazy.LazyListState() }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         when (state.tab) {
-            AppTab.DISCOVER -> DiscoverScreen(model, state)
+            AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList)
             AppTab.SEARCH -> SearchScreen(model, state)
             AppTab.PARTY -> TogetherScreen(model, state)
             AppTab.SETTINGS -> SettingsScreen(model, state)

@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,11 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
 @Composable
 fun PlayerScreen(model: CinepairModel, state: UiState) {
     val playback = state.playback
+    // The clock is a small separate flow: only this screen redraws while a film plays.
+    val progress by model.progress.collectAsState()
+    val positionMs = progress.positionMs
+    val bufferedMs = progress.bufferedMs
+    val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val inPip = LocalInPictureInPicture.current
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -209,7 +215,7 @@ private fun Controls(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SeekStepButton(back = true, iconSize = 34.dp) {
-                            model.seekTo((playback.positionMs - 15_000).coerceAtLeast(0))
+                            model.seekTo((positionMs - 15_000).coerceAtLeast(0))
                         }
                         Spacer(Modifier.width(28.dp))
                         val playInteraction = remember { MutableInteractionSource() }
@@ -239,8 +245,8 @@ private fun Controls(
                         }
                         Spacer(Modifier.width(28.dp))
                         SeekStepButton(back = false, iconSize = 34.dp) {
-                            if (playback.durationMs > 0) {
-                                model.seekTo((playback.positionMs + 15_000).coerceAtMost(playback.durationMs))
+                            if (durationMs > 0) {
+                                model.seekTo((positionMs + 15_000).coerceAtMost(durationMs))
                             }
                         }
                     }
@@ -255,7 +261,7 @@ private fun Controls(
                     }
                 }
             }
-            Timeline(model, playback.positionMs, playback.bufferedMs, playback.durationMs, fit, onCycleFit)
+            Timeline(model, positionMs, bufferedMs, durationMs, fit, onCycleFit)
         }
     }
 }

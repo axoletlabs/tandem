@@ -647,14 +647,15 @@ fun Poster(
     val request = remember(context, url) { ImageRequest.Builder(context).data(url).build() }
     var loaded by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
-    val fade by animateFloatAsState(if (loaded) 1f else 0f, tween(180), label = "poster-fade")
     Box(modifier.clip(shape).background(Wp.Group), contentAlignment = Alignment.Center) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = request,
                 imageLoader = SingletonImageLoader.get(context),
                 contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize().alpha(fade).semantics {
+                // Coil's own crossfade already skips decoded memory hits. A second alpha ramp
+                // here made every scroll-back wash in from blank.
+                modifier = Modifier.fillMaxSize().semantics {
                     stateDescription = when {
                         loaded -> "Artwork loaded"
                         failed -> "Artwork unavailable"

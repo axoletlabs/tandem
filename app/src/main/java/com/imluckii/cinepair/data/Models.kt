@@ -1,9 +1,12 @@
 package com.imluckii.cinepair.data
 
+import androidx.compose.runtime.Immutable
+
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
+@Immutable
 data class MediaItem(
     val id: String,
     val name: String,
@@ -23,6 +26,7 @@ data class MediaItem(
 )
 
 @Serializable
+@Immutable
 data class Episode(
     val id: String,
     val title: String = "",
@@ -34,6 +38,7 @@ data class Episode(
 )
 
 @Serializable
+@Immutable
 data class StreamOption(
     val name: String = "Source",
     val title: String = "",
@@ -45,6 +50,7 @@ data class StreamOption(
     val behaviorHints: JsonObject? = null,
 )
 
+@Immutable
 data class CatalogRail(
     val key: String,
     val title: String,
@@ -57,6 +63,7 @@ data class CatalogRail(
  * One subtitle an addon offers for the current title. [id] is the URL, so the same pick is
  * stable across a re-prepare; [addon] names the source in the track sheet.
  */
+@Immutable
 data class SubtitleOption(
     val id: String,
     val url: String,

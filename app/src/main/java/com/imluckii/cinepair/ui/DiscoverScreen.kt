@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.data.CatalogRail
@@ -52,7 +54,11 @@ import com.imluckii.cinepair.update.UpdatePhase
 import com.imluckii.cinepair.update.UpdateState
 
 @Composable
-fun DiscoverScreen(model: CinepairModel, state: UiState) {
+fun DiscoverScreen(
+    model: CinepairModel,
+    state: UiState,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             Modifier
@@ -71,14 +77,14 @@ fun DiscoverScreen(model: CinepairModel, state: UiState) {
                 actionLabel = "Try again",
                 onAction = model::refreshHome,
             )
-            else -> UpdateFeed(model, state)
+            else -> UpdateFeed(model, state, listState)
         }
     }
 }
 
 @Composable
-private fun UpdateFeed(model: CinepairModel, state: UiState) {
-    LazyColumn(modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
+private fun UpdateFeed(model: CinepairModel, state: UiState, listState: androidx.compose.foundation.lazy.LazyListState) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
         val update = state.update
         if (update.available != null && !update.dismissed) {
             item(key = "update-card") {
@@ -214,16 +220,29 @@ private fun RailSection(rail: CatalogRail, onOpen: (MediaItem) -> Unit, onRetry:
     }
 }
 
-/** Pulsing skeleton while the home catalog first loads. */
+/**
+ * Skeleton while the home catalog first loads. It starts static: a short wait should cost no
+ * animation frames at all, and the first rails frame then lands on a still surface. Only a wait
+ * that proves long earns the pulse.
+ */
 @Composable
 private fun HomeSkeleton() {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "skeleton-alpha",
-    )
+    val pulsing by produceState(false) {
+        delay(600)
+        value = true
+    }
+    val alpha = if (pulsing) {
+        val transition = rememberInfiniteTransition(label = "skeleton")
+        val animated by transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "skeleton-alpha",
+        )
+        animated
+    } else {
+        0.7f
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         repeat(3) {
             Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
