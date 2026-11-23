@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,7 +8,7 @@ plugins {
 }
 
 // The published version lives in exactly one place: version.properties at the repo root.
-val releaseProperties = java.util.Properties().apply {
+val releaseProperties = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
 }
 val releaseVersionCode = releaseProperties.getProperty("versionCode").trim().toInt()
