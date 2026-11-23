@@ -85,7 +85,7 @@ internal class JoinLinksTest {
     fun encodeLocalThenParseRoundTrips() {
         val target = JoinTarget(code = "abc123", host = "192.168.1.20", port = 8987)
         val raw = JoinLinks.encode(target)
-        assertEquals("https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987", raw)
+        assertEquals("https://cinepair.axolet.com/j/ABC123?h=192.168.1.20:8987", raw)
         assertEquals(target.copy(code = "ABC123"), JoinLinks.parse(raw))
     }
 
@@ -93,7 +93,7 @@ internal class JoinLinksTest {
     fun encodeRelayThenParseRoundTrips() {
         val target = JoinTarget(code = "abc123")
         val raw = JoinLinks.encode(target)
-        assertEquals("https://cinepair.imlucky.me/j/ABC123", raw)
+        assertEquals("https://cinepair.axolet.com/j/ABC123", raw)
         assertEquals(target.copy(code = "ABC123"), JoinLinks.parse(raw))
     }
 

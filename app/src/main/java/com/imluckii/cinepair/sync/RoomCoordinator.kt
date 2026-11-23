@@ -54,13 +54,6 @@ private val PREFERRED_CODE = Regex("^[A-Z0-9]{6}$")
 /** A dropped guest stays on the roster as "reconnecting" for this long. */
 private const val DROP_GRACE_MS = 30_000L
 
-/**
- * A host that drops for a moment keeps its room and code: a shared link must survive a tunnel
- * drop, a cell handoff or a process restart. Guests are told the host is reconnecting; after
- * this window the room ends for everyone.
- */
-private const val HOST_GRACE_MS = 120_000L
-
 /** Give a kicked/banned/ended socket a moment to receive its goodbye frame. */
 private const val CLOSE_GRACE_MS = 30L
 
@@ -89,8 +82,6 @@ private class Room(
     val pending: LinkedHashMap<String, Pending> = LinkedHashMap(),
     var seq: Int = 0,
     var guestSeq: Int = 0,
-    /** Runs when the host grace window expires; cancelled when the host comes back. */
-    var graceTimer: (() -> Unit)? = null,
 )
 
 private class ConnectionState(val peer: RoomPeer) {
@@ -169,23 +160,6 @@ internal class RoomCoordinator(
             synchronized(lock) {
                 if (connection.closed || connection.role != null) return
                 val wanted = preferredCode?.takeIf { PREFERRED_CODE.matches(it) }
-                // A host that is rebinding its own room after a drop reclaims the same code and
-                // its guests, so the invite link already shared keeps working.
-                val existing = wanted?.let { rooms[it] }
-                if (existing != null && existing.host == null) {
-                    existing.graceTimer?.let { cancelTimer(it) }
-                    existing.graceTimer = null
-                    existing.host = connection.peer
-                    connection.role = "host"
-                    connection.code = wanted
-                    out += Outbound.Send(connection.peer, buildJsonObject {
-                        put("t", "room")
-                        put("code", wanted)
-                        existing.state?.let { put("state", it) }
-                    })
-                    rosterLocked(existing, out)
-                    return
-                }
                 var code = wanted ?: newCode()
                 var guard = 0
                 while (rooms.containsKey(code) && guard++ < 1_000) code = newCode()
@@ -407,32 +381,21 @@ internal class RoomCoordinator(
                 if (connection.role == "host") {
                     val room = rooms[connection.code] ?: return
                     if (room.host !== connection.peer) return
-                    // Hold the room and its code for a grace window. A guest sees "The host is
-                    // reconnecting." instead of the screening ending because a socket blinked.
-                    room.host = null
-                    val away = err("The host is reconnecting.", "host-away")
-                    for (guestPeer in room.guests.keys) out += Outbound.Send(guestPeer, away)
-                    room.graceTimer = schedule(HOST_GRACE_MS) {
-                        val endOut = mutableListOf<Outbound>()
-                        synchronized(lock) {
-                            room.graceTimer = null
-                            if (room.host == null && rooms[connection.code] === room) {
-                                val end = buildJsonObject {
-                                    put("t", "state")
-                                    put("playing", false)
-                                    put("end", true)
-                                    put("at", clock())
-                                }
-                                for (guestPeer in room.guests.keys) {
-                                    endOut += Outbound.Send(guestPeer, end)
-                                    endOut += Outbound.CloseSoon(guestPeer, CLOSE_GRACE_MS)
-                                }
-                                for ((_, guest) in room.guests) guest.timer?.let { cancelTimer(it) }
-                                rooms.remove(connection.code)
-                            }
-                        }
-                        dispatch(endOut)
+                    // A LAN host that goes away takes the Wi-Fi listener with it, so there is
+                    // nothing to come back to: the screening ends for everyone now. Only the
+                    // relay can hand a host its room back after a drop.
+                    val end = buildJsonObject {
+                        put("t", "state")
+                        put("playing", false)
+                        put("end", true)
+                        put("at", clock())
                     }
+                    for (guestPeer in room.guests.keys) {
+                        out += Outbound.Send(guestPeer, end)
+                        out += Outbound.CloseSoon(guestPeer, CLOSE_GRACE_MS)
+                    }
+                    for ((_, guest) in room.guests) guest.timer?.let { cancelTimer(it) }
+                    rooms.remove(connection.code)
                 } else if (connection.role == "guest") {
                     val room = rooms[connection.code] ?: return
                     val guest = room.guests[connection.peer] ?: return
