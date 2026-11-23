@@ -16,6 +16,11 @@ import tarfile
 import tempfile
 import zipfile
 
+# Allowed one-time resets of the versionCode line: (currently published, new). The published
+# 3001-3005 line was retired in favour of 10, 11, 12, ... so the first release of the new line
+# is legitimately lower. Every other downgrade stays refused.
+LINE_RESETS = {(3005, 10), (3004, 10)}
+
 destination = Path("/srv/watchparty-apk")
 destination.mkdir(exist_ok=True, parents=True)
 maximum = 250 * 1024 * 1024
@@ -72,7 +77,11 @@ with (destination / ".native-publish.lock").open("w") as lock:
         if previous.exists():
             published = json.loads(previous.read_text())
             if code < published["versionCode"]:
-                raise SystemExit("Refusing an older update")
+                # The code line may be restarted on purpose, once, by an explicit pair above.
+                # A plain older upload is still refused: nothing else can move the code back.
+                if (published["versionCode"], code) not in LINE_RESETS:
+                    raise SystemExit("Refusing an older update")
+                print(f"Code line reset {published['versionCode']} -> {code}", file=sys.stderr)
             # The newest release may be rebuilt and republished before anyone installs it (a
             # failed client fix, a retried job). Older versions are history and stay immutable.
             same_release = code == published["versionCode"]
