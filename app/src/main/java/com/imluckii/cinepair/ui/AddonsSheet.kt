@@ -122,7 +122,9 @@ fun AddonsSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
 
                 if (state.addons.isEmpty()) {
                     StateMessage(
-                        message = "No addons installed. Cinemeta and Torrentio are restored the next time the list loads.",
+                        message = "No addons installed. Add one from a link above, or pick one from the community list.",
+                        actionLabel = "Community list",
+                        onAction = { model.showAddonHub(true) },
                     )
                 } else {
                     Spacer(Modifier.height(14.dp))

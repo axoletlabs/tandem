@@ -437,6 +437,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         lastRemote = null
         guestSourceKey = null
         currentSource = null
+        // A subtitle file belongs to the title it was picked for, not the next episode.
+        activeSubtitle = null
         playbackJob?.cancel()
         mutableState.update {
             it.copy(
@@ -992,6 +994,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 currentMedia = media
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                activeSubtitle = null
                 startPlayer(media.url, title, item.poster, 0L, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }
@@ -1438,6 +1441,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
                 currentMedia = media
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                activeSubtitle = null
                 startPlayer(media.url, title, item.poster, entry.positionMs, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }

@@ -107,11 +107,17 @@ internal class AddonStore(
         cached?.let { return it }
         val raw = preferences.getString(KEY_ADDONS, null)
         val stored = raw?.let(::decode)
-        val list = if (!stored.isNullOrEmpty()) {
-            stored
+        // Seeding is a one-time event, not "the list looks empty": someone who removes every
+        // addon meant it, and the sheet offers the community list to put one back.
+        val seeded = preferences.getBoolean(KEY_SEEDED, false)
+        val list = if (seeded) {
+            stored.orEmpty()
         } else {
             defaults().also {
-                preferences.edit().putString(KEY_ADDONS, encode(it)).apply()
+                preferences.edit()
+                    .putString(KEY_ADDONS, encode(it))
+                    .putBoolean(KEY_SEEDED, true)
+                    .apply()
             }
         }
         // Parse each stored manifest once, here, so a later capability check does not parse a
@@ -146,6 +152,7 @@ internal class AddonStore(
         if (manifest.resources.isEmpty()) {
             throw AddonException("That addon doesn't offer catalogs, details, sources or subtitles.")
         }
+        clearRemoved(base)
         val current = addons()
         val existing = current.firstOrNull { it.transportUrl.equals(base, ignoreCase = true) }
         if (existing != null) {
@@ -190,8 +197,13 @@ internal class AddonStore(
         )
     }
 
+    /**
+     * Removes the addon and remembers the decision. The account collection is merged back on
+     * every sync, so without this mark a removed addon would reappear moments later.
+     */
     suspend fun remove(transportUrl: String) = mutex.withLock {
         write(addons().filterNot { it.transportUrl == transportUrl })
+        markRemoved(transportUrl)
     }
 
     suspend fun setEnabled(transportUrl: String, enabled: Boolean) = mutex.withLock {
@@ -223,9 +235,11 @@ internal class AddonStore(
     suspend fun mergeRemote(remote: List<JsonObject>): Int = mutex.withLock {
         val current = addons().toMutableList()
         var added = 0
+        val gone = removed()
         for (descriptor in remote) {
             val raw = descriptor["transportUrl"]?.jsonPrimitive?.contentOrNull ?: continue
             val base = normalize(raw) ?: continue
+            if (base.lowercase() in gone) continue
             if (current.any { it.transportUrl.equals(base, ignoreCase = true) }) continue
             val manifest = descriptor["manifest"] as? JsonObject ?: continue
             val body = manifest.toString()
@@ -261,6 +275,19 @@ internal class AddonStore(
      * that is what addon sites and the Stremio apps actually hand people.
      */
     internal fun normalize(raw: String): String? = normalizeAddonUrl(raw)
+
+    private fun removed(): Set<String> =
+        preferences.getStringSet(KEY_REMOVED, emptySet()).orEmpty().map { it.lowercase() }.toSet()
+
+    private fun markRemoved(transportUrl: String) {
+        val next = removed() + transportUrl.lowercase()
+        preferences.edit().putStringSet(KEY_REMOVED, next).apply()
+    }
+
+    private fun clearRemoved(transportUrl: String) {
+        val next = removed() - transportUrl.lowercase()
+        preferences.edit().putStringSet(KEY_REMOVED, next).apply()
+    }
 
     private fun write(list: List<InstalledAddon>) {
         val clean = list.distinctBy { it.transportUrl.lowercase() }
@@ -300,6 +327,8 @@ internal class AddonStore(
 
     private companion object {
         const val KEY_ADDONS = "installed"
+        const val KEY_SEEDED = "seeded"
+        const val KEY_REMOVED = "removed"
         const val INSTALL_TIMEOUT_MS = 20_000L
         const val HUB_TIMEOUT_MS = 25_000L
         const val CINEMETA_URL = "https://v3-cinemeta.strem.io"
