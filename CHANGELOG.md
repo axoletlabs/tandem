@@ -1,6 +1,7 @@
-Cinepair 0.2.2
+Cinepair 0.1.1
 
-- Fixes the crash on open in 0.2.1: the app stopped itself while drawing its first screen.
+- Fixes the crash on open in the previous build: the app stopped itself while drawing its first screen.
+- Version numbering restarts here: 0.1.1, versionCode 10, and counts up with each release.
 
 Cinepair 0.2.1
 

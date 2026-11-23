@@ -18,5 +18,5 @@ This is the native Android successor to the parked web fork. Kotlin, Jetpack Com
 - Prefer the real phone through the adb rig (`127.0.0.1:5037`); installs and screenshots are approved.
 - If an emulator is unavoidable, spin up ONE minimal boxd machine for the verification window only, delete it within two hours, never build on it, and delete it straight after.
 - No builds on the datalix VPS.
-- `version.properties` (repo root) is the only version source: `versionCode` increments by exactly 1 per published release (0.1.6 = 3001, 0.1.7 = 3002, 0.2.0 = 3003). Never derive it from the version name, timestamps or run numbers.
+- `version.properties` (repo root) is the only version source. The old 3001-3005 code line is retired: versionCode counts up from 10, by exactly 1 per published release (10, 11, 12, ...), and the crashfix that starts it is 0.1.1 / 10. The first real public release is version 1. Never derive the code from the version name, timestamps or run numbers.
 - Domain: the app lives on `cinepair.axolet.com` (App Links intent-filter host, `autoVerify`, share links `https://cinepair.axolet.com/j/<CODE>`, updater `latest.json`, README, CI publish URLs). `cinepair.imlucky.me` keeps serving so old links do not break.
