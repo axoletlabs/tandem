@@ -40,10 +40,12 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0'
       - name: Lint, unit tests, release APK
-        env:
-          VERSION_CODE: ${{ format('{0}', 2000 + github.run_number * 100 + github.run_attempt) }}
-          VERSION_NAME: ${{ format('0.1.{0}', github.run_number) }}
         run: |
+          # GitHub expressions have no arithmetic; the version math lives in the shell.
+          VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          VERSION_NAME="0.1.${GITHUB_RUN_NUMBER}"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           ./gradlew lintRelease testReleaseUnitTest assembleRelease --no-daemon --stacktrace \
             -PcinepairVersionCode="$VERSION_CODE" \
             -PcinepairVersionName="$VERSION_NAME"
@@ -51,15 +53,12 @@ jobs:
         run: |
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -path '*/apksigner' | sort -V | tail -1)"
           DIGEST="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-Z' 'a-z')"
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           if [ "$DIGEST" != "$CINEPAIR_CERT_SHA256" ]; then
             echo "release APK signed by $DIGEST, expected $CINEPAIR_CERT_SHA256" >&2
             exit 1
           fi
       - name: Prepare APK and update manifest
-        env:
-          VERSION_CODE: ${{ format('{0}', 2000 + github.run_number * 100 + github.run_attempt) }}
-          VERSION_NAME: ${{ format('0.1.{0}', github.run_number) }}
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/watchparty-native.apk
