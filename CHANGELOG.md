@@ -1,3 +1,18 @@
+Cinepair 0.1.6
+
+- The mini-player is gone: a film either plays fullscreen or in picture-in-picture, which now enters by swiping home, keeps the video's shape, and offers play/pause and close.
+- Startup is quicker: the player starts at half a second of buffer instead of a full second, direct HTTP sources skip the torrent engine, and playback logs record metadata, prepare and first-frame times for profiling.
+- The Fill / Fit / Stretch / Zoom control moved from the header into the bottom transport bar.
+- System bars stay hidden for the whole player session, including while Sources, Together and Audio & subtitles are open.
+- Show QR in the player opens the same small centred popover as the Together tab.
+- A hosted or joined room survives backgrounding and process death: room state is stored and rebound on resume, and a LAN host keeps its server alive with a quiet foreground notification.
+- The first-run name step cannot be skipped and has a dice button for a random name.
+- Copy actions flip to a tick, settings writes flash a saved line, and the QR itself presses in with a haptic.
+- Discover dropped the All / Movies / Series chips; the rails are the feed.
+- The detail page is a hero: full-bleed artwork, overlaid title, rating, year, runtime and genres, an in-app trailer from Cinemeta, and an Open IMDb action.
+- Double-tapping the Search tab focuses the field and opens the keyboard.
+- Share links are real HTTPS links: https://cinepair.imlucky.me/j/CODE opens Cinepair directly through verified Android App Links; the LAN hint travels in ?h=, and the custom scheme remains a fallback.
+
 Cinepair 0.1.5
 
 - The player is truly fullscreen: system bars hide, the header no longer pushes the picture down, and video fills the whole display.

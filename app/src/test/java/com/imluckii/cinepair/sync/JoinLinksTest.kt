@@ -54,13 +54,38 @@ internal class JoinLinksTest {
         assertNull(JoinLinks.parse("cinepair://192.168.1.20:8987/ABC12"))
         assertNull(JoinLinks.parse("cinepair://bad host:8987/ABC123"))
         assertNull(JoinLinks.parse("https://192.168.1.20:8987/ABC123"))
+        assertNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC12"))
+        assertNull(JoinLinks.parse("https://evil.example/j/ABC123"))
+    }
+
+    @Test
+    fun parsesUniversalRelayLink() {
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/abc123"))
+        assertNull(target.host)
+        assertEquals(8987, target.port)
+        assertEquals("ABC123", target.code)
+    }
+
+    @Test
+    fun parsesUniversalLanLinkWithHostHint() {
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987"))
+        assertEquals("192.168.1.20", target.host)
+        assertEquals(8987, target.port)
+        assertEquals("ABC123", target.code)
+    }
+
+    @Test
+    fun aBadHostHintFallsBackToTheRelay() {
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC123?h=bad%20host:8987"))
+        assertNull(target.host)
+        assertEquals("ABC123", target.code)
     }
 
     @Test
     fun encodeLocalThenParseRoundTrips() {
         val target = JoinTarget(code = "abc123", host = "192.168.1.20", port = 8987)
         val raw = JoinLinks.encode(target)
-        assertEquals("cinepair://192.168.1.20:8987/ABC123", raw)
+        assertEquals("https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987", raw)
         assertEquals(target.copy(code = "ABC123"), JoinLinks.parse(raw))
     }
 
@@ -68,7 +93,7 @@ internal class JoinLinksTest {
     fun encodeRelayThenParseRoundTrips() {
         val target = JoinTarget(code = "abc123")
         val raw = JoinLinks.encode(target)
-        assertEquals("cinepair://join/ABC123", raw)
+        assertEquals("https://cinepair.imlucky.me/j/ABC123", raw)
         assertEquals(target.copy(code = "ABC123"), JoinLinks.parse(raw))
     }
 

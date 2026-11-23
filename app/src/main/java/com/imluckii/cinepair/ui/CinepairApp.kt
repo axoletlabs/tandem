@@ -26,14 +26,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
@@ -53,17 +52,17 @@ import com.imluckii.cinepair.LocalInPictureInPicture
 import kotlinx.coroutines.delay
 
 /**
- * Root shell owned by [CinepairModel]: tab content, detail and player overlays, sheets,
- * mini-player over the tab bar, and transient messages. The entry point for MainActivity.
+ * Root shell owned by [CinepairModel]: tab content, detail and player overlays, sheets, and
+ * transient messages. There is no mini-player: leaving the player ends that playback, and a
+ * playing film either owns the screen or lives in PiP.
  */
 @Composable
 fun CinepairApp(model: CinepairModel) {
     val state by model.state.collectAsStateWithLifecycle()
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(state.detail?.id, state.tab, state.playback.expanded, state.playback.visible) { focusManager.clearFocus() }
+    LaunchedEffect(state.detail?.id, state.tab, state.playback.visible) { focusManager.clearFocus() }
 
-    CompositionLocalProvider(LocalMiniPlayerVisible provides (state.playback.visible && !state.playback.expanded)) {
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         when (state.tab) {
             AppTab.DISCOVER -> DiscoverScreen(model, state)
@@ -72,7 +71,7 @@ fun CinepairApp(model: CinepairModel) {
             AppTab.SETTINGS -> SettingsScreen(model, state)
         }
 
-        val playerFullscreen = state.playback.visible && (state.playback.expanded || inPip)
+        val playerFullscreen = state.playback.visible
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
@@ -86,7 +85,6 @@ fun CinepairApp(model: CinepairModel) {
             DetailScreen(model, state, state.detail ?: lastDetail)
         } }
 
-        // Full-screen player only when expanded; otherwise the mini row keeps it alive.
         AnimatedVisibility(
             visible = playerFullscreen,
             enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
@@ -103,11 +101,8 @@ fun CinepairApp(model: CinepairModel) {
         }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
-            if (state.playback.visible && !state.playback.expanded && !inPip) {
-                MiniPlayerRow(model, state.playback)
-            }
-            // The detail push covers the tab bar; the mini row stays on top of it.
-            if (!detailVisible || state.playback.visible) {
+            // The detail push covers the tab bar.
+            if (!detailVisible) {
                 TabBar(model, state.tab)
             }
         }
@@ -125,61 +120,12 @@ fun CinepairApp(model: CinepairModel) {
             model.showRoom(false)
         }
     }
-    }
-}
-
-/** Slim quiet bar above the tab bar while playback continues in the background. */
-@Composable
-private fun MiniPlayerRow(model: CinepairModel, playback: PlaybackUi) {
-    Column(Modifier.fillMaxWidth().background(Wp.Canvas)) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .background(Wp.Group)
-                .clickableNoRipple(model::expandPlayer)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Poster(
-                playback.poster,
-                Modifier
-                    .padding(vertical = 8.dp)
-                    .size(width = 30.dp, height = 40.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                WpText(playback.title, WpType.SubMedium, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (playback.sourceLabel.isNotBlank()) {
-                    WpText(playback.sourceLabel, WpType.Micro, Wp.SecondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Icon(
-                if (playback.playing) WpIcons.Pause else WpIcons.Play,
-                contentDescription = if (playback.playing) "Pause" else "Play",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(model::togglePlayback)
-                    .padding(12.dp),
-            )
-            Icon(
-                WpIcons.Xmark,
-                contentDescription = "Stop playback",
-                tint = Wp.SecondaryLabel,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(model::closePlayer)
-                    .padding(13.dp),
-            )
-        }
-    }
 }
 
 /** Minimal bottom tab bar: hairline, four quiet items, accent when selected. */
 @Composable
 private fun TabBar(model: CinepairModel, selected: AppTab) {
+    var lastSearchTap by remember { mutableLongStateOf(0L) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -189,7 +135,16 @@ private fun TabBar(model: CinepairModel, selected: AppTab) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
         Row(Modifier.fillMaxWidth().height(49.dp)) {
             TabItem("Discover", WpIcons.Discover, selected == AppTab.DISCOVER) { model.selectTab(AppTab.DISCOVER) }
-            TabItem("Search", WpIcons.Search, selected == AppTab.SEARCH) { model.selectTab(AppTab.SEARCH) }
+            TabItem("Search", WpIcons.Search, selected == AppTab.SEARCH) {
+                // A second tap on Search hands the field focus and the keyboard.
+                val now = System.currentTimeMillis()
+                if (selected == AppTab.SEARCH || now - lastSearchTap < 400L) {
+                    model.focusSearch()
+                } else {
+                    model.selectTab(AppTab.SEARCH)
+                }
+                lastSearchTap = now
+            }
             TabItem("Together", WpIcons.Together, selected == AppTab.PARTY) { model.selectTab(AppTab.PARTY) }
             TabItem("Settings", WpIcons.Settings, selected == AppTab.SETTINGS) { model.selectTab(AppTab.SETTINGS) }
         }
@@ -245,4 +200,3 @@ private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modi
         }
     }
 }
-

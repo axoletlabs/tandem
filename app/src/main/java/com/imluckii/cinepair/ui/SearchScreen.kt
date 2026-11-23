@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,14 +15,36 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.data.MediaItem
+import kotlinx.coroutines.delay
 
 @Composable
 fun SearchScreen(model: CinepairModel, state: UiState) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var handledFocus by remember { mutableIntStateOf(state.searchFocus) }
+
+    // A second tap on the Search tab asks for the field and the keyboard.
+    LaunchedEffect(state.searchFocus) {
+        if (state.searchFocus > 0 && state.searchFocus != handledFocus) {
+            handledFocus = state.searchFocus
+            delay(120)
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -35,6 +56,7 @@ fun SearchScreen(model: CinepairModel, state: UiState) {
             value = state.query,
             onValueChange = model::search,
             modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+            focusRequester = focusRequester,
         )
 
         when {

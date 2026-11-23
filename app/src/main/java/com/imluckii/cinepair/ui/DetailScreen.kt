@@ -1,5 +1,8 @@
 package com.imluckii.cinepair.ui
 
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,12 +26,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.imluckii.cinepair.data.Episode
 import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.sync.RoomPhase
@@ -66,19 +77,14 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
     } else {
         "Season ${state.selectedSeason}"
     }
+    var trailerOpen by remember(detail.id) { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = rememberTabBarPadding()) {
-        item(key = "art") {
-            Poster(
-                detail.background ?: detail.poster,
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
-                shape = androidx.compose.ui.graphics.RectangleShape,
-                contentDescription = detail.name,
-            )
+        item(key = "hero") { Hero(detail, seasons, isGuest, state, model) }
+        item(key = "actions") {
+            ActionGroup(detail, onTrailer = { trailerOpen = true }, onImdb = { model.openImdb(detail.id) })
+            Spacer(Modifier.height(18.dp))
         }
-        item(key = "head") { TitleBlock(detail, seasons, state, model, isGuest) }
         if (state.detailError != null) {
             item(key = "detail-error") {
                 InsetGroup(header = "Details") {
@@ -154,74 +160,199 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
             }
         }
     }
-}
 
-@Composable
-private fun TitleBlock(
-    detail: MediaItem,
-    seasons: List<Int>,
-    state: UiState,
-    model: CinepairModel,
-    isGuest: Boolean,
-) {
-    Column(Modifier.padding(horizontal = WpMetrics.ScreenMargin)) {
-        Spacer(Modifier.height(14.dp))
-        Row {
-            Poster(
-                detail.poster,
-                Modifier.width(96.dp).aspectRatio(2f / 3f),
-                contentDescription = detail.name,
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                WpText(detail.name, WpType.RailTitle, Wp.Label)
-                val meta = buildList {
-                    detail.releaseInfo?.let { add(it) }
-                    detail.runtime?.let { add(it) }
-                    detail.imdbRating?.let { add("IMDb $it") }
-                }
-                if (meta.isNotEmpty()) {
-                    WpText(meta.joinToString(" · "), WpType.Sub, Wp.SecondaryLabel, Modifier.padding(top = 4.dp))
-                }
-                if (detail.genres.isNotEmpty()) {
-                    WpText(
-                        detail.genres.take(4).joinToString(", "),
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 2.dp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (isGuest) {
-            PrimaryButton(
-                text = "Ask host to play",
-                onClick = { model.requestMovie(detail) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            val selected = state.selectedEpisode
-            val label = if (detail.videos.isEmpty() || selected == null) {
-                "Play"
-            } else {
-                "Play S${selected.season}E${selected.episode}"
-            }
-            PrimaryButton(
-                text = label,
-                onClick = model::showSources,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (seasons.size > 1) {
-            Spacer(Modifier.height(12.dp))
-            SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
-        }
-        Spacer(Modifier.height(14.dp))
+    if (trailerOpen && detail.trailer != null) {
+        TrailerDialog(videoId = detail.trailer, onDismiss = { trailerOpen = false })
     }
 }
+
+/**
+ * Full-bleed backdrop with the title sitting on a scrim: the artwork is the page, not a
+ * thumbnail next to a wall of text.
+ */
+@Composable
+private fun Hero(detail: MediaItem, seasons: List<Int>, isGuest: Boolean, state: UiState, model: CinepairModel) {
+    val selected = state.selectedEpisode
+    val playLabel = if (detail.videos.isEmpty() || selected == null) {
+        "Play"
+    } else {
+        "Play S${selected.season}E${selected.episode}"
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(0.86f)) {
+        Poster(
+            detail.background ?: detail.poster,
+            Modifier.fillMaxSize(),
+            shape = RectangleShape,
+            contentDescription = detail.name,
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0x66000000),
+                        0.42f to Color(0x22000000),
+                        0.66f to Color(0xCC000000),
+                        1f to Wp.Canvas,
+                    ),
+                ),
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = WpMetrics.ScreenMargin)
+                .padding(bottom = 16.dp),
+        ) {
+            WpText(detail.name, WpType.LargeTitle, Wp.Label, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            val meta = buildList {
+                detail.imdbRating?.let { add("IMDb $it") }
+                detail.releaseInfo?.let { add(it) }
+                detail.runtime?.let { add(it) }
+            }
+            if (meta.isNotEmpty()) {
+                WpText(meta.joinToString("  ·  "), WpType.Sub, Wp.Label, Modifier.padding(top = 6.dp))
+            }
+            if (detail.genres.isNotEmpty()) {
+                WpText(
+                    detail.genres.take(4).joinToString(" · "),
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            if (isGuest) {
+                PrimaryButton(
+                    text = "Ask host to play",
+                    onClick = { model.requestMovie(detail) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                PrimaryButton(
+                    text = playLabel,
+                    onClick = model::showSources,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (seasons.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
+            }
+        }
+    }
+}
+
+/** Trailer and IMDb, both one tap from the page. */
+@Composable
+private fun ActionGroup(detail: MediaItem, onTrailer: () -> Unit, onImdb: () -> Unit) {
+    val hasTrailer = detail.trailer != null
+    val hasImdb = detail.id.startsWith("tt")
+    if (!hasTrailer && !hasImdb) return
+    InsetGroup(header = "More") {
+        if (hasTrailer) {
+            GroupRow(onClick = onTrailer) {
+                Icon(WpIcons.Play, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                WpText("Watch trailer", WpType.Body, Wp.Accent, Modifier.weight(1f))
+            }
+        }
+        if (hasTrailer && hasImdb) GroupDivider()
+        if (hasImdb) {
+            GroupRow(onClick = onImdb) {
+                Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                WpText("Open IMDb", WpType.Body, Wp.Accent, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Cinemeta's YouTube id, played inside the app instead of handing the user to YouTube. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun TrailerDialog(videoId: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xF2000000))
+                .clickableNoRipple(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(WpGroupShape)
+                    .background(Color.Black)
+                    .clickableNoRipple {}
+                    .padding(bottom = 10.dp),
+            ) {
+                AndroidView(
+                    factory = { context ->
+                        WebView(context).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            settings.javaScriptEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.domStorageEnabled = true
+                            settings.userAgentString = WEB_VIEW_USER_AGENT
+                            webViewClient = WebViewClient()
+                            loadTrailer(videoId)
+                        }
+                    },
+                    onRelease = { view -> runCatching { view.destroy() } },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Box(
+                        Modifier
+                            .heightIn(min = WpMetrics.MinTouch)
+                            .padding(end = 14.dp)
+                            .clickableNoRipple(onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WpText("Done", WpType.Title, Wp.Accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Handing the id straight to loadUrl() gives YouTube no Referer, which it rejects with
+ * "Video player configuration error 153". A framed page with a YouTube base URL sends one.
+ */
+private fun WebView.loadTrailer(videoId: String) {
+    val html = """
+        <html>
+          <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>html,body{margin:0;background:#000;height:100%;overflow:hidden}
+              iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+          </head>
+          <body>
+            <iframe
+              src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+              referrerpolicy="origin"
+              allow="autoplay; encrypted-media; picture-in-picture"
+              allowfullscreen></iframe>
+          </body>
+        </html>
+    """.trimIndent()
+    loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
+}
+
+/** Chrome on Android; the default "wv" WebView token makes YouTube refuse the embed. */
+private const val WEB_VIEW_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/126.0.0.0 Mobile Safari/537.36"
 
 @Composable
 private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
@@ -286,19 +417,15 @@ private fun DetailSkeleton() {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(0.86f)
                     .background(Wp.Group),
             )
         }
         item {
-            Row(Modifier.padding(WpMetrics.ScreenMargin)) {
-                Box(Modifier.width(96.dp).aspectRatio(2f / 3f).clip(WpPosterShape).background(Wp.Group))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Box(Modifier.fillMaxWidth(0.7f).height(22.dp).clip(WpGroupShape).background(Wp.Group))
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.width(120.dp).height(15.dp).clip(WpGroupShape).background(Wp.Group))
-                }
+            Column(Modifier.padding(WpMetrics.ScreenMargin)) {
+                Box(Modifier.fillMaxWidth(0.7f).height(28.dp).clip(WpGroupShape).background(Wp.Group))
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.width(180.dp).height(15.dp).clip(WpGroupShape).background(Wp.Group))
             }
         }
     }

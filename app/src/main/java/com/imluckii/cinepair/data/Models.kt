@@ -17,6 +17,8 @@ data class MediaItem(
     val genres: List<String> = emptyList(),
     val cast: List<String> = emptyList(),
     val director: List<String> = emptyList(),
+    /** YouTube id of the trailer Cinemeta advertises, e.g. `dQw4w9WgXcQ`. */
+    val trailer: String? = null,
     val videos: List<Episode> = emptyList(),
 )
 

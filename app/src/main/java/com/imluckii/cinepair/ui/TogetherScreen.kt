@@ -1,7 +1,11 @@
 package com.imluckii.cinepair.ui
 
 import android.content.Intent
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +50,7 @@ import com.imluckii.cinepair.sync.GuestRequest
 import com.imluckii.cinepair.sync.RoomPhase
 import com.imluckii.cinepair.sync.RoomRole
 import com.imluckii.cinepair.sync.RoomSession
+import kotlinx.coroutines.delay
 
 @Composable
 fun TogetherScreen(model: CinepairModel, state: UiState) {
@@ -56,7 +63,7 @@ fun TogetherScreen(model: CinepairModel, state: UiState) {
     ) {
         LargeTitle("Together", Modifier.padding(top = 8.dp, bottom = 14.dp))
         when (room.phase) {
-            RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, room)
+            RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state)
             RoomPhase.CONNECTING -> ConnectingContent(model, room)
             RoomPhase.LIVE, RoomPhase.RECONNECTING -> LiveContent(model, state)
         }
@@ -66,13 +73,14 @@ fun TogetherScreen(model: CinepairModel, state: UiState) {
 
 /**
  * First visit to Together: ask what to call you, then explain how rooms reach the guest.
- * Two steps, both skippable; the name is no longer a Settings row.
+ * The name is required; there is no skip or back path until it is saved.
  */
 @Composable
 private fun ProfileOnboarding(model: CinepairModel) {
     var step by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf("") }
-    WpSheet(onDismiss = model::dismissProfilePrompt) {
+    val canContinue = name.isNotBlank()
+    WpSheet(onDismiss = {}, dismissible = false) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(4.dp))
             when (step) {
@@ -80,33 +88,39 @@ private fun ProfileOnboarding(model: CinepairModel) {
                     WpText("What should we call you?", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(6.dp))
                     WpText(
-                        "People in a room see this name. You can leave it blank.",
+                        "People in a room see this name. Try the dice if you can't decide.",
                         WpType.Sub,
                         Wp.SecondaryLabel,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(18.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .clip(WpGroupShape)
-                            .background(Wp.Group)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        PlainTextField(
-                            value = name,
-                            onValueChange = { name = it.take(24) },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = "Your name",
-                            alignment = TextAlign.Center,
-                        )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .clip(WpGroupShape)
+                                .background(Wp.Group)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            PlainTextField(
+                                value = name,
+                                onValueChange = { name = it.take(24) },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = "Your name",
+                                alignment = TextAlign.Center,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        DiceButton { name = randomRoomName(excluding = name) }
                     }
                     Spacer(Modifier.height(16.dp))
-                    PrimaryButton("Continue", onClick = { step = 1 }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
-                    PlainAction("Skip", onClick = model::dismissProfilePrompt)
+                    PrimaryButton("Continue", onClick = { step = 1 }, enabled = canContinue, modifier = Modifier.fillMaxWidth())
+                    if (!canContinue) {
+                        Spacer(Modifier.height(6.dp))
+                        WpText("Enter a name to continue.", WpType.Micro, Wp.SecondaryLabel)
+                    }
                 }
                 else -> {
                     WpText("How rooms connect", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
@@ -121,7 +135,7 @@ private fun ProfileOnboarding(model: CinepairModel) {
                     )
                     Spacer(Modifier.height(18.dp))
                     PrimaryButton(
-                        if (name.isBlank()) "Done" else "Continue as $name",
+                        "Continue as $name",
                         onClick = { model.saveProfileName(name) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -131,6 +145,38 @@ private fun ProfileOnboarding(model: CinepairModel) {
         }
     }
 }
+
+/** Square dice beside the name field; one tap rolls a new handle. */
+@Composable
+private fun DiceButton(onRoll: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Box(
+        Modifier
+            .pressScale(pressed, minScale = 0.9f)
+            .size(50.dp)
+            .clip(WpButtonShape)
+            .background(if (pressed) Wp.PressedRaised else Wp.Group)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onRoll()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(WpIcons.Dice, contentDescription = "Random name", tint = Wp.Accent, modifier = Modifier.size(23.dp))
+    }
+}
+
+private val RoomNamePool = listOf(
+    "Nova", "Pixel", "Mango", "Echo", "Juno", "Comet", "Willow", "Atlas",
+    "Jasper", "Luna", "Milo", "Onyx", "Pepper", "Rune", "Sage", "Tango",
+    "Vesper", "Wren", "Zephyr", "Biscuit", "Cinder", "Dune", "Ember", "Fig",
+)
+
+private fun randomRoomName(excluding: String): String =
+    RoomNamePool.filter { !it.equals(excluding, ignoreCase = true) }.random()
+
 
 @Composable
 private fun OnboardingPoint(title: String, body: String) {
@@ -144,23 +190,11 @@ private fun OnboardingPoint(title: String, body: String) {
     }
 }
 
-@Composable
-private fun PlainAction(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = WpMetrics.MinTouch)
-            .clickableNoRipple(onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        WpText(text, WpType.Body, Wp.Accent)
-    }
-}
-
 // -- Idle: host or join ---------------------------------------------------------------
 
 @Composable
-private fun IdleContent(model: CinepairModel, room: RoomSession) {
+private fun IdleContent(model: CinepairModel, state: UiState) {
+    val room = state.room
     Column(Modifier.fillMaxSize()) {
         WpText(
             "Watch together over the internet, or on the same Wi-Fi with no relay in between.",
@@ -176,7 +210,7 @@ private fun IdleContent(model: CinepairModel, room: RoomSession) {
                 WpText("Host a room", WpType.Body, Wp.Accent)
             }
             GroupDivider()
-            JoinRow(model)
+            JoinRow(model, state)
             GroupDivider()
             ScanRow(model)
         }
@@ -191,15 +225,18 @@ private fun IdleContent(model: CinepairModel, room: RoomSession) {
 }
 
 @Composable
-private fun JoinRow(model: CinepairModel) {
-    var code by remember { mutableStateOf("") }
+private fun JoinRow(model: CinepairModel, state: UiState) {
+    val code = state.joinDraft
     GroupRow(onClick = null) {
         PlainTextField(
             value = code,
-            onValueChange = { code = it.uppercase() },
+            onValueChange = { model.updateJoinDraft(it.uppercase().take(200)) },
             modifier = Modifier.weight(1f),
             placeholder = "Code or link, e.g. ABC123",
             imeAction = ImeAction.Done,
+            keyboardActions = KeyboardActions(
+                onDone = { if (code.isNotBlank()) model.joinRoom(code) },
+            ),
         )
         val canJoin = code.isNotBlank()
         Box(
@@ -355,7 +392,9 @@ private fun RoomCodeGroup(
                     Modifier.padding(top = 2.dp),
                 )
             }
-            IconBox(WpIcons.Copy, "Copy join code") { clipboard.setText(AnnotatedString(room.code)) }
+            IconBox(WpIcons.Copy, "Copy join code", copyFeedback = true) {
+                clipboard.setText(AnnotatedString(room.code))
+            }
             IconBox(WpIcons.Share, "Share join link") { shareText(context, link) }
         }
         if (isHost) {
@@ -381,7 +420,7 @@ private fun RoomCodeGroup(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconBox(WpIcons.Copy, "Copy address") {
+                IconBox(WpIcons.Copy, "Copy address", copyFeedback = true) {
                     clipboard.setText(AnnotatedString("${room.hostAddress}:${room.port} ${room.code}"))
                 }
             }
@@ -389,16 +428,43 @@ private fun RoomCodeGroup(
     }
 }
 
-/** 44dp tap area with a 20dp glyph. */
+/** 44dp tap area with a 20dp glyph; a copy action flips to a check for 1.5 s. */
 @Composable
-private fun IconBox(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+private fun IconBox(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    copyFeedback: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(done) {
+        if (done) {
+            delay(1500)
+            done = false
+        }
+    }
     Box(
         Modifier
+            .pressScale(pressed, minScale = 0.86f)
             .size(WpMetrics.MinTouch)
-            .clickableNoRipple(onClick),
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.tap()
+                onClick()
+                if (copyFeedback) done = true
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+        Crossfade(if (done) WpIcons.Check else icon, label = "copy-state") { current ->
+            Icon(
+                current,
+                contentDescription = if (done) "Copied" else description,
+                tint = Wp.Accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -513,10 +579,9 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
     if (!state.roomSheet) return
     val room = state.room
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val link = remember(room.code, room.local, room.hostAddress, room.port) { joinLinkFor(room) }
     val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
-    WpSheet(onDismiss = { model.showRoom(false) }) {
+    WpSheet(onDismiss = { model.showRoom(false) }, modal = !state.playback.visible) {
         if (room.phase == RoomPhase.IDLE) {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 WpText("Watch together", WpType.RailTitle, Wp.Label)
@@ -580,7 +645,7 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             Row {
                 IconActionPill(text = "Share", icon = WpIcons.Share, onClick = { shareText(context, link) })
                 Spacer(Modifier.width(12.dp))
-                IconActionPill(text = "Copy link", icon = WpIcons.Copy, onClick = { clipboard.setText(AnnotatedString(link)) })
+                CopyLinkPill(link)
             }
             Spacer(Modifier.height(18.dp))
             if (room.role == RoomRole.HOST && room.requests.isNotEmpty()) {
@@ -606,13 +671,34 @@ fun RoomSheet(model: CinepairModel, state: UiState) {
             }
             Spacer(Modifier.navigationBarsPadding().height(20.dp))
         }
-        if (showQr) QrDialog(link = link, code = room.code, onDismiss = { showQr = false })
+        if (showQr) QrDialog(link = link, code = room.code, onDismiss = { showQr = false }, immersive = state.playback.visible)
     }
 }
 
 // -- helpers --------------------------------------------------------------------------
 
-private fun joinLinkFor(room: RoomSession): String =
+/** Copy-link pill that turns into a tick for a moment after it fires. */
+@Composable
+private fun CopyLinkPill(link: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    IconActionPill(
+        text = if (copied) "Copied" else "Copy link",
+        icon = if (copied) WpIcons.Check else WpIcons.Copy,
+        onClick = {
+            clipboard.setText(AnnotatedString(link))
+            copied = true
+        },
+    )
+}
+
+internal fun joinLinkFor(room: RoomSession): String =
     JoinLinks.encode(
         if (room.local && !room.hostAddress.isNullOrEmpty()) {
             JoinTarget(code = room.code, host = room.hostAddress, port = room.port)

@@ -261,8 +261,34 @@ internal object AddonProtocol {
             genres = genres.map(::displayText),
             cast = raw.stringList("cast").map(::displayText),
             director = raw.stringList("director").map(::displayText),
+            trailer = parseTrailer(raw),
             videos = videos,
         )
+    }
+
+    /**
+     * Cinemeta advertises trailers as `[{ "source": "yt:VIDEOID", "type": "Trailer" }]`, and a
+     * few skinned catalogs use `trailerStreams: [{ "ytId": "VIDEOID" }]`. Either shape lands
+     * here as a plain YouTube id.
+     */
+    private fun parseTrailer(raw: JsonObject): String? {
+        raw.array("trailers")?.forEach { element ->
+            val trailer = element as? JsonObject ?: return@forEach
+            val type = trailer.string("type")
+            if (type != null && !type.equals("Trailer", ignoreCase = true)) return@forEach
+            val id = youtubeId(trailer.string("source")) ?: return@forEach
+            return id
+        }
+        raw.array("trailerStreams")?.forEach { element ->
+            val trailer = element as? JsonObject ?: return@forEach
+            youtubeId(trailer.string("ytId"))?.let { return it }
+        }
+        return null
+    }
+
+    private fun youtubeId(value: String?): String? {
+        val clean = value?.trim()?.removePrefix("yt:")?.trim().orEmpty()
+        return clean.takeIf { YOUTUBE_ID.matches(it) }
     }
 
     private fun parseEpisodes(metaId: String, array: JsonArray?): List<Episode> {
@@ -343,6 +369,7 @@ internal object AddonProtocol {
     private val ENTITY = Regex("&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|apos|quot|lt|gt|nbsp);")
 
     private val INFO_HASH = Regex("^[a-f0-9]{40}$")
+    private val YOUTUBE_ID = Regex("^[A-Za-z0-9_-]{11}$")
 }
 
 private fun JsonElement.jsonObjectOrNull(): JsonObject? = this as? JsonObject

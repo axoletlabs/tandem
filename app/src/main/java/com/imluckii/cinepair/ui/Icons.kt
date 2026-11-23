@@ -352,4 +352,27 @@ object WpIcons {
             curveTo(15.8f, 13.4f, 18.8f, 15.2f, 18.8f, 19f)
         }
     }
+
+    /** Rounded die with five pips, for the random-name button. */
+    val Dice: ImageVector = wpIcon("wp-dice") {
+        p(strokeW = 1.7f) {
+            moveTo(7.5f, 3.6f)
+            lineTo(16.5f, 3.6f)
+            quadTo(20.4f, 3.6f, 20.4f, 7.5f)
+            lineTo(20.4f, 16.5f)
+            quadTo(20.4f, 20.4f, 16.5f, 20.4f)
+            lineTo(7.5f, 20.4f)
+            quadTo(3.6f, 20.4f, 3.6f, 16.5f)
+            lineTo(3.6f, 7.5f)
+            quadTo(3.6f, 3.6f, 7.5f, 3.6f)
+            close()
+        }
+        p(filled = true, strokeW = 0f) {
+            circle(8.6f, 8.6f, 1.25f)
+            circle(15.4f, 8.6f, 1.25f)
+            circle(12f, 12f, 1.25f)
+            circle(8.6f, 15.4f, 1.25f)
+            circle(15.4f, 15.4f, 1.25f)
+        }
+    }
 }

@@ -20,7 +20,7 @@ data class AppSettings(
     /** Host on this phone's Wi-Fi instead of the relay. Off by default: a code works anywhere. */
     val localRooms: Boolean = false,
     val relayUrl: String = "wss://stremio.imlucky.me/sync",
-    /** True once the first-run Together name prompt was answered or skipped. */
+    /** True once the first-run Together name was set; the prompt cannot be skipped. */
     val namePrompted: Boolean = false,
 )
 
@@ -55,6 +55,10 @@ data class UiState(
     val detailError: String? = null,
     val selectedSeason: Int = 1,
     val selectedEpisode: Episode? = null,
+    /** Prefilled room code from an incoming universal link or QR scan. */
+    val joinDraft: String = "",
+    /** Increments on a Search-tab double tap; the screen focuses its field on change. */
+    val searchFocus: Int = 0,
     val sourceSheet: Boolean = false,
     val loadingSources: Boolean = false,
     val sources: List<StreamOption> = emptyList(),
@@ -86,10 +90,13 @@ interface CinepairModel {
     fun closeDetail()
     fun selectSeason(season: Int)
     fun selectEpisode(episode: Episode)
+    fun focusSearch()
+    fun openImdb(id: String)
     fun showSources()
     fun dismissSources()
     fun play(source: StreamOption)
     fun closePlayer()
+    /** Leave the player without tearing down the room; playback stops, chrome returns. */
     fun minimizePlayer()
     fun expandPlayer()
     fun togglePlayback()
@@ -99,6 +106,8 @@ interface CinepairModel {
     fun selectTrack(id: String)
     fun hostRoom()
     fun joinRoom(raw: String)
+    fun handleJoinLink(raw: String)
+    fun updateJoinDraft(value: String)
     fun retryJoin()
     fun leaveRoom()
     fun request(kind: String)

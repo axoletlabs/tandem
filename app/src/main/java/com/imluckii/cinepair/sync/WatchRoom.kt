@@ -73,7 +73,7 @@ class WatchRoom(
      * [session] as [RoomPhase.ERROR] rather than thrown. Pass `port = 0` for an ephemeral port
      * (the chosen port lands in `session.port`).
      */
-    suspend fun hostLocal(name: String, port: Int = DEFAULT_PORT) {
+    suspend fun hostLocal(name: String, port: Int = DEFAULT_PORT, preferredCode: String? = null) {
         if (closed) return
         stopCurrentRoom(resetSession = false)
         // Interface enumeration can be slow on Android; keep it off the caller's thread.
@@ -121,7 +121,10 @@ class WatchRoom(
         }
 
         try {
-            val coordinator = RoomCoordinator(scheduler = CoroutineRoomScheduler(rt.scope))
+            val coordinator = RoomCoordinator(
+                scheduler = CoroutineRoomScheduler(rt.scope),
+                preferredCode = preferredCode?.trim()?.uppercase()?.takeIf { it.length == 6 },
+            )
             rt.coordinator = coordinator
 
             val inbox = Channel<JsonObject>(Channel.UNLIMITED)

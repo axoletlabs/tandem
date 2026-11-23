@@ -50,7 +50,14 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             .setAllowCrossProtocolRedirects(true)
         ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 1_000, 2_000).build())
+            // Start on the first half-second instead of ExoPlayer's default full second: on a
+            // torrent the first frame is what the user is waiting for, and the engine keeps
+            // filling the 45s ceiling behind it. Rebuffer gate stays short for the same reason.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(8_000, 45_000, 500, 1_500)
+                    .build(),
+            )
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build().apply {

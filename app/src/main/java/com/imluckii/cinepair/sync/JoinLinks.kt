@@ -1,18 +1,27 @@
 package com.imluckii.cinepair.sync
 
+import java.net.URLDecoder
+
 /**
- * The payload that travels in the host's QR code and the manual-entry fallback.
+ * The payload that travels in the host's QR code, the share sheet and the universal link.
  *
- * Two shapes are produced:
- *  - LAN room: `cinepair://192.168.1.20:8987/ABC123`
- *  - relay QR: `cinepair://join/ABC123`
+ * The share link is a real HTTPS link so it renders as one in chats:
+ *  - relay room: `https://cinepair.imlucky.me/j/ABC123`
+ *  - LAN room:   `https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987`
  *
- * Parsing also accepts a bare six-character room code (relay) and the share-text form
- * `192.168.1.20:8987 ABC123`, matching `src/lib/joinLink.ts` plus the relay QR added for
- * the native app.
+ * The custom scheme is kept as a LAN fallback and still parses:
+ * `cinepair://192.168.1.20:8987/ABC123` and `cinepair://join/ABC123`. Parsing also accepts a
+ * bare six-character room code (relay) and the share-text form `192.168.1.20:8987 ABC123`.
  */
 object JoinLinks {
 
+    const val WEB_BASE = "https://cinepair.imlucky.me"
+    const val WEB_HOST = "cinepair.imlucky.me"
+
+    private val HTTPS_URI = Regex(
+        "^https?://(?:www\\.)?cinepair\\.imlucky\\.me/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
+        RegexOption.IGNORE_CASE,
+    )
     private val LOCAL_URI = Regex(
         "^(?:cinepair|watchparty|wp)://([^\\s/:]+):(\\d{1,5})/([A-Za-z0-9]{6})/?$",
         RegexOption.IGNORE_CASE,
@@ -27,11 +36,22 @@ object JoinLinks {
     private val BARE_CODE = Regex("^[A-Za-z0-9]{6}$")
     private val CODE = Regex("^[A-Z0-9]{6}$")
     private val HOST = Regex("^[a-z0-9.-]+$", RegexOption.IGNORE_CASE)
+    private val HOST_PORT = Regex("^([^:\\s]+):(\\d{1,5})$")
 
     fun parse(raw: String?): JoinTarget? {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty()) return null
 
+        HTTPS_URI.matchEntire(value)?.let { match ->
+            val code = match.groupValues[1].uppercase()
+            if (!CODE.matches(code)) return null
+            val hostHint = match.groupValues[2]
+                .split('&')
+                .firstOrNull { it.substringBefore('=').equals("h", ignoreCase = true) }
+                ?.substringAfter('=', "")
+                ?.takeIf { it.isNotBlank() }
+            return if (hostHint == null) JoinTarget(code = code) else settleHint(code, hostHint)
+        }
         LOCAL_URI.matchEntire(value)?.let { match ->
             return settle(match.groupValues[1], match.groupValues[2], match.groupValues[3], hasHost = true)
         }
@@ -53,9 +73,9 @@ object JoinLinks {
         val code = target.code.trim().uppercase()
         val host = target.host?.trim()
         return if (!host.isNullOrEmpty()) {
-            "cinepair://$host:${target.port}/$code"
+            "$WEB_BASE/j/$code?h=$host:${target.port}"
         } else {
-            "cinepair://join/$code"
+            "$WEB_BASE/j/$code"
         }
     }
 
@@ -64,6 +84,24 @@ object JoinLinks {
         val host = target.host?.trim()
         return if (!host.isNullOrEmpty()) "${host}:${target.port}  ·  ${target.code.uppercase()}"
         else target.code.uppercase()
+    }
+
+    /**
+     * The `?h=` hint is advisory: a bad hint must not turn a valid HTTPS code into an error, so
+     * an unreadable one falls back to the relay path.
+     */
+    private fun settleHint(code: String, rawHint: String): JoinTarget {
+        val hint = runCatching { URLDecoder.decode(rawHint, "UTF-8") }.getOrDefault(rawHint)
+        HOST_PORT.matchEntire(hint)?.let { match ->
+            return settle(match.groupValues[1], match.groupValues[2], code, hasHost = true)
+                ?: JoinTarget(code = code)
+        }
+        val host = hint.substringBefore(':')
+        if (host.isNotEmpty() && HOST.matches(host)) {
+            val port = hint.substringAfter(':', "").toIntOrNull()
+            return JoinTarget(code = code, host = host, port = port?.takeIf { it in 1..65535 } ?: 8987)
+        }
+        return JoinTarget(code = code)
     }
 
     private fun settle(host: String, port: String, code: String, hasHost: Boolean): JoinTarget? {

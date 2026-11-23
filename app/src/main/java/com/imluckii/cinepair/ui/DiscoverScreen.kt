@@ -33,10 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,12 +49,8 @@ import com.imluckii.cinepair.data.MediaItem
 import com.imluckii.cinepair.update.UpdatePhase
 import com.imluckii.cinepair.update.UpdateState
 
-private val FilterLabels = listOf("All", "Movies", "Series")
-
 @Composable
 fun DiscoverScreen(model: CinepairModel, state: UiState) {
-    var filter by rememberSaveable { mutableIntStateOf(0) }
-
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             Modifier
@@ -66,8 +60,6 @@ fun DiscoverScreen(model: CinepairModel, state: UiState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WpText("Discover", WpType.LargeTitle, Wp.Label, Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            Segmented(FilterLabels, filter, onSelect = { filter = it }, modifier = Modifier.width(156.dp))
         }
 
         when {
@@ -77,13 +69,13 @@ fun DiscoverScreen(model: CinepairModel, state: UiState) {
                 actionLabel = "Try again",
                 onAction = model::refreshHome,
             )
-            else -> UpdateFeed(model, state, filter)
+            else -> UpdateFeed(model, state)
         }
     }
 }
 
 @Composable
-private fun UpdateFeed(model: CinepairModel, state: UiState, filter: Int) {
+private fun UpdateFeed(model: CinepairModel, state: UiState) {
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
         val update = state.update
         if (update.available != null && !update.dismissed) {
@@ -92,23 +84,14 @@ private fun UpdateFeed(model: CinepairModel, state: UiState, filter: Int) {
                 Spacer(Modifier.height(14.dp))
             }
         }
-        val rails = state.rails.filter { rail ->
-            // The mixed rail is the headline feed; it stays under every filter.
-            if (rail.type.equals("mixed", ignoreCase = true)) return@filter true
-            when (filter) {
-                1 -> rail.type.contains("movie", ignoreCase = true)
-                2 -> rail.type.contains("series", ignoreCase = true)
-                else -> true
-            }
-        }
-        rails.forEach { rail ->
+        state.rails.forEach { rail ->
             item(key = rail.key) {
                 RailSection(rail, onOpen = model::openMedia, onRetry = model::refreshHome)
             }
         }
-        if (rails.isEmpty()) {
+        if (state.rails.isEmpty()) {
             item {
-                StateMessage(message = "Nothing in this category yet. Try another filter.")
+                StateMessage(message = "Nothing in this category yet. Pull the catalog again in a moment.")
             }
         }
     }

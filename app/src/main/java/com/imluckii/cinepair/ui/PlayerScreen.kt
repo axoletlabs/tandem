@@ -34,8 +34,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +68,7 @@ import com.imluckii.cinepair.LocalInPictureInPicture
 import com.imluckii.cinepair.engine.EngineMode
 import com.imluckii.cinepair.engine.EnginePhase
 import com.imluckii.cinepair.engine.EngineStatus
+import com.imluckii.cinepair.sync.RoomPhase
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -98,8 +97,10 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
     val inPip = LocalInPictureInPicture.current
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showTracks by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
+    BackHandler(enabled = showTracks) { showTracks = false }
     BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet) { model.minimizePlayer() }
 
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
@@ -157,13 +158,24 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     onCycleFit = { fit = fit.next() },
                     onOpenTracks = { showTracks = true },
                     onOpenRoom = { model.showRoom(true) },
+                    onShowQr = {
+                        if (state.room.phase == RoomPhase.IDLE) model.showRoom(true) else showQr = true
+                    },
                 )
             }
         }
+        if (showTracks && !inPip) {
+            TrackSheet(model, state, onDismiss = { showTracks = false })
+        }
     }
 
-    if (showTracks && !inPip) {
-        TrackSheet(model, state, onDismiss = { showTracks = false })
+    if (showQr && !inPip && state.room.phase != RoomPhase.IDLE) {
+        QrDialog(
+            link = joinLinkFor(state.room),
+            code = state.room.code,
+            onDismiss = { showQr = false },
+            immersive = true,
+        )
     }
 }
 
@@ -175,6 +187,7 @@ private fun Controls(
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
+    onShowQr: () -> Unit,
 ) {
     val playback = state.playback
     val hasError = playback.error != null
@@ -185,10 +198,9 @@ private fun Controls(
             model = model,
             playback = playback,
             engine = engine,
-            fit = fit,
-            onCycleFit = onCycleFit,
             onOpenTracks = onOpenTracks,
             onOpenRoom = onOpenRoom,
+            onShowQr = onShowQr,
             error = hasError,
         )
         if (hasError) {
@@ -240,7 +252,7 @@ private fun Controls(
                     }
                 }
             }
-            Timeline(model, playback.positionMs, playback.bufferedMs, playback.durationMs)
+            Timeline(model, playback.positionMs, playback.bufferedMs, playback.durationMs, fit, onCycleFit)
         }
     }
 }
@@ -250,10 +262,9 @@ private fun TopBar(
     model: CinepairModel,
     playback: PlaybackUi,
     engine: EngineStatus,
-    fit: PlayerFit,
-    onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
+    onShowQr: () -> Unit,
     error: Boolean,
 ) {
     // Chrome floats over the video: a soft top scrim instead of an opaque bar that would both
@@ -295,8 +306,15 @@ private fun TopBar(
             }
         }
         if (!error) {
-            FitPill(fit, onCycleFit)
-            Spacer(Modifier.width(4.dp))
+            Icon(
+                WpIcons.Qr,
+                contentDescription = "Show room QR",
+                tint = Wp.Label,
+                modifier = Modifier
+                    .size(WpMetrics.MinTouch)
+                    .clickableNoRipple(onShowQr)
+                    .padding(10.dp),
+            )
             Icon(
                 WpIcons.Together,
                 contentDescription = "Room",
@@ -435,7 +453,14 @@ private fun SeekStepButton(back: Boolean, iconSize: Dp, onClick: () -> Unit) {
 
 /** Elapsed / slider / remaining, Cupertino style: blue played track, white knob. */
 @Composable
-private fun Timeline(model: CinepairModel, positionMs: Long, bufferedMs: Long, durationMs: Long) {
+private fun Timeline(
+    model: CinepairModel,
+    positionMs: Long,
+    bufferedMs: Long,
+    durationMs: Long,
+    fit: PlayerFit,
+    onCycleFit: () -> Unit,
+) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     Column(
@@ -492,8 +517,12 @@ private fun Timeline(model: CinepairModel, positionMs: Long, bufferedMs: Long, d
         if (dragFraction != null && durationMs > 0) {
             SeekBubble(fraction, (fraction * durationMs).toLong())
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             WpText(formatTime(positionMs), WpType.Micro, Wp.Label)
+            Spacer(Modifier.weight(1f))
+            // The size control lives in the transport bar, where the rest of the playback
+            // chrome is, instead of floating over the title.
+            FitPill(fit, onCycleFit)
             Spacer(Modifier.weight(1f))
             WpText(
                 if (durationMs > 0) "-" + formatTime((durationMs - positionMs).coerceAtLeast(0)) else "—",
@@ -556,16 +585,8 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 /** Audio and subtitle picks in one raised sheet. */
 @Composable
 private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.70f
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = WpSheetShape,
-        containerColor = Wp.Raised,
-        contentColor = Wp.Label,
-        dragHandle = { SheetHandle() },
-    ) {
+    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+    WpSheet(onDismiss = onDismiss, modal = false) {
         Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             WpText(
                 "Audio & subtitles",

@@ -49,6 +49,8 @@ private const val REQUEST_GAP_MS = 5_000L
 private const val MAX_PENDING = 12
 private const val MAX_GUESTS = 8
 
+private val PREFERRED_CODE = Regex("^[A-Z0-9]{6}$")
+
 /** A dropped guest stays on the roster as "reconnecting" for this long. */
 private const val DROP_GRACE_MS = 30_000L
 
@@ -98,6 +100,8 @@ internal class RoomCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
     private val scheduler: RoomScheduler,
     private val newCode: () -> String = RoomCode::random,
+    /** Reuse this code when it is still free, so a rebound LAN room keeps its invite link. */
+    private val preferredCode: String? = null,
 ) {
     private val lock = Any()
     private val rooms = LinkedHashMap<String, Room>()
@@ -155,7 +159,7 @@ internal class RoomCoordinator(
         try {
             synchronized(lock) {
                 if (connection.closed || connection.role != null) return
-                var code = newCode()
+                var code = preferredCode?.takeIf { PREFERRED_CODE.matches(it) } ?: newCode()
                 var guard = 0
                 while (rooms.containsKey(code) && guard++ < 1_000) code = newCode()
                 val room = Room(

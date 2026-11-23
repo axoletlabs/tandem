@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -54,7 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -64,7 +68,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -483,13 +490,17 @@ fun CommitTextField(
 ) {
     var draft by remember(value) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val latestDraft = rememberUpdatedState(draft)
     val latestValue = rememberUpdatedState(value)
     val latestCommit = rememberUpdatedState(onCommit)
 
     fun commit() {
-        if (latestDraft.value != latestValue.value) latestCommit.value(latestDraft.value)
+        if (latestDraft.value != latestValue.value) {
+            latestCommit.value(latestDraft.value)
+            saved = true
+        }
     }
 
     // Debounced save while typing: losing the screen or the process cannot discard the edit.
@@ -497,6 +508,13 @@ fun CommitTextField(
         if (!focused) return@LaunchedEffect
         delay(600)
         commit()
+    }
+    // A commit flashes a thin accent line, so an auto-saved field still shows it worked.
+    LaunchedEffect(saved) {
+        if (saved) {
+            delay(1200)
+            saved = false
+        }
     }
     DisposableEffect(Unit) { onDispose { commit() } }
 
@@ -539,12 +557,27 @@ fun CommitTextField(
                 textAlign = alignment,
             )
         }
+        if (saved) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Wp.Accent),
+            )
+        }
     }
 }
 
 /** Search field: graphite rounded track, magnifier, iOS placeholder and clear affordance. */
 @Composable
-fun SearchField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search") {
+fun SearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Search",
+    focusRequester: FocusRequester? = null,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -562,7 +595,15 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, modifier: Modifi
             placeholder = placeholder,
             style = WpType.Body,
             imeAction = ImeAction.Search,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (focusRequester != null) {
+                        Modifier.focusRequester(focusRequester)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         if (value.isNotEmpty()) {
             Box(
@@ -693,13 +734,31 @@ fun SheetHandle() {
 fun WpSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** False for a step the user must complete: swipe, scrim tap and back cannot close it. */
+    dismissible: Boolean = true,
+    /**
+     * False draws the sheet inside the current window instead of a ModalBottomSheet dialog.
+     * The player uses that so no second window can take focus and bring the system bars back
+     * while a film is playing.
+     */
+    modal: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    if (!modal) {
+        InlineSheet(onDismiss = onDismiss, dismissible = dismissible, modifier = modifier, content = content)
+        return
+    }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { value ->
+            dismissible || value != androidx.compose.material3.SheetValue.Hidden
+        },
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible),
         shape = WpSheetShape,
         containerColor = Wp.Raised,
         contentColor = Wp.Label,
@@ -708,6 +767,41 @@ fun WpSheet(
             CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
         },
     )
+}
+
+/** The in-window sheet: same look as [WpSheet], no dialog window, no focus loss. */
+@Composable
+private fun InlineSheet(
+    onDismiss: () -> Unit,
+    dismissible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val density = LocalDensity.current
+    val maxHeight = with(density) { LocalConfiguration.current.screenHeightDp.dp * 0.92f }
+    Box(Modifier.fillMaxSize().zIndex(2f)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .then(if (dismissible) Modifier.clickableNoRipple(onDismiss) else Modifier),
+        )
+        Column(
+            modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .clip(WpSheetShape)
+                .background(Wp.Raised)
+                // Swallow taps on the panel so the video behind it never toggles controls.
+                .clickableNoRipple {}
+                .navigationBarsPadding()
+                .padding(bottom = 6.dp),
+        ) {
+            SheetHandle()
+            CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
+        }
+    }
 }
 
 /** Row used inside a group as a radio choice: label + subline + blue check. */

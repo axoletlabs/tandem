@@ -53,7 +53,7 @@ fun SourceSheet(model: CinepairModel, state: UiState) {
     var filter by remember(state.sources) { mutableStateOf(SourceFilter()) }
     val visible = parsed.filter { (_, info) -> filter.matches(info) }
 
-    WpSheet(onDismiss = model::dismissSources) {
+    WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) {
         WpText("Sources", WpType.Title, Wp.Label, Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center)
         when {
             state.loadingSources -> {

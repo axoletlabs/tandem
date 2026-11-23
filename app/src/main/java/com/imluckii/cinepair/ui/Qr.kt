@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -27,12 +31,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -96,8 +104,22 @@ fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) 
  * from both the Together tab and the player's room sheet so the sheet body stays short.
  */
 @Composable
-fun QrDialog(link: String, code: String, onDismiss: () -> Unit) {
+fun QrDialog(link: String, code: String, onDismiss: () -> Unit, immersive: Boolean = false) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // The player's popover must not hand the system bars back; hide them on this dialog's
+        // own window, which is the one that owns bar visibility while it is focused.
+        if (immersive) {
+            val view = LocalView.current
+            DisposableEffect(view) {
+                val window = (view.parent as? DialogWindowProvider)?.window
+                val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+                onDispose { }
+            }
+        }
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val haptics = rememberHaptics()
         Box(
             Modifier
                 .fillMaxSize()
@@ -123,7 +145,14 @@ fun QrDialog(link: String, code: String, onDismiss: () -> Unit) {
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(16.dp))
-                QrCodeImage(text = link, size = 220.dp)
+                Box(
+                    Modifier
+                        .pressScale(pressed, minScale = 0.94f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(interactionSource = interaction, indication = null) { haptics.tap() },
+                ) {
+                    QrCodeImage(text = link, size = 220.dp)
+                }
                 Spacer(Modifier.height(18.dp))
                 PrimaryButton("Done", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
             }

@@ -1,27 +1,35 @@
 package com.imluckii.cinepair
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import com.imluckii.cinepair.ui.CinepairApp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 val LocalInPictureInPicture = staticCompositionLocalOf { false }
 
@@ -32,6 +40,21 @@ class MainActivity : ComponentActivity() {
     /** Mirrors the last requested immersive state so it can be re-applied after focus loss. */
     private var immersive = false
 
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE -> {
+                    model.togglePlayback()
+                    updatePipParams()
+                }
+                ACTION_PIP_CLOSE -> {
+                    model.closePlayer()
+                    if (inPip.value) finishAndRemoveTask() else finish()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -41,14 +64,41 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalInPictureInPicture provides inPip.value) { CinepairApp(model) }
         }
+        ContextCompat.registerReceiver(
+            this,
+            pipReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_PIP_TOGGLE)
+                addAction(ACTION_PIP_CLOSE)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         lifecycleScope.launch {
-            model.state.map { it.playback.visible && it.playback.expanded }.distinctUntilChanged().collect { expanded ->
-                requestedOrientation = if (expanded) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER
-                immersive = expanded
-                setPlayerImmersive(expanded)
+            model.state.map { it.playback.visible }.distinctUntilChanged().collect { visible ->
+                if (!inPip.value) {
+                    requestedOrientation = if (visible) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER
+                }
+                immersive = visible
+                setPlayerImmersive(visible)
+                if (visible) updatePipParams()
             }
         }
-        intent?.dataString?.let(model::joinRoom)
+        // A sheet is its own window, and Android can hand the bars back when it opens. Hide them
+        // again as soon as the player's sheet settles.
+        lifecycleScope.launch {
+            model.state.map { it.sourceSheet || it.roomSheet }.distinctUntilChanged().collect { open ->
+                if (open && model.state.value.playback.visible) {
+                    window.decorView.postDelayed({ setPlayerImmersive(true) }, 120L)
+                }
+            }
+        }
+        intent?.dataString?.let(model::handleJoinLink)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.dataString?.let(model::handleJoinLink)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -58,33 +108,46 @@ class MainActivity : ComponentActivity() {
         if (hasFocus && immersive) setPlayerImmersive(true)
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        intent.dataString?.let(model::joinRoom)
-    }
-
     override fun onResume() {
         super.onResume()
         model.onResume()
+        if (model.state.value.playback.visible) updatePipParams()
     }
 
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipReceiver) }
+        super.onDestroy()
+    }
+
+    /** Home (or a task switch) while a film plays goes straight into a correctly shaped PiP. */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (model.state.value.playback.visible && model.player.playWhenReady && !isFinishing) {
-            val video = model.player.videoSize
-            val ratio = if (video.width > 0 && video.height > 0) Rational(video.width, video.height) else Rational(16, 9)
-            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+            runCatching { enterPictureInPictureMode(buildPipParams()) }
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip.value = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            // PiP owns the window shape; leaving sensor-landscape here would fight it.
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+            setPlayerImmersive(false)
+        } else {
+            requestedOrientation = if (model.state.value.playback.visible) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_USER
+            }
+            immersive = model.state.value.playback.visible
+            setPlayerImmersive(immersive)
+        }
+        updatePipParams()
     }
 
     /**
-     * True fullscreen while the player is expanded: both system bars go away and a swipe only
+     * True fullscreen while the player is open: both system bars go away and a swipe only
      * brings them back transiently, so the picture owns the whole display.
      */
     private fun setPlayerImmersive(immersive: Boolean) {
@@ -97,5 +160,57 @@ class MainActivity : ComponentActivity() {
             controller.show(WindowInsetsCompat.Type.systemBars())
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    /** Rebuild the PiP shape and its play/pause action from the live player state. */
+    private fun updatePipParams() {
+        if (model.state.value.playback.visible) runCatching { setPictureInPictureParams(buildPipParams()) }
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val video = model.player.videoSize
+        val ratio = if (video.width > 0 && video.height > 0) {
+            Rational(video.width, video.height)
+        } else {
+            Rational(16, 9)
+        }
+        val playing = model.player.isPlaying
+        val toggle = RemoteAction(
+            Icon.createWithResource(
+                this,
+                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            ),
+            if (playing) "Pause" else "Play",
+            if (playing) "Pause" else "Play",
+            pipPendingIntent(ACTION_PIP_TOGGLE, 1),
+        )
+        val close = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+            "Close",
+            "Close",
+            pipPendingIntent(ACTION_PIP_CLOSE, 2),
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(ratio)
+            .setActions(listOf(toggle, close))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Swiping home enters PiP in the same animation instead of a hard cut.
+            builder.setAutoEnterEnabled(true)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun pipPendingIntent(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            Intent(action).setPackage(packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    private companion object {
+        const val ACTION_PIP_TOGGLE = "com.imluckii.cinepair.PIP_TOGGLE"
+        const val ACTION_PIP_CLOSE = "com.imluckii.cinepair.PIP_CLOSE"
     }
 }
