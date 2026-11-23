@@ -1,3 +1,7 @@
+Cinepair 0.2.2
+
+- Fixes the crash on open in 0.2.1: the app stopped itself while drawing its first screen.
+
 Cinepair 0.2.1
 
 - Faster from the first second: Discover shows the feed already saved on your phone before the network answers, and rows appear one by one as they arrive instead of all at the end. Detail pages, posters and your own library no longer wait for each other.

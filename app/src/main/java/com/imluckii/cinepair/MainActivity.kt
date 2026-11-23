@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity() {
 
     private var playingListenerAttached = false
 
+    /** Set by the draw listener so its posted removal runs exactly once. */
+    private var firstFrameHandled = false
+
     /**
      * PiP exists for one situation only: a film is playing on the Player screen. Browsing,
      * the detail page, a paused player and a closed player must never put the app in PiP.
@@ -119,23 +122,42 @@ class MainActivity : ComponentActivity() {
     /**
      * Runs once, after the first pixel is on screen. Nothing about the player, the room or an
      * update is needed to draw Discover, so none of it is allowed onto the launch path.
+     *
+     * A draw listener must not remove itself from inside `onDraw` (Android throws
+     * IllegalStateException), and none of this work belongs inside the frame either, so the
+     * listener only marks the frame and hands the rest to the next message. The flag keeps it
+     * inert until that message lands.
      */
     private fun awaitFirstContentFrame() {
-        val view = window.decorView
-        view.viewTreeObserver.addOnDrawListener(
-            object : android.view.ViewTreeObserver.OnDrawListener {
-                override fun onDraw() {
-                    view.viewTreeObserver.removeOnDrawListener(this)
-                    com.imluckii.cinepair.util.Startup.mark("first frame")
-                    runCatching {
-                        model.player.addListener(playingListener)
-                        playingListenerAttached = true
-                    }
-                    model.onFirstFrame()
-                    runCatching { reportFullyDrawn() }
+        val decor = window.decorView
+        val observer = decor.viewTreeObserver
+        val listener = object : android.view.ViewTreeObserver.OnDrawListener {
+            override fun onDraw() {
+                if (firstFrameHandled) return
+                firstFrameHandled = true
+                val self = this
+                decor.post {
+                    runCatching { observer.removeOnDrawListener(self) }
+                    onFirstContentFrame()
                 }
-            },
-        )
+            }
+        }
+        observer.addOnDrawListener(listener)
+    }
+
+    /** The first frame is on screen: start the work that has no business in it. */
+    private fun onFirstContentFrame() {
+        com.imluckii.cinepair.util.Startup.mark("first frame")
+        runCatching {
+            model.player.addListener(playingListener)
+            playingListenerAttached = true
+        }
+        // Nothing here may take the app down: it all runs after the screen the user is looking
+        // at. A failure is a missing update card or an unrestored room, not a crash.
+        runCatching { model.onFirstFrame() }.onFailure {
+            android.util.Log.e("CinepairStartup", "first-frame work failed", it)
+        }
+        runCatching { reportFullyDrawn() }
     }
 
     override fun onNewIntent(intent: Intent) {
