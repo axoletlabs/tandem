@@ -1,15 +1,15 @@
-# WatchParty Native
+# Cinepair Native
 
 Native Android watch-together app: Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
 
-Application ID: `com.imluckii.watchparty.nativeapp` (installs alongside both earlier apps). Android 8.0 or later. ARM64, ARMv7 and x86_64 native torrent libraries are included.
+Application ID: `com.imluckii.cinepair` (installs alongside both earlier apps). Android 8.0 or later. ARM64, ARMv7 and x86_64 native torrent libraries are included.
 
 ## Install
 
 The signed rolling build is published at:
 
 - https://stremio.imlucky.me/apk/watchparty-native.apk
-- Private GitHub release: https://github.com/imluckii/watchparty-native/releases/tag/android-latest
+- Private GitHub release: https://github.com/imluckii/cinepair/releases/tag/android-latest
 
 ## Watching
 
@@ -21,7 +21,7 @@ Media3 provides native video playback, audio focus, seeking and available audio/
 
 ### Streaming engines
 
-**Stremio is the default.** Install Stremio Android and open it once so its local engine starts at `http://127.0.0.1:11470`. WatchParty probes it and uses its range-capable HTTP torrent streams. Settings includes an Open Stremio action and lets you configure the engine address.
+**Stremio is the default.** Install Stremio Android and open it once so its local engine starts at `http://127.0.0.1:11470`. Cinepair probes it and uses its range-capable HTTP torrent streams. Settings includes an Open Stremio action and lets you configure the engine address.
 
 **Built-in engine** is the standalone option in Settings. It bundles libtorrent4j rather than requiring Stremio to be installed. A native libtorrent session fetches metadata and torrent pieces, selects the requested video file, prioritizes the read window and serves verified bytes over HTTP ranges. Seeking raises the priority of the new window. Swarm availability, connection speed and the phone's codec support still determine whether a given source works. See [engine design](docs/ENGINE.md).
 
@@ -29,10 +29,10 @@ There is no automatic remote streaming server fallback. The engine and room rela
 
 ### Watch rooms
 
-Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only WatchParty.
+Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only Cinepair. Rooms host over the relay by default, so a six-character code works from any network.
 
-- **On this Wi-Fi**: the host phone runs the room coordinator on TCP 8987. Guests scan `watchparty://<host-ip>:8987/<CODE>`. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
-- **Over the internet**: the existing WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `watchparty://join/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
+- **Over the internet**: the WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `cinepair://join/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
+- **On this Wi-Fi** (opt-in in Settings): the host phone runs the room coordinator on TCP 8987. Guests scan `cinepair://<host-ip>:8987/<CODE>`, and the room is labeled “Same Wi-Fi only”. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
 
 The host's state is broadcast every two seconds and immediately after playback controls. Guests follow play/pause and seek when the clock differs by more than two seconds. Source changes propagate to guests. The room includes a roster, kick controls and a request tray for play, pause and film changes. Closing the host ends the room. See [sync protocol](docs/SYNC.md); the relay source is preserved in `backend/server.mjs`.
 
@@ -40,7 +40,7 @@ The host's state is broadcast every two seconds and immediately after playback c
 
 This Kotlin app updates by installing a complete signed APK. It checks `https://stremio.imlucky.me/apk/latest.json` on startup and when Settings is refreshed. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
 
-The first installation attempt may open Android's “Allow from this source” permission for WatchParty. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
+The first installation attempt may open Android's “Allow from this source” permission for Cinepair. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
 
 The manifest has this format:
 
@@ -73,9 +73,9 @@ The two-device playback check is opt-in; [QA_PARTY.md](docs/QA_PARTY.md) documen
 
 Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. Version codes increase with the workflow run number.
 
-The stable release signing key is stored in GitHub Actions secrets and backed up on the delivery machine, outside this repository. The committed **development** keystore is only the default for local QA. A build signed with it cannot update a release-signed installation. Release CI receives `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`; publication uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
+[`signing/[REMOVED].keystore`](signing/README.md) signs **every** build — local debug, local release and CI — so a downloaded APK can always replace the installed app. CI verifies the APK certificate against the committed fingerprint and fails if it differs. The password is not a secret; the key itself must be preserved, because losing it forces every user to reinstall. Publication still uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
 
-To sign a sandbox build with the release key, provide `WATCHPARTY_KEYSTORE_PATH` and `WATCHPARTY_KEYSTORE_PASSWORD`. Preserve that key for future updates.
+Local builds can override the key with `CINEPAIR_KEYSTORE_PATH`, `CINEPAIR_KEYSTORE_PASSWORD`, `CINEPAIR_KEY_ALIAS` and `CINEPAIR_KEY_PASSWORD`. Do not point CI at a different key: updates would stop installing.
 
 ## v1 boundaries
 

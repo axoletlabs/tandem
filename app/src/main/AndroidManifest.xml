@@ -15,12 +15,12 @@
         <package android:name="com.stremio.two" />
     </queries>
     <application
-        android:name=".WatchPartyApplication"
+        android:name=".CinepairApplication"
         android:allowBackup="false"
-        android:icon="@drawable/ic_watchparty"
-        android:label="WatchParty"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.WatchParty"
+        android:icon="@drawable/ic_cinepair"
+        android:label="Cinepair"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Cinepair"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
@@ -38,6 +38,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="watchparty" />
+                <data android:scheme="cinepair" />
                 <data android:scheme="wp" />
             </intent-filter>
         </activity>

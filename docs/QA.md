@@ -2,7 +2,7 @@
 
 Poster follow-up (2026-11-23 local time): [investigation, cache proof and final captures](POSTER_FIX.md). The follow-up has 102 passing JVM tests, debug/release lint, direct Metahub decoding with network→memory→disk checks, and decoded-image assertions in all seven Discover rails. The GLM 5.3 Flash max vision pass and tab bar refinement are included.
 
-All Android builds and runtime checks ran on the disposable `wp-native-build` boxd machine, with two Android 15 emulators. No Gradle or emulator ran on datalix. The host also had Stremio Android 2.3.2 with local engine 4.21.0; the guest had only WatchParty.
+All Android builds and runtime checks ran on the disposable `wp-native-build` boxd machine, with two Android 15 emulators. No Gradle or emulator ran on datalix. The host also had Stremio Android 2.3.2 with local engine 4.21.0; the guest had only Cinepair.
 
 ## Automated checks
 

@@ -73,9 +73,8 @@ Sources and track rows use it. Default behavior elsewhere is unchanged.
 - **Search field text invisible** (`search.png`): results are shown but the field renders
   no query text. Code looks correct (white 17sp `BasicTextField` + "Search" placeholder) —
   verify on the next capture before treating it as a bug.
-- **RoomSheet press tint**: its roster/request/End-room rows sit on the raised sheet and
-  share issue 3, but those composables are also used on the Together tab, so threading the
-  `pressedColor` through is left to the parent (same one-line pattern as SourceSheet).
+- **RoomSheet press tint**: resolved — `WpSheet` now provides `LocalRaisedSurface`, so rows inside a
+  raised sheet use `Wp.PressedRaised` by default; SourceSheet, Tracks and RoomSheet all share it.
 
 ## Judgment on the brief
 

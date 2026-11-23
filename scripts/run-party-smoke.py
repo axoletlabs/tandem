@@ -15,8 +15,8 @@ import time
 adb = os.environ.get("WATCHPARTY_ADB", "adb")
 output = Path("out/party-qa")
 output.mkdir(parents=True, exist_ok=True)
-component = "com.imluckii.watchparty.nativeapp.test/androidx.test.runner.AndroidJUnitRunner"
-test = "com.imluckii.watchparty.NativePartyPlaybackTest"
+component = "com.imluckii.cinepair.test/androidx.test.runner.AndroidJUnitRunner"
+test = "com.imluckii.cinepair.NativePartyPlaybackTest"
 events = queue.Queue()
 logcats = []
 actors = {}
@@ -42,7 +42,7 @@ try:
         subprocess.run([adb, "-s", "emulator-5554", "forward", f"tcp:{port}", f"tcp:{port}"], check=True)
     for role, serial in (("host", "emulator-5554"), ("guest", "emulator-5556")):
         subprocess.run([adb, "-s", serial, "logcat", "-c"], check=True)
-        process = subprocess.Popen([adb, "-s", serial, "logcat", "-v", "raw", "-s", "WatchPartyPartyTest"], stdout=subprocess.PIPE, text=True)
+        process = subprocess.Popen([adb, "-s", serial, "logcat", "-v", "raw", "-s", "CinepairPartyTest"], stdout=subprocess.PIPE, text=True)
         logcats.append(process)
         threading.Thread(target=pump, args=(role, process), daemon=True).start()
     actor("host")
@@ -76,7 +76,7 @@ finally:
         if process.poll() is None:
             process.terminate()
             serial = "emulator-5554" if role == "host" else "emulator-5556"
-            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.imluckii.watchparty.nativeapp"])
+            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.imluckii.cinepair"])
     for process in logcats:
         process.terminate()
     for log in files:

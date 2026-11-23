@@ -1,0 +1,111 @@
+package com.imluckii.cinepair.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Renders [text] as a QR code. Encoding runs off the main thread and paints the bitmap in
+ * one bulk [Bitmap.setPixels] pass; a blank white box shows for the first frame.
+ */
+@Composable
+fun QrCodeImage(text: String, size: Dp = 240.dp, modifier: Modifier = Modifier) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = text) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val pixels = (size.value * 2).toInt().coerceIn(320, 1024)
+                val hints = mapOf(
+                    EncodeHintType.MARGIN to 1,
+                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                )
+                val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, pixels, pixels, hints)
+                val image = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+                val buffer = IntArray(matrix.width * matrix.height)
+                for (y in 0 until matrix.height) {
+                    val row = y * matrix.width
+                    for (x in 0 until matrix.width) {
+                        buffer[row + x] = if (matrix.get(x, y)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                    }
+                }
+                image.setPixels(buffer, 0, matrix.width, 0, 0, matrix.width, matrix.height)
+                image
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val image = bitmap
+        if (image != null) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = "Room QR code",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(size),
+            )
+        } else {
+            Box(Modifier.size(size))
+        }
+    }
+}
+
+/** Opens the ZXing scanner after making sure camera permission was asked for. */
+@Composable
+fun rememberQrScanLauncher(onResult: (String) -> Unit, onDenied: () -> Unit = {}): () -> Unit {
+    val context = LocalContext.current
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents?.trim().orEmpty()
+        if (raw.isNotEmpty()) onResult(raw)
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanLauncher.launch(scanOptions()) else onDenied()
+    }
+    return remember(scanLauncher, permissionLauncher) {
+        {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            if (granted) scanLauncher.launch(scanOptions()) else permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+}
+
+private fun scanOptions(): ScanOptions =
+    ScanOptions()
+        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+        .setPrompt("Point the camera at a Cinepair QR code")
+        .setBeepEnabled(false)
+        .setOrientationLocked(true)

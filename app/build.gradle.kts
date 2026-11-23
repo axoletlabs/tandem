@@ -6,30 +6,41 @@ plugins {
 }
 
 android {
-    namespace = "com.imluckii.watchparty"
+    namespace = "com.imluckii.cinepair"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.imluckii.watchparty.nativeapp"
+        applicationId = "com.imluckii.cinepair"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("watchpartyVersionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("watchpartyVersionName").orNull ?: "0.1.0"
+        versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt()
+            ?: providers.gradleProperty("watchpartyVersionCode").orNull?.toInt()
+            ?: 1310
+        versionName = providers.gradleProperty("cinepairVersionName").orNull
+            ?: providers.gradleProperty("watchpartyVersionName").orNull
+            ?: "0.1.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     signingConfigs {
-        create("watchparty") {
-            storeFile = rootProject.file(System.getenv("WATCHPARTY_KEYSTORE_PATH") ?: "signing/[REMOVED].keystore")
-            storePassword = System.getenv("WATCHPARTY_KEYSTORE_PASSWORD") ?: "[REMOVED]"
-            keyAlias = "watchparty"
-            keyPassword = System.getenv("WATCHPARTY_KEYSTORE_PASSWORD") ?: "[REMOVED]"
+        // One committed release key signs every build (debug, local release, CI) so an APK
+        // downloaded from the updater can always replace the installed app. The password is not
+        // a secret: it only keeps the key from being mistaken for an unencrypted blob.
+        create("release") {
+            storeFile = rootProject.file(
+                System.getenv("CINEPAIR_KEYSTORE_PATH") ?: "signing/[REMOVED].keystore",
+            )
+            storePassword = System.getenv("CINEPAIR_KEYSTORE_PASSWORD") ?: "[REMOVED]"
+            keyAlias = System.getenv("CINEPAIR_KEY_ALIAS") ?: "cinepair"
+            keyPassword = System.getenv("CINEPAIR_KEY_PASSWORD")
+                ?: System.getenv("CINEPAIR_KEYSTORE_PASSWORD")
+                ?: "[REMOVED]"
         }
     }
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("watchparty") }
+        debug { signingConfig = signingConfigs.getByName("release") }
         release {
-            signingConfig = signingConfigs.getByName("watchparty")
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
