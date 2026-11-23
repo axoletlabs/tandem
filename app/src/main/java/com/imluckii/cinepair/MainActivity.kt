@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Player
 import com.imluckii.cinepair.ui.CinepairApp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity() {
             model.player.isPlaying && !isFinishing
     }
 
-    private val playingListener = object : android.media3.common.Player.Listener {
+    private val playingListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updatePipParams()
         }

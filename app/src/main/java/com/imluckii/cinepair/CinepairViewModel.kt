@@ -972,8 +972,12 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         if (!force && now - lastProgressSavedAt < PROGRESS_INTERVAL_MS) return
         lastProgressSavedAt = now
         val episode = episodeFor(playback, item)
-        val next = libraryStore.saveProgress(item, episode, playback.positionMs, playback.durationMs)
-        mutableState.update { it.copy(continueWatching = next.filter { entry -> entry.fraction < 0.95f }.sortedByDescending { entry.at }.take(12)) }
+        val saved = libraryStore.saveProgress(item, episode, playback.positionMs, playback.durationMs)
+        val rail = saved
+            .filter { entry: ContinueItem -> entry.fraction < 0.95f }
+            .sortedByDescending { entry: ContinueItem -> entry.at }
+            .take(12)
+        mutableState.update { it.copy(continueWatching = rail) }
     }
 
     /** Reaching the end marks the film or episode watched and drops its resume point. */
