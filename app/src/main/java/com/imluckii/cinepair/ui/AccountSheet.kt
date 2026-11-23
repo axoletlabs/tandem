@@ -1,6 +1,5 @@
 package com.imluckii.cinepair.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
@@ -17,12 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -49,7 +45,7 @@ fun AccountSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
                 .imePadding()
                 .padding(horizontal = 16.dp),
         ) {
-            SheetHeader(title = "Stremio account", onDismiss = onDismiss)
+            SheetTitleRow("Stremio account", onDismiss = onDismiss)
             if (account == null) {
                 WpText(
                     "Cinepair uses your Stremio account, not one of its own. The library, watched " +
@@ -190,23 +186,6 @@ private fun FieldRow(label: String, content: @Composable () -> Unit) {
             WpText(label, WpType.Micro, Wp.SecondaryLabel)
             Spacer(Modifier.height(2.dp))
             content()
-        }
-    }
-}
-
-/** Title row with a Done button, matching the other sheets. */
-@Composable
-fun SheetHeader(title: String, onDismiss: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        WpText(title, WpType.Title, Wp.Label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .size(WpMetrics.MinTouch)
-                .clickableNoRipple(onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            WpText("Done", WpType.SubMedium, Wp.Accent)
         }
     }
 }

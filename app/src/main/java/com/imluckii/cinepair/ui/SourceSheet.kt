@@ -46,7 +46,7 @@ import com.imluckii.cinepair.data.StreamOption
 @Composable
 fun SourceSheet(model: CinepairModel, state: UiState) {
     if (!state.sourceSheet) return
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.72f
+    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.52f
     val parsed = remember(state.sources) {
         state.sources.map { source -> source to ReleaseInfoParser.parse(source.name, source.title, source.description) }
     }
@@ -54,7 +54,7 @@ fun SourceSheet(model: CinepairModel, state: UiState) {
     val visible = parsed.filter { (_, info) -> filter.matches(info) }
 
     WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) {
-        WpText("Sources", WpType.Title, Wp.Label, Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = TextAlign.Center)
+        SheetTitleRow("Sources", onDismiss = model::dismissSources)
         when {
             state.loadingSources -> {
                 Box(

@@ -732,6 +732,33 @@ fun SheetHandle() {
     )
 }
 
+/**
+ * Centered sheet title with a Done button on the right. Every sheet carries a visible exit, so a
+ * sheet can never trap the user behind a swipe gesture the panel has swallowed.
+ */
+@Composable
+fun SheetTitleRow(title: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
+        WpText(
+            title,
+            WpType.Title,
+            Wp.Label,
+            Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .size(WpMetrics.MinTouch)
+                .clickableNoRipple(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            WpText("Done", WpType.SubMedium, Wp.Accent)
+        }
+    }
+}
+
 /** Modal sheet shell: raised graphite, rounded top corners, custom handle. */
 @Composable
 fun WpSheet(
@@ -801,7 +828,9 @@ private fun InlineSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 6.dp),
         ) {
-            SheetHandle()
+            // The handle is part of the panel, so it is centered here rather than relying on the
+            // Material sheet's own dragHandle slot, which the in-window variant does not use.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
             CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
         }
     }

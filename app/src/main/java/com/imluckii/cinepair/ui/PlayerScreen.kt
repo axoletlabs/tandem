@@ -100,7 +100,6 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showTracks by remember { mutableStateOf(false) }
-    var showQr by remember { mutableStateOf(false) }
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
     BackHandler(enabled = showTracks) { showTracks = false }
@@ -161,25 +160,12 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     isGuest = isGuest,
                     onCycleFit = { fit = fit.next() },
                     onOpenTracks = { showTracks = true },
-                    onOpenRoom = { model.showRoom(true) },
-                    onShowQr = {
-                        if (state.room.phase == RoomPhase.IDLE) model.showRoom(true) else showQr = true
-                    },
                 )
             }
         }
         if (showTracks && !inPip) {
             TrackSheet(model, state, onDismiss = { showTracks = false })
         }
-    }
-
-    if (showQr && !inPip && !isGuest && state.room.phase != RoomPhase.IDLE) {
-        QrDialog(
-            link = joinLinkFor(state.room),
-            code = state.room.code,
-            onDismiss = { showQr = false },
-            immersive = true,
-        )
     }
 }
 
@@ -191,8 +177,6 @@ private fun Controls(
     isGuest: Boolean,
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
-    onOpenRoom: () -> Unit,
-    onShowQr: () -> Unit,
 ) {
     val playback = state.playback
     val hasError = playback.error != null
@@ -205,8 +189,6 @@ private fun Controls(
             engine = engine,
             isGuest = isGuest,
             onOpenTracks = onOpenTracks,
-            onOpenRoom = onOpenRoom,
-            onShowQr = onShowQr,
             error = hasError,
         )
         if (hasError) {
@@ -282,8 +264,6 @@ private fun TopBar(
     engine: EngineStatus,
     isGuest: Boolean,
     onOpenTracks: () -> Unit,
-    onOpenRoom: () -> Unit,
-    onShowQr: () -> Unit,
     error: Boolean,
 ) {
     // Chrome floats over the video: a soft top scrim instead of an opaque bar that would both
@@ -325,28 +305,8 @@ private fun TopBar(
             }
         }
         if (!error) {
-            // Guests have no room code, no invite link and no source picker: every one of those
-            // is a host action, and showing them invited taps that could only be refused.
-            if (!isGuest) {
-                Icon(
-                    WpIcons.Qr,
-                    contentDescription = "Show room QR",
-                    tint = Wp.Label,
-                    modifier = Modifier
-                        .size(WpMetrics.MinTouch)
-                        .clickableNoRipple(onShowQr)
-                        .padding(10.dp),
-                )
-            }
-            Icon(
-                WpIcons.Together,
-                contentDescription = "Room",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onOpenRoom)
-                    .padding(10.dp),
-            )
+            // No room or invite controls here: Together owns room management, and a player top
+            // bar is not the place to invite people mid-film. Only playback actions remain.
             if (!isGuest) {
                 Icon(
                     WpIcons.Layers,
