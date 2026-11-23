@@ -22,6 +22,7 @@
         android:label="Cinepair"
         android:supportsRtl="false"
         android:theme="@style/Theme.Cinepair"
+        android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

@@ -38,6 +38,14 @@ internal data class AddonCatalog(
 ) {
     val supportsSearch: Boolean get() = extraSupported.contains("search")
     val requiresExtras: Boolean get() = extraRequired.isNotEmpty()
+
+    /**
+     * True when the catalog can be shown as-is. `skip` is paging, not a filter, so a catalog that
+     * only supports it (and requires nothing) is a plain "popular" row. Anything else needs a
+     * parameter this app does not have a control for, so it is not a rail.
+     */
+    val isPlain: Boolean
+        get() = extraRequired.isEmpty() && (extraSupported - "skip").isEmpty()
 }
 
 /**

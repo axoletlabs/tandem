@@ -1,3 +1,17 @@
+Cinepair 0.2.0
+
+- Sign in with your Stremio account and the library is the one you already have: Continue watching, Your library, watched ticks and resume positions come from the account and save back to it. Signed out, everything stays on this phone; marks made before signing in become the synced ones at sign-in.
+- Addons are real addons: install one from its link, browse the community list, turn it off, reorder it, or open the settings page the addon publishes. Cinemeta and Torrentio are simply the two that ship installed.
+- Every catalog an addon advertises gets its own Discover rail, with no per-addon code.
+- Sources and subtitles come from every enabled addon that offers them, in the order you put the addons in. Choosing a subtitle re-attaches the stream at the same second with the file as a track.
+- The addon set syncs to the account, so the phone and the Stremio desktop end up with the same list.
+- Episodes live on the detail page: a still, the title and a watched tick per row. Tap an episode to pick a source, long-press for Mark watched or Mark unwatched. The dropdown that hid every episode is gone.
+- Trailers play in the app through YouTube's own embeddable player, with a spinner, a "taking a while" line after twelve seconds, and Watch on YouTube plus Try again when the video itself refuses to play.
+- The Sources sheet can always be dismissed: the handle is centred, the list stops short of the screen edge, and Done sits in the header beside outside-tap and back.
+- The player is just the film: the QR and Watch Together buttons are gone, and rooms stay in the Together tab.
+- Downloads and update links move to cinepair.axolet.com; cinepair.imlucky.me keeps answering so older links still open.
+- Predictive back is on, and every list the app rebuilds keeps stable keys.
+
 Cinepair 0.1.7
 
 - Join links are trustworthy: tapping your own shared link returns you to your room instead of ending it, a relay reconnect keeps the same code, and a same-Wi-Fi link falls back to the relay when the host cannot be reached. A dead room now says "Room isn't active" in a sentence, with OK and Retry only where Retry can help.

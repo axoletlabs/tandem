@@ -311,7 +311,7 @@ class AddonRepository internal constructor(
         // addon's rows on Discover without any per-addon code.
         for (entry in entries) {
             for (catalog in entry.manifest.catalogs) {
-                if (catalog.type !in MEDIA_TYPES || catalog.requiresExtras) continue
+                if (catalog.type !in MEDIA_TYPES || !catalog.isPlain) continue
                 val key = "${entry.manifest.id}:${catalog.type}:${catalog.id}"
                 if (!used.add(key)) continue
                 val kind = if (catalog.type == "movie") "Movies" else "Series"

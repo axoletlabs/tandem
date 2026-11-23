@@ -13,7 +13,19 @@ The signed rolling build is published at:
 
 ## Watching
 
-Browse the real Cinemeta movie/series catalogs, search, open details and choose a Torrentio source. “Trending now” combines the leading titles from Cinemeta's current popular movie and series feeds. Separate popular, top-rated and new rails remain available. Series include season and episode selection. Catalog, metadata and stream requests follow the addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
+Browse the real Cinemeta movie/series catalogs, search, open details and choose a source. “Trending now” combines the leading titles from Cinemeta's current popular movie and series feeds. Separate popular, top-rated and new rails remain available, and every catalog an installed addon advertises gets its own Discover rail.
+
+Series list their episodes directly on the detail page: a still, the episode title and a watched tick per row. Tapping an episode opens the source picker; long-pressing opens the state-aware Mark watched / Mark unwatched menu.
+
+Catalog, metadata, source and subtitle requests follow the installed addons' fetched manifests. Catalog and metadata responses are cached on the device; the app never replaces failed requests with invented titles.
+
+## Stremio account and addons
+
+Sign in with the Stremio account you already use and the library is the one on your account: Continue watching, Your library, watched ticks and resume positions are read with `datastoreGet` and written back with `datastorePut`. Signed out, all of that stays on this phone. Marks made while signed out are pushed to the account at sign-in.
+
+Addons follow the Stremio protocol end to end. Cinemeta and Torrentio ship installed; others arrive from an install link (`https://addon.example/manifest.json`, `stremio://addon.example`, or a bare host) or from the community list at `api.strem.io/addonscollection.json`. Each one can be enabled, disabled, reordered, configured through the page it publishes at `<transport>/configure`, or removed. The set is synced to the account with `addonCollectionSet`, and sources and subtitles are collected from every enabled addon that advertises them, in list order.
+
+Stremio's playback settings live only in the Stremio clients' local profile storage and are not part of the account API, so those are not synced.
 
 Artwork uses a shared Coil/OkHttp loader with memory and disk caching, a short fade for new images, and a visible fallback if the image host cannot be reached. Temporary connection/CDN failures get one extra attempt. [Poster investigation and cache checks](docs/POSTER_FIX.md) document the Android 16 report and verification across every Discover rail.
 
@@ -46,12 +58,12 @@ The manifest has this format:
 
 ```json
 {
-  "versionCode": 3002,
-  "versionName": "0.1.7",
-  "url": "https://cinepair.axolet.com/apk/watchparty-native-3002.apk",
+  "versionCode": 3003,
+  "versionName": "0.2.0",
+  "url": "https://cinepair.axolet.com/apk/watchparty-native-3003.apk",
   "sha256": "64 lowercase hexadecimal characters",
   "changelog": "Release notes",
-  "urlArmv7": "https://cinepair.axolet.com/apk/watchparty-native-3002-armv7.apk",
+  "urlArmv7": "https://cinepair.axolet.com/apk/watchparty-native-3003-armv7.apk",
   "sha256Armv7": "64 lowercase hexadecimal characters"
 }
 ```
@@ -62,9 +74,9 @@ The CI publisher uploads the immutable versioned APK before atomically replacing
 
 ## Build and validation
 
-**Never run Gradle or emulators on datalix.** Use an isolated boxd machine for Android builds/tests, with a delete-after deadline and explicit cleanup. `scripts/setup-android-sandbox.sh --emulator` installs the sandbox SDK. Builds use JDK 17 and SDK 36.
+Builds come from GitHub Actions only: `.github/workflows/android.yml` runs `lintRelease`, `testReleaseUnitTest` and `assembleRelease`, then publishes the versioned splits and `latest.json`. Nothing is built on the datalix VPS, and boxd machines are not used for builds. Builds use JDK 17 and SDK 36.
 
-Inside the sandbox:
+To reproduce a CI run on a machine that is allowed to build:
 
 ```sh
 ./gradlew lintRelease testReleaseUnitTest assembleRelease
@@ -75,7 +87,7 @@ The instrumentation suite includes real catalog/source requests, LAN and live-re
 
 The two-device playback check is opt-in; [QA_PARTY.md](docs/QA_PARTY.md) documents its paired adb runner. Recorded results and screenshots are in [QA.md](docs/QA.md).
 
-Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. Version codes increase with the workflow run number.
+Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. The version code comes only from `version.properties` and increases by exactly one per published release.
 
 [`signing/[REMOVED].keystore`](signing/README.md) signs **every** build — local debug, local release and CI — so a downloaded APK can always replace the installed app. CI verifies the APK certificate against the committed fingerprint and fails if it differs. The password is not a secret; the key itself must be preserved, because losing it forces every user to reinstall. Publication still uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
 
