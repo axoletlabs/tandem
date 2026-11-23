@@ -324,7 +324,7 @@ private fun LazyRoomColumn(model: CinepairModel, room: RoomSession, isHost: Bool
                 Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 2.dp),
             )
             room.phase == RoomPhase.RECONNECTING -> WpText(
-                "Reconnecting…",
+                room.message ?: "Reconnecting…",
                 WpType.Sub,
                 Wp.SecondaryLabel,
                 Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 2.dp),

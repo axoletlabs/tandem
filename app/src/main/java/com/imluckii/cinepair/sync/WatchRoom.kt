@@ -219,6 +219,8 @@ class WatchRoom(
     fun request(kind: String, payload: MovieRequest? = null) {
         val rt = runtime ?: return
         if (rt.role != GUEST || rt.leaving || kind.isBlank()) return
+        // No host in the room, no one to answer: an ask sent into a host-away wait is lost.
+        if (_session.value.phase != LIVE) return
         // Double taps and repeated asks while one is still pending would just stack up on the
         // host's screen; the pending ask is the answer to every tap until it is resolved.
         if (_session.value.pendingRequest != null) return
@@ -575,7 +577,16 @@ class WatchRoom(
         val host = hostObj.toParticipant(fallbackId = "host")
         val guests = frame.array("guests").orEmpty()
             .mapNotNull { (it as? JsonObject)?.toParticipant() }
-        patch(rt) { it.copy(participants = listOf(host) + guests) }
+        patch(rt) {
+            // A roster means the host is back in the room; clear the wait its drop put up.
+            val waitingForHost = it.phase == RECONNECTING && it.reason == "host-away"
+            it.copy(
+                participants = listOf(host) + guests,
+                phase = if (waitingForHost) LIVE else it.phase,
+                message = if (waitingForHost) null else it.message,
+                reason = if (waitingForHost) null else it.reason,
+            )
+        }
     }
 
     private fun onState(rt: Runtime, frame: JsonObject) {
@@ -596,7 +607,16 @@ class WatchRoom(
             rt.wire?.close()
             return
         }
-        patch(rt) { it.copy(lastState = snapshot) }
+        patch(rt) {
+            // State can only come from a host that is present; a wait for one is over.
+            val waitingForHost = it.phase == RECONNECTING && it.reason == "host-away"
+            it.copy(
+                lastState = snapshot,
+                phase = if (waitingForHost) LIVE else it.phase,
+                message = if (waitingForHost) null else it.message,
+                reason = if (waitingForHost) null else it.reason,
+            )
+        }
     }
 
     private fun onGuestRequest(rt: Runtime, frame: JsonObject) {
@@ -646,13 +666,31 @@ class WatchRoom(
     }
 
     private fun onError(rt: Runtime, frame: JsonObject) {
+        val reason = frame.string("reason")
+        val msg = frame.string("msg")
+        // The relay must say something when the host's socket blinks, but the room is still
+        // held: ending the session here would throw away a screening that is about to resume.
+        if (reason == "host-away" && rt.role == GUEST) {
+            patch(rt) {
+                it.copy(
+                    phase = RECONNECTING,
+                    message = msg ?: "The host is reconnecting.",
+                    reason = reason,
+                    pendingRequest = null,
+                    participants = it.participants.map { p ->
+                        if (p.id == "host") p.copy(connected = false) else p
+                    },
+                )
+            }
+            return
+        }
         rt.finite = true
         val fallback = if (rt.role == GUEST) "Could not join that room." else "Could not start the room."
         patch(rt) {
             it.copy(
                 phase = ERROR,
-                message = frame.string("msg") ?: fallback,
-                reason = frame.string("reason"),
+                message = msg ?: fallback,
+                reason = reason,
             )
         }
         rt.wire?.close()
