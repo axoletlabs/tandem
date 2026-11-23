@@ -214,13 +214,6 @@ private fun IdleContent(model: CinepairModel, state: UiState) {
             GroupDivider()
             ScanRow(model)
         }
-        Spacer(Modifier.height(18.dp))
-        WpText(
-            "The host controls what plays. Guests can ask to play, pause, or request a title from search.",
-            WpType.Sub,
-            Wp.SecondaryLabel,
-            Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-        )
     }
 }
 

@@ -173,8 +173,8 @@ private fun DetailContent(model: CinepairModel, state: UiState, detail: MediaIte
                 // without measuring the whole list at once.
                 val shape = when {
                     episodes.size == 1 -> WpGroupShape
-                    index == 0 -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                    index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+                    index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                    index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
                     else -> RectangleShape
                 }
                 Column(

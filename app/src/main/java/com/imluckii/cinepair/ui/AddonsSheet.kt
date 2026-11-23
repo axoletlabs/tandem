@@ -116,13 +116,13 @@ fun AddonsSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
                         state.addonMessage,
                         WpType.Micro,
                         Wp.Accent,
-                        Modifier.padding(start = 20.dp, top = 6.dp, end = 20.dp),
+                        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
                     )
                 }
 
                 if (state.addons.isEmpty()) {
                     StateMessage(
-                        message = "No addons installed. Add one from a link above, or pick one from the community list.",
+                        message = "No addons installed yet.",
                         actionLabel = "Community list",
                         onAction = { model.showAddonHub(true) },
                     )
@@ -132,7 +132,7 @@ fun AddonsSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
                         "Installed",
                         WpType.Sub,
                         Wp.SecondaryLabel,
-                        Modifier.padding(start = 20.dp, bottom = 7.dp),
+                        Modifier.padding(start = WpMetrics.GroupTextInset, bottom = 7.dp),
                     )
                     LazyColumn(Modifier.heightIn(max = maxListHeight)) {
                         items(state.addons, key = { it.transportUrl }) { addon ->
@@ -152,27 +152,19 @@ fun AddonsSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
                     GroupRow(onClick = { model.showAddonHub(true) }) {
                         Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                            WpText("Browse community addons", WpType.Body, Wp.Accent)
-                            WpText(
-                                "Catalogs, subtitles and sources other people publish.",
-                                WpType.Micro,
-                                Wp.SecondaryLabel,
-                                Modifier.padding(top = 1.dp),
-                            )
-                        }
+                        WpText("Browse community addons", WpType.Body, Wp.Accent, Modifier.weight(1f))
                         Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
                     }
                 }
                 WpText(
                     if (state.account != null) {
-                        "Changes sync to your Stremio account, so the same addons appear in the Stremio apps."
+                        "Changes sync to your Stremio account."
                     } else {
-                        "Addons stay on this phone until you sign in to Stremio. Tap an addon to reorder, configure or remove it."
+                        "Tap an addon to reorder, configure or remove it."
                     },
                     WpType.Micro,
                     Wp.SecondaryLabel,
-                    Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
                 )
             }
         }
@@ -188,10 +180,11 @@ private fun AddonRow(
     onToggle: (Boolean) -> Unit,
     onTap: () -> Unit,
 ) {
+    // The same 20dp corner the inset groups use; 12dp here read as a different card family.
     val shape = when {
         first && last -> WpGroupShape
-        first -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-        last -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+        first -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        last -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
         else -> RoundedCornerShape(0.dp)
     }
     Column(Modifier.padding(horizontal = WpMetrics.ScreenMargin).clip(shape).background(Wp.Group)) {
@@ -401,6 +394,6 @@ private fun ErrorNote(message: String) {
         message,
         WpType.Micro,
         Wp.Red,
-        Modifier.padding(start = 20.dp, top = 6.dp, end = 20.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
     )
 }

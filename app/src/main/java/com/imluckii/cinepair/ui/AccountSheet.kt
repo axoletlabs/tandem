@@ -58,12 +58,13 @@ fun AccountSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
     val focusManager = LocalFocusManager.current
 
     WpSheet(onDismiss = onDismiss) {
+        // No extra horizontal padding here: InsetGroup already carries the screen margin, and
+        // stacking the two pushed every card 16dp deeper into the sheet than its own notes.
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(horizontal = 16.dp),
+                .imePadding(),
         ) {
             if (confirmSignOut) {
                 SheetTitleRow("Sign out", onDismiss = { confirmSignOut = false })
@@ -119,7 +120,7 @@ private fun SignOutBody(onCancel: () -> Unit, onSignOut: () -> Unit) {
             "and resume points stay here too.",
         WpType.Sub,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
     InsetGroup {
         GroupRow(onClick = onSignOut) {
@@ -164,11 +165,10 @@ private fun SignInBody(
     }
 
     WpText(
-        "Cinepair uses your Stremio account, not one of its own. The library, watched episodes " +
-            "and resume points here are the same ones in the Stremio apps.",
+        "Your library, watched marks and resume points are the ones your Stremio account already has.",
         WpType.Sub,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
     InsetGroup {
         FieldRow(if (useToken) "Sign-in token" else "Email") {
@@ -250,37 +250,25 @@ private fun SignInBody(
             state.accountError,
             WpType.Sub,
             Wp.Red,
-            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
         )
     }
     Spacer(Modifier.height(10.dp))
     InsetGroup {
         GroupRow(onClick = onToggleToken) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                WpText(
-                    if (useToken) "Use your email and password" else "Use a sign-in token",
-                    WpType.Body,
-                    Wp.Accent,
-                )
-                WpText(
-                    if (useToken) {
-                        "The usual way in."
-                    } else {
-                        "For account setups without a password, or when Stremio asks for a code."
-                    },
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 1.dp),
-                )
-            }
+            WpText(
+                if (useToken) "Use your email and password" else "Use a sign-in token",
+                WpType.Body,
+                Wp.Accent,
+                Modifier.weight(1f),
+            )
         }
     }
     WpText(
-        "Cinepair never sees or stores your password: Stremio returns a session key, and that " +
-            "key is kept encrypted on this phone.",
+        "Cinepair never sees your password: Stremio returns a session key that stays encrypted on this phone.",
         WpType.Micro,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
 }
 
@@ -294,7 +282,7 @@ private fun SignedInBody(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = WpMetrics.ScreenMargin)
+            .padding(horizontal = WpMetrics.GroupTextInset)
             .padding(bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -325,28 +313,21 @@ private fun SignedInBody(
         if (state.syncing) Spinner(size = 18.dp)
     }
 
-    InsetGroup(
-        footer = "Library, watched marks and resume points are the records the Stremio apps use. " +
-            "Changes save as you make them.",
-    ) {
+    InsetGroup {
         GroupRow(onClick = model::syncNow) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                WpText("Sync now", WpType.Body, Wp.Label)
-                WpText(
-                    when {
-                        state.syncing -> "Syncing…"
-                        state.syncMessage != null -> state.syncMessage.orEmpty()
-                        else -> "Pull the latest from Stremio."
-                    },
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 1.dp),
-                )
-            }
+            // The row title is the action; the trailing slot carries only what it produced, so
+            // the same text never appears twice on one card.
+            WpText("Sync now", WpType.Body, Wp.Accent, Modifier.weight(1f))
             if (state.syncing) {
                 Spinner(size = 18.dp)
-            } else {
-                WpText("Sync", WpType.Sub, Wp.Accent)
+            } else if (state.syncMessage != null) {
+                WpText(
+                    state.syncMessage.orEmpty(),
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         GroupDivider()
@@ -364,14 +345,14 @@ private fun SignedInBody(
             state.accountError,
             WpType.Sub,
             Wp.Red,
-            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
         )
     }
     WpText(
         "Signing out stops syncing but keeps the last pulled library on this phone.",
         WpType.Micro,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
 }
 
@@ -389,9 +370,10 @@ private fun FieldRow(label: String, content: @Composable () -> Unit) {
 private fun libraryCount(state: UiState): String =
     if (state.library.isEmpty()) "Empty" else "${state.library.size} titles"
 
+// The last-sync line under the email. The sync result itself lives on the Sync row, so the
+// same message never shows twice in the sheet.
 private fun syncSubtitle(state: UiState): String = when {
     state.syncing -> "Syncing…"
-    state.syncMessage != null -> state.syncMessage.orEmpty()
     state.lastSyncAt > 0 -> "Synced ${relativeTime(state.lastSyncAt)}"
     else -> "Signed in."
 }

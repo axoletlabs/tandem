@@ -61,16 +61,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            InsetGroup(
-                header = "Stremio account",
-                footer = if (account == null) {
-                    "Without an account the library, watched marks and resume points stay on this " +
-                        "phone only. Signing in makes them the ones in the Stremio apps."
-                } else {
-                    "Library, watched marks and resume points are the same records the Stremio " +
-                        "apps use. Changes save as you make them."
-                },
-            ) {
+            InsetGroup(header = "Stremio account") {
                 GroupRow(onClick = { model.showAccount(true) }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         WpText(
@@ -80,7 +71,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                         )
                         WpText(
                             when {
-                                account == null -> "Use the library you already have there."
+                                account == null -> "Watched marks and resume points follow your Stremio account."
                                 state.syncing -> "Syncing…"
                                 state.lastSyncAt > 0 -> "Synced ${relativeTime(state.lastSyncAt)}"
                                 else -> "Signed in."
@@ -94,9 +85,11 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                 }
                 if (account != null) {
                     GroupDivider()
+                    // The row itself is the action; a second "Sync" label on the right said the
+                    // same thing twice.
                     GroupRow(onClick = model::syncNow) {
-                        WpText("Sync now", WpType.Body, Wp.Label, Modifier.weight(1f))
-                        WpText(if (state.syncing) "Syncing…" else "Sync", WpType.Sub, Wp.Accent)
+                        WpText("Sync now", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                        if (state.syncing) Spinner(size = 18.dp)
                     }
                 }
             }
@@ -104,15 +97,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            InsetGroup(
-                header = "Addons",
-                footer = if (state.account == null) {
-                    "Addons supply catalogs, details, sources and subtitles. Without a Stremio " +
-                        "account they stay on this phone."
-                } else {
-                    "The same addon set the Stremio apps use. Order decides which sources show first."
-                },
-            ) {
+            InsetGroup(header = "Addons") {
                 GroupRow(onClick = { model.showAddons(true) }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         WpText("Installed addons", WpType.Body, Wp.Label)
@@ -135,11 +120,12 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
+            // The radio sublines already say what each server choice does, so the group carries
+            // no footer of its own. Only a failed test keeps its footer: the row's trailing
+            // "Working" needs no explanation, but "No answer" does.
             InsetGroup(
                 header = "Server",
-                footer = state.engineTestMessage ?: "The server turns a torrent into a video stream. " +
-                    "This phone's Stremio app starts fastest; the built-in engine needs nothing else " +
-                    "installed but is slower to start.",
+                footer = if (state.engineAvailable == false) state.engineTestMessage else null,
             ) {
                 RadioRow(
                     title = "This phone's Stremio app",
@@ -203,10 +189,9 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
             InsetGroup(
                 header = "Rooms",
                 footer = if (settings.localRooms) {
-                    "Guests must be on this Wi-Fi and scan your code. Nothing leaves the network."
+                    "Guests must be on this Wi-Fi and scan your code."
                 } else {
-                    "A room code works from any network through the relay. Turn on Host on this " +
-                        "Wi-Fi to keep the room on your own network instead."
+                    "A room code works from any network through the relay."
                 },
             ) {
                 SwitchRow(
@@ -236,10 +221,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            InsetGroup(
-                header = "Storage",
-                footer = "Artwork and catalogs rebuild themselves. Torrent pieces are deleted as soon as playback ends.",
-            ) {
+            InsetGroup(header = "Storage") {
                 GroupRow(onClick = { storageOpen = true }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         WpText("Storage used", WpType.Body, Wp.Label)
@@ -258,10 +240,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            InsetGroup(
-                header = "Updates",
-                footer = "Artwork shows how many posters and stills loaded this session; if it stays at 0, the image CDN is unreachable on this network.",
-            ) {
+            InsetGroup(header = "Updates") {
                 ArtworkRow()
                 GroupDivider()
                 GroupRow(onClick = null) {
@@ -388,26 +367,14 @@ private fun UpdateRows(model: CinepairModel, state: UiState) {
 @Composable
 private fun StorageSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
     WpSheet(onDismiss = onDismiss) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            WpText("Storage", WpType.Title, Wp.Label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                WpText("Done", WpType.SubMedium, Wp.Accent)
-            }
-        }
+        SheetTitleRow("Storage", onDismiss = onDismiss)
         WpText(
             "${StorageAudit.format(state.storageTotal)} used",
             WpType.Sub,
             Wp.SecondaryLabel,
-            Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         InsetGroup {
             val buckets = state.storage
             if (buckets.isEmpty()) {
@@ -442,8 +409,7 @@ private fun StorageSheet(model: CinepairModel, state: UiState, onDismiss: () -> 
             "Clearing artwork or catalogs only means fetching them again. Clearing torrent downloads stops nothing that is playing.",
             WpType.Micro,
             Wp.SecondaryLabel,
-            Modifier.padding(horizontal = 16.dp),
-            textAlign = TextAlign.Center,
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset),
         )
         Spacer(Modifier.navigationBarsPadding().height(16.dp))
     }

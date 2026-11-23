@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -757,7 +758,7 @@ fun SheetTitleRow(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
 ) {
-    Box(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
+    Box(modifier.fillMaxWidth().padding(start = 6.dp)) {
         WpText(
             title,
             WpType.Title,
@@ -777,12 +778,16 @@ fun SheetTitleRow(
                 Icon(WpIcons.ChevronLeft, contentDescription = "Back", tint = Wp.Accent, modifier = Modifier.size(20.dp))
             }
         }
+        // "Done" ends on the rail the group values use; its 48dp hit area grows left into the
+        // title's breathing room instead of hanging off the sheet's edge.
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
-                .size(WpMetrics.MinTouch)
+                .padding(end = WpMetrics.GroupTextInset)
+                .heightIn(min = WpMetrics.MinTouch)
+                .widthIn(min = WpMetrics.MinTouch)
                 .clickableNoRipple(onDismiss),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterEnd,
         ) {
             WpText("Done", WpType.SubMedium, Wp.Accent)
         }

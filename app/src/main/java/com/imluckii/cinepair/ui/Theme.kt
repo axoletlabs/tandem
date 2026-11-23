@@ -107,6 +107,12 @@ object WpType {
 /** Screen margins and row rhythm from docs/DESIGN.md. */
 object WpMetrics {
     val ScreenMargin = 20.dp
+    /**
+     * Where the text inside a group starts, measured from the screen edge: cards sit at
+     * [ScreenMargin] and their labels 16dp further in. Group headers, footers and any free
+     * standing note align here so a screen carries one text rail.
+     */
+    val GroupTextInset = ScreenMargin + 16.dp
     val MinRowHeight = 52.dp
     val PosterCorner = 12.dp
     val GroupCorner = 20.dp

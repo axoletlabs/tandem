@@ -90,12 +90,6 @@ fun SearchScreen(model: CinepairModel, state: UiState) {
 private fun SearchHint() {
     Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         WpText("Find movies and series to watch.", WpType.Sub, Wp.SecondaryLabel)
-        WpText(
-            "Search across movies and series.",
-            WpType.Micro,
-            Wp.SecondaryLabel,
-            Modifier.padding(top = 4.dp),
-        )
     }
 }
 
