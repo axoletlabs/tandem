@@ -4,7 +4,7 @@ Cinepair 0.1.2
 - The repeated copy is gone: a row that is already the action no longer carries a second label saying so, and hints that only restated the group text were removed.
 - Sheets share one title row, with Done on the same rail as the rows beneath it.
 - Episode rows, addon cards and the rest of the groups use the same 20dp corner.
-- Torrent retention is stated on the torrent row in Storage: pieces are kept for restarts and rejoins, up to about 4 GB, oldest dropped first.
+- Storage is a size list: the total leads, each figure sits in one column, Clear keeps its own slot, and the torrent row is the only one with a note (up to 4 GB, oldest first).
 
 Cinepair 0.1.1
 

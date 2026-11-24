@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.imluckii.cinepair.BuildConfig
 import com.imluckii.cinepair.data.StorageAudit
+import com.imluckii.cinepair.data.StorageBucket
 import com.imluckii.cinepair.images.ImageDiagnostics
 import com.imluckii.cinepair.update.UpdatePhase
 
@@ -221,8 +222,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
         }
 
         item {
-            // The Storage sheet explains each bucket itself, so the group needs no footer of
-            // its own; the torrent retention facts live on the torrent row there.
+            // The sheet is the breakdown. This row is only the total.
             InsetGroup(header = "Storage") {
                 GroupRow(onClick = { storageOpen = true }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -365,55 +365,89 @@ private fun UpdateRows(model: CinepairModel, state: UiState) {
     }
 }
 
-/** Every cache the app owns, with its own Clear: the split is the diagnosis. */
+/** Every cache the app owns. Sizes share one column. Clear keeps its own slot. */
 @Composable
 private fun StorageSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
     WpSheet(onDismiss = onDismiss) {
         SheetTitleRow("Storage", onDismiss = onDismiss)
-        WpText(
-            "${StorageAudit.format(state.storageTotal)} used",
-            WpType.Sub,
-            Wp.SecondaryLabel,
-            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        InsetGroup {
-            val buckets = state.storage
-            if (buckets.isEmpty()) {
-                GroupRow(onClick = null) {
-                    WpText("Measuring…", WpType.Body, Wp.SecondaryLabel)
-                }
+        val buckets = state.storage
+        if (buckets.isEmpty()) {
+            WpText(
+                "Measuring…",
+                WpType.Sub,
+                Wp.SecondaryLabel,
+                Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+            )
+        } else {
+            Row(
+                Modifier
+                    .padding(horizontal = WpMetrics.GroupTextInset)
+                    .padding(top = 4.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WpText(
+                    StorageAudit.format(state.storageTotal),
+                    WpType.Title.copy(fontFeatureSettings = "tnum"),
+                    Wp.Label,
+                )
+                Spacer(Modifier.width(8.dp))
+                WpText("used", WpType.Sub, Wp.SecondaryLabel)
             }
-            buckets.forEachIndexed { index, bucket ->
-                if (index > 0) GroupDivider()
-                GroupRow(onClick = null) {
-                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                        WpText(bucket.label, WpType.Body, Wp.Label)
-                        WpText(bucket.detail, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
-                    }
-                    WpText(StorageAudit.format(bucket.bytes), WpType.Sub, Wp.SecondaryLabel)
-                    if (bucket.bytes > 0) {
-                        Spacer(Modifier.width(14.dp))
-                        WpText(
-                            "Clear",
-                            WpType.SubMedium,
-                            Wp.Accent,
-                            Modifier
-                                .heightIn(min = WpMetrics.MinTouch)
-                                .clickableNoRipple { model.clearStorage(bucket.id) },
-                        )
-                    }
+            InsetGroup(footer = "Clearing does not stop playback.") {
+                buckets.forEachIndexed { index, bucket ->
+                    if (index > 0) GroupDivider()
+                    StorageBucketRow(bucket, onClear = { model.clearStorage(bucket.id) })
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        WpText(
-            "Clearing artwork or catalogs only means fetching them again. Clearing torrent downloads stops nothing that is playing.",
-            WpType.Micro,
-            Wp.SecondaryLabel,
-            Modifier.padding(horizontal = WpMetrics.GroupTextInset),
-        )
         Spacer(Modifier.navigationBarsPadding().height(16.dp))
+    }
+}
+
+/**
+ * Name on the left, size in a fixed column, Clear in a fixed slot.
+ * The slot stays when there is nothing to clear, so a 0 B row cannot shift the figures.
+ */
+@Composable
+private fun StorageBucketRow(bucket: StorageBucket, onClear: () -> Unit) {
+    GroupRow(onClick = null) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            WpText(bucket.label, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (bucket.detail.isNotBlank()) {
+                WpText(
+                    bucket.detail,
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        WpText(
+            StorageAudit.format(bucket.bytes),
+            WpType.Sub.copy(fontFeatureSettings = "tnum"),
+            Wp.SecondaryLabel,
+            Modifier.width(76.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.End,
+        )
+        Box(
+            Modifier
+                .padding(start = 12.dp)
+                .width(52.dp)
+                .heightIn(min = WpMetrics.MinTouch)
+                .then(
+                    if (bucket.bytes > 0L) Modifier.clickableNoRipple(onClear) else Modifier,
+                ),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            if (bucket.bytes > 0L) {
+                WpText("Clear", WpType.SubMedium, Wp.Accent)
+            }
+        }
     }
 }
 

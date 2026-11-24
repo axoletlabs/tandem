@@ -25,11 +25,11 @@ class StorageAudit(
 ) {
 
     fun scan(): List<StorageBucket> = listOf(
-        bucket(ENGINE, "Torrent downloads", "Kept so a restart or rejoin does not download again, up to about 4 GB, oldest dropped first", "standalone"),
-        bucket(IMAGES, "Artwork", "Posters and stills from the image CDNs", "image_cache"),
-        bucket(CATALOGS, "Catalogs", "Saved addon responses and details", "addons"),
-        bucket(HTTP, "Network cache", "Temporary HTTP responses", "http"),
-        bucket(UPDATES, "App updates", "Downloaded update APKs", "updates"),
+        bucket(ENGINE, "Torrent downloads", "Up to 4 GB, oldest first", "standalone"),
+        bucket(IMAGES, "Artwork", "", "image_cache"),
+        bucket(CATALOGS, "Catalogs", "", "addons"),
+        bucket(HTTP, "Network cache", "", "http"),
+        bucket(UPDATES, "App updates", "", "updates"),
     )
 
     fun clear(id: String) {
