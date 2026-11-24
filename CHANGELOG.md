@@ -1,10 +1,16 @@
+Cinepair 0.1.3
+
+- The host's request banner is a card now: the guest's name and their ask sit on separate lines, Not now and Play or Pause are real buttons, and the card drops in from the top and flicks away upward.
+- The guest row matches the host's: two lines with Remove centered on the row, and Copy link stays put, turning into a Copied button when used.
+- Storage is a size list: the total leads, every figure sits in one column, Clear keeps its slot when a row is empty, and the torrent row is the only one with a note (up to 4 GB, oldest first).
+
 Cinepair 0.1.2
 
 - One text rail: group headers, footers, notes and sheet titles now start where the group text starts, so a screen has one left edge instead of two.
 - The repeated copy is gone: a row that is already the action no longer carries a second label saying so, and hints that only restated the group text were removed.
 - Sheets share one title row, with Done on the same rail as the rows beneath it.
 - Episode rows, addon cards and the rest of the groups use the same 20dp corner.
-- Storage is a size list: the total leads, each figure sits in one column, Clear keeps its own slot, and the torrent row is the only one with a note (up to 4 GB, oldest first).
+- Torrent retention is stated on the torrent row in Storage: pieces are kept for restarts and rejoins, up to about 4 GB, oldest dropped first.
 
 Cinepair 0.1.1
 
