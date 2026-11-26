@@ -54,13 +54,13 @@ internal class JoinLinksTest {
         assertNull(JoinLinks.parse("tandem://192.168.1.20:8987/ABC12"))
         assertNull(JoinLinks.parse("tandem://bad host:8987/ABC123"))
         assertNull(JoinLinks.parse("https://192.168.1.20:8987/ABC123"))
-        assertNull(JoinLinks.parse("https://tandem.imlucky.me/j/ABC12"))
+        assertNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC12"))
         assertNull(JoinLinks.parse("https://evil.example/j/ABC123"))
     }
 
     @Test
     fun parsesUniversalRelayLink() {
-        val target = requireNotNull(JoinLinks.parse("https://tandem.imlucky.me/j/abc123"))
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/abc123"))
         assertNull(target.host)
         assertEquals(8987, target.port)
         assertEquals("ABC123", target.code)
@@ -68,7 +68,7 @@ internal class JoinLinksTest {
 
     @Test
     fun parsesUniversalLanLinkWithHostHint() {
-        val target = requireNotNull(JoinLinks.parse("https://tandem.imlucky.me/j/ABC123?h=192.168.1.20:8987"))
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC123?h=192.168.1.20:8987"))
         assertEquals("192.168.1.20", target.host)
         assertEquals(8987, target.port)
         assertEquals("ABC123", target.code)
@@ -76,7 +76,7 @@ internal class JoinLinksTest {
 
     @Test
     fun aBadHostHintFallsBackToTheRelay() {
-        val target = requireNotNull(JoinLinks.parse("https://tandem.imlucky.me/j/ABC123?h=bad%20host:8987"))
+        val target = requireNotNull(JoinLinks.parse("https://cinepair.imlucky.me/j/ABC123?h=bad%20host:8987"))
         assertNull(target.host)
         assertEquals("ABC123", target.code)
     }
