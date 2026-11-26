@@ -98,7 +98,15 @@ class CinepairApplication : Application(), SingletonImageLoader.Factory {
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+                // Never let audio focus decide whether the film plays. While a call is up
+                // Android refuses (or delays) a media app's focus request, and ExoPlayer turns a
+                // refused request into "do not play": the stream stays muted with the clock
+                // stopped, so a play tap mid-call looked like a dead player. The attributes
+                // still pick the media stream, we just stop asking for the call's focus.
+                setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                    false,
+                )
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_LOCAL)
             }
