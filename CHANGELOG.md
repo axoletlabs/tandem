@@ -1,3 +1,7 @@
+Cinepair 0.1.5
+
+- Cinepair belongs to Axolet now, inside and out: the app's package is com.axolet.cinepair and downloads are named cinepair.apk. A package change installs as a new app, so get this build once from the site and delete the old icon; the Stremio sign-in and settings start fresh with it.
+
 Cinepair 0.1.4
 
 - A film plays while you are on a call. Playback no longer waits for audio focus, so a call that holds the phone's audio can no longer leave the player muted and stuck; the film starts and keeps running, and the call mixes over it.

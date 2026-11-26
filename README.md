@@ -2,13 +2,13 @@
 
 Native Android watch-together app: Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
 
-Application ID: `com.imluckii.cinepair` (installs alongside both earlier apps). Android 8.0 or later. The release ships ARM64 and ARMv7 splits; each carries the native torrent engine it needs.
+Application ID: `com.axolet.cinepair`. The earlier `com.imluckii.cinepair` package is retired: the identity change installs as a new app, so install this build once from the site and remove the old icon. Android 8.0 or later. The release ships ARM64 and ARMv7 splits; each carries the native torrent engine it needs.
 
 ## Install
 
 The signed rolling build is published at:
 
-- https://cinepair.axolet.com/apk/watchparty-native.apk (the previous host, https://stremio.imlucky.me/apk/watchparty-native.apk, keeps serving)
+- https://cinepair.axolet.com/apk/cinepair.apk (the previous host, https://stremio.imlucky.me/apk/cinepair.apk, keeps serving)
 - Private GitHub release: https://github.com/imluckii/cinepair/releases/tag/android-latest
 
 ## Watching
@@ -58,19 +58,19 @@ The manifest has this format:
 
 ```json
 {
-  "versionCode": 3003,
-  "versionName": "0.2.0",
-  "url": "https://cinepair.axolet.com/apk/watchparty-native-3003.apk",
+  "versionCode": 14,
+  "versionName": "0.1.5",
+  "url": "https://cinepair.axolet.com/apk/cinepair-14.apk",
   "sha256": "64 lowercase hexadecimal characters",
   "changelog": "Release notes",
-  "urlArmv7": "https://cinepair.axolet.com/apk/watchparty-native-3003-armv7.apk",
+  "urlArmv7": "https://cinepair.axolet.com/apk/cinepair-14-armv7.apk",
   "sha256Armv7": "64 lowercase hexadecimal characters"
 }
 ```
 
 The arm64 split is the primary `url`; `urlArmv7` is used on 32-bit ARM phones when present.
 
-The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `watchparty-native.apk` and the private rolling GitHub release. The server needs no third-party updater service.
+The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `cinepair.apk` and the private rolling GitHub release. The server needs no third-party updater service.
 
 ## Build and validation
 

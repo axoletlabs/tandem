@@ -1,8 +1,8 @@
 # Sync (rooms)
 
 Native port of the proven Cinepair room protocol. All code lives in
-`app/src/main/java/com/imluckii/cinepair/sync/`; tests live in
-`app/src/test/java/com/imluckii/cinepair/sync/`. **No UI or player code is owned here.**
+`app/src/main/java/com/axolet/cinepair/sync/`; tests live in
+`app/src/test/java/com/axolet/cinepair/sync/`. **No UI or player code is owned here.**
 
 ## Public API
 

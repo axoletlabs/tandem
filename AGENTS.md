@@ -2,7 +2,7 @@
 
 This is the native Android successor to the parked web fork. Kotlin, Jetpack Compose, Media3. Do not change `/root/watchparty` or `/root/projects/watchparty-web`.
 
-- Package namespace `com.imluckii.cinepair`, application ID `com.imluckii.cinepair` (coexists with previous apps).
+- Package namespace `com.axolet.cinepair`, application ID `com.axolet.cinepair` (replaces `com.imluckii.cinepair`; Android installs the new package fresh, old installs do not update in place).
 - Cupertino dark inset-grouped design: Inter, black background, graphite rounded inset groups, hairline separators, blue accent, sheet modals, minimal chrome. No gradients/glows, no default Material visual language.
 - Built-in Cinemeta and Torrentio use the Stremio manifest protocol; no Library/Addons management in v1.
 - Stremio local engine default; bundled libtorrent4j standalone as an explicit option. Avoid silent remote-engine fallback.
@@ -14,7 +14,7 @@ This is the native Android successor to the parked web fork. Kotlin, Jetpack Com
 
 - No boxd builds; credits are nearly exhausted. Builds come from GitHub CI only.
 - Loop: commit → CI → install the CI APK → test on the real phone.
-- CI APK: `https://stremio.imlucky.me/apk/watchparty-native.apk`, moving to `https://cinepair.axolet.com/apk/watchparty-native.apk`.
+- CI APK: `https://cinepair.axolet.com/apk/cinepair.apk` (stremio.imlucky.me serves the same directory under the legacy host).
 - Prefer the real phone through the adb rig (`127.0.0.1:5037`); installs and screenshots are approved.
 - If an emulator is unavoidable, spin up ONE minimal boxd machine for the verification window only, delete it within two hours, never build on it, and delete it straight after.
 - No builds on the datalix VPS.

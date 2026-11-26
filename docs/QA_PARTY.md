@@ -41,7 +41,7 @@ Never run both methods on one emulator.
 ## Install and forward
 
 ```sh
-APP=com.imluckii.cinepair
+APP=com.axolet.cinepair
 APK=app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5554 install -r "$APK"
 adb -s emulator-5556 install -r "$APK"
@@ -60,7 +60,7 @@ joined (`10.0.2.2`) and keeps port 11473, so the forwarded proxy is used.
 
 ```sh
 adb -s emulator-5554 shell am instrument -w -r \
-  -e class 'com.imluckii.cinepair.NativePartyPlaybackTest#host' \
+  -e class 'com.axolet.cinepair.NativePartyPlaybackTest#host' \
   -e partyActor host \
   "$APP.test/androidx.test.runner.AndroidJUnitRunner"
 ```
@@ -83,7 +83,7 @@ adb -s emulator-5554 logcat -d -s CinepairPartyTest | grep 'PARTY_CODE='
 
 ```sh
 adb -s emulator-5556 shell am instrument -w -r \
-  -e class 'com.imluckii.cinepair.NativePartyPlaybackTest#guest' \
+  -e class 'com.axolet.cinepair.NativePartyPlaybackTest#guest' \
   -e partyActor guest \
   -e roomCode K7M2QP \
   -e hostAddress 10.0.2.2 \
@@ -162,7 +162,7 @@ Written by `UiAutomation` to the app's external files directory, under `screensh
 | `party-guest-ended.png` | guest | host ended, guest paused with the ended sheet |
 
 ```sh
-D=/sdcard/Android/data/com.imluckii.cinepair/files/screenshots
+D=/sdcard/Android/data/com.axolet.cinepair/files/screenshots
 adb -s emulator-5554 pull "$D/party-host-roster.png" docs/screenshots/
 adb -s emulator-5554 pull "$D/party-host-paused.png" docs/screenshots/
 adb -s emulator-5556 pull "$D/party-guest-player.png" docs/screenshots/

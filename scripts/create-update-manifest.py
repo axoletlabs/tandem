@@ -25,12 +25,12 @@ base = args.base_url.rstrip("/")
 manifest = {
     "versionCode": args.version_code,
     "versionName": args.version_name,
-    "url": f"{base}/watchparty-native-{args.version_code}.apk",
+    "url": f"{base}/cinepair-{args.version_code}.apk",
     "sha256": hashlib.file_digest(args.apk.open("rb"), "sha256").hexdigest(),
     "changelog": args.changelog.read_text().strip(),
 }
 if args.alt_apk is not None:
-    manifest["urlArmv7"] = f"{base}/watchparty-native-{args.version_code}-armv7.apk"
+    manifest["urlArmv7"] = f"{base}/cinepair-{args.version_code}-armv7.apk"
     manifest["sha256Armv7"] = hashlib.file_digest(args.alt_apk.open("rb"), "sha256").hexdigest()
 
 args.output.parent.mkdir(parents=True, exist_ok=True)

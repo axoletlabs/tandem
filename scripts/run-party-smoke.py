@@ -2,7 +2,7 @@
 """Run the two emulator actors, starting the guest as soon as the host emits its code.
 
 Build/install app-debug.apk and app-debug-androidTest.apk on emulator-5554 and emulator-5556
-first. Set WATCHPARTY_ADB if platform-tools is not on PATH. Logs go to out/party-qa.
+first. Set CINEPAIR_ADB if platform-tools is not on PATH. Logs go to out/party-qa.
 """
 import os
 from pathlib import Path
@@ -12,11 +12,11 @@ import subprocess
 import threading
 import time
 
-adb = os.environ.get("WATCHPARTY_ADB", "adb")
+adb = os.environ.get("CINEPAIR_ADB", "adb")
 output = Path("out/party-qa")
 output.mkdir(parents=True, exist_ok=True)
-component = "com.imluckii.cinepair.test/androidx.test.runner.AndroidJUnitRunner"
-test = "com.imluckii.cinepair.NativePartyPlaybackTest"
+component = "com.axolet.cinepair.test/androidx.test.runner.AndroidJUnitRunner"
+test = "com.axolet.cinepair.NativePartyPlaybackTest"
 events = queue.Queue()
 logcats = []
 actors = {}
@@ -76,7 +76,7 @@ finally:
         if process.poll() is None:
             process.terminate()
             serial = "emulator-5554" if role == "host" else "emulator-5556"
-            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.imluckii.cinepair"])
+            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.axolet.cinepair"])
     for process in logcats:
         process.terminate()
     for log in files:

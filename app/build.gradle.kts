@@ -15,10 +15,10 @@ val releaseVersionCode = releaseProperties.getProperty("versionCode").trim().toI
 val releaseVersionName = releaseProperties.getProperty("versionName").trim()
 
 android {
-    namespace = "com.imluckii.cinepair"
+    namespace = "com.axolet.cinepair"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.imluckii.cinepair"
+        applicationId = "com.axolet.cinepair"
         minSdk = 26
         targetSdk = 36
         versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt() ?: releaseVersionCode

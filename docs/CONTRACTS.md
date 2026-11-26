@@ -1,6 +1,6 @@
 # Shared implementation contracts
 
-All source package paths start `app/src/main/java/com/imluckii/cinepair/`.
+All source package paths start `app/src/main/java/com/axolet/cinepair/`.
 
 ## Data (backend delegate)
 
