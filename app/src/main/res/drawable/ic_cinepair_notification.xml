@@ -7,6 +7,6 @@
         android:scaleX="0.062" android:scaleY="0.062">
         <path
             android:pathData="M 86 256 Q 256 136 426 256 Q 256 376 86 256 Z M204 256 m -21 0 a 21 21 0 1 0 42 0 a 21 21 0 1 0 -42 0 M308 256 m -21 0 a 21 21 0 1 0 42 0 a 21 21 0 1 0 -42 0"
-            android:fillColor="#FFFFFF" android:fillRule="evenOdd" />
+            android:fillColor="#FFFFFF" android:fillType="evenOdd" />
     </group>
 </vector>
