@@ -47,6 +47,7 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
     val settings = state.settings
     val account = state.account
     var storageOpen by remember { mutableStateOf(false) }
+    var subtitlesOpen by remember { mutableStateOf(false) }
     // Sizes are on disk: measure them off the main thread whenever this screen opens.
     LaunchedEffect(Unit) { model.refreshStorage() }
 
@@ -109,6 +110,24 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
                                 enabled == state.addons.size -> "${state.addons.size} installed"
                                 else -> "$enabled of ${state.addons.size} enabled"
                             },
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            InsetGroup(header = "Subtitles") {
+                GroupRow(onClick = { subtitlesOpen = true }) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("Subtitle appearance", WpType.Body, Wp.Label)
+                        WpText(
+                            settings.subtitles.summary(),
                             WpType.Micro,
                             Wp.SecondaryLabel,
                             Modifier.padding(top = 1.dp),
@@ -257,6 +276,13 @@ private fun SettingsContent(model: CinepairModel, state: UiState) {
     }
 
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
+    if (subtitlesOpen) {
+        SubtitleAppearanceSheet(
+            style = settings.subtitles,
+            onChange = model::updateSubtitleStyle,
+            onDismiss = { subtitlesOpen = false },
+        )
+    }
     if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
     if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
 }

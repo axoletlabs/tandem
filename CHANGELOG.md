@@ -1,3 +1,7 @@
+Cinepair 0.1.6
+
+- New app icon: one pair of play buttons, Cinepair blue and white on black. It follows the adaptive icon shape on every launcher, fills the themed-icon mode, and the playback notification now carries a proper silhouette instead of the old square tile.
+
 Cinepair 0.1.5
 
 - Cinepair belongs to Axolet now, inside and out: the app's package is com.axolet.cinepair and downloads are named cinepair.apk. A package change installs as a new app, so get this build once from the site and delete the old icon; the Stremio sign-in and settings start fresh with it.

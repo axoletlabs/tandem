@@ -13,6 +13,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -49,6 +53,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -69,7 +74,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -396,12 +403,19 @@ fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Mod
 
 /** iOS segmented control: graphite track, raised gray thumb, no caps. */
 @Composable
-fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun Segmented(
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    trackColor: Color = Wp.Group,
+) {
+    val haptics = rememberHaptics()
     BoxWithConstraints(
         modifier = modifier
-            .height(32.dp)
+            .height(34.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(Wp.Group),
+            .background(trackColor),
     ) {
         val itemWidth = maxWidth / options.size
         val thumbX by animateDpAsState(itemWidth * selected, label = "thumb")
@@ -423,7 +437,10 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { onSelect(index) },
+                        ) {
+                            if (index != selected) haptics.tap()
+                            onSelect(index)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     WpText(
@@ -431,9 +448,127 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                         WpType.Caption,
                         if (index == selected) Wp.Label else Wp.SecondaryLabel,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Hand-drawn Cupertino slider: 4dp rounded track with Accent active fill and a white circular
+ * thumb. Supports both tap-to-jump and smooth horizontal dragging without stealing vertical scroll.
+ */
+@Composable
+fun CupertinoSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: () -> Unit = {},
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    step: Float = 0f,
+) {
+    val density = LocalDensity.current
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+    val currentFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val latestValueChange = rememberUpdatedState(onValueChange)
+    val latestFinished = rememberUpdatedState(onValueChangeFinished)
+    val latestSpan = rememberUpdatedState(span)
+    val latestStart = rememberUpdatedState(valueRange.start)
+    val latestEnd = rememberUpdatedState(valueRange.endInclusive)
+    val latestStep = rememberUpdatedState(step)
+    val latestFraction = rememberUpdatedState(currentFraction)
+    val haptics = rememberHaptics()
+    var lastEmitted by remember { mutableFloatStateOf(value) }
+    if (!dragging) lastEmitted = value
+
+    val padPx = with(density) { 13.dp.toPx() }
+
+    fun emitAt(x: Float) {
+        val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
+        val f = ((x - padPx) / usable).coerceIn(0f, 1f)
+        val raw = latestStart.value + f * latestSpan.value
+        val snapped = if (latestStep.value > 0f) {
+            val s = latestStep.value
+            val count = kotlin.math.round((raw - latestStart.value) / s)
+            (latestStart.value + count * s).coerceIn(latestStart.value, latestEnd.value)
+        } else {
+            raw
+        }
+        if (kotlin.math.abs(snapped - lastEmitted) > 1e-4f) {
+            if (latestStep.value > 0f) haptics.tap()
+            lastEmitted = snapped
+            latestValueChange.value(snapped)
+        }
+    }
+
+    val thumbRadius by animateDpAsState(if (dragging) 13.dp else 11.dp, label = "slider-thumb")
+    val dragState = rememberDraggableState { delta ->
+        dragX = (dragX + delta).coerceIn(0f, widthPx)
+        emitAt(dragX)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(valueRange, step) {
+                detectTapGestures { offset ->
+                    emitAt(offset.x)
+                    latestFinished.value()
+                }
+            }
+            .draggable(
+                state = dragState,
+                orientation = Orientation.Horizontal,
+                onDragStarted = { startOffset ->
+                    dragging = true
+                    dragX = startOffset.x.coerceIn(0f, widthPx)
+                    emitAt(dragX)
+                },
+                onDragStopped = {
+                    dragging = false
+                    latestFinished.value()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+            val radiusPx = thumbRadius.toPx()
+            val trackStart = padPx
+            val trackEnd = (size.width - padPx).coerceAtLeast(trackStart + 1f)
+            val centerY = size.height / 2f
+            val stroke = 4.dp.toPx()
+            val fillEnd = trackStart + (trackEnd - trackStart) * latestFraction.value
+            drawLine(
+                color = Wp.Tertiary,
+                start = androidx.compose.ui.geometry.Offset(trackStart, centerY),
+                end = androidx.compose.ui.geometry.Offset(trackEnd, centerY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = Wp.Accent,
+                start = androidx.compose.ui.geometry.Offset(trackStart, centerY),
+                end = androidx.compose.ui.geometry.Offset(fillEnd, centerY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = Color(0x40000000),
+                radius = radiusPx + 0.75.dp.toPx(),
+                center = androidx.compose.ui.geometry.Offset(fillEnd, centerY + 1.dp.toPx()),
+            )
+            drawCircle(
+                color = Wp.Label,
+                radius = radiusPx,
+                center = androidx.compose.ui.geometry.Offset(fillEnd, centerY),
+            )
         }
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import com.axolet.cinepair.engine.EngineMode
 import com.axolet.cinepair.ui.AppSettings
 import com.axolet.cinepair.ui.EnginePreset
+import com.axolet.cinepair.ui.SubtitleStyle
+import com.axolet.cinepair.ui.SubtitleStyleCodec
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class SettingsStore(context: Context) {
@@ -24,6 +26,7 @@ class SettingsStore(context: Context) {
             preferences.getString("stremioUrl", "http://127.0.0.1:11470")
                 ?.trim()?.trimEnd('/') != "http://127.0.0.1:11470",
         ),
+        subtitles = SubtitleStyleCodec.decode(preferences.getString("subtitles", null)),
     )
 
     fun save(settings: AppSettings): AppSettings {
@@ -32,14 +35,22 @@ class SettingsStore(context: Context) {
         require(engine.toHttpUrlOrNull() != null) { "Use a full http:// or https:// engine address." }
         val relay = settings.relayUrl.trim().replaceFirst(Regex("^https://"), "wss://").replaceFirst(Regex("^http://"), "ws://")
         require(relay.matches(Regex("wss?://[^\\s/]+(?:/[^\\s]*)?"))) { "Use a full ws:// or wss:// room address." }
-        val settled = settings.copy(name = name, stremioUrl = engine, relayUrl = relay)
+        val subtitles = settings.subtitles.normalized()
+        val settled = settings.copy(name = name, stremioUrl = engine, relayUrl = relay, subtitles = subtitles)
         val custom = if (settled.enginePreset == EnginePreset.CUSTOM) engine else settled.customStremioUrl
         preferences.edit().putString("name", name).putString("engine", settled.engineMode.name)
             .putString("stremioUrl", engine).putBoolean("localRooms", settled.localRooms).putString("relayUrl", relay)
             .putString("customStremioUrl", custom)
             .putBoolean("engineCustom", settled.enginePreset == EnginePreset.CUSTOM)
-            .putBoolean("namePrompted", settled.namePrompted).apply()
+            .putBoolean("namePrompted", settled.namePrompted)
+            .putString("subtitles", SubtitleStyleCodec.encode(subtitles)).apply()
         return settled.copy(customStremioUrl = custom)
+    }
+
+    fun saveSubtitles(style: SubtitleStyle): SubtitleStyle {
+        val normalized = style.normalized()
+        preferences.edit().putString("subtitles", SubtitleStyleCodec.encode(normalized)).apply()
+        return normalized
     }
 
     /**

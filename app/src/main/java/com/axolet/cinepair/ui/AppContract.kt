@@ -1,5 +1,6 @@
 package com.axolet.cinepair.ui
 
+import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.ExoPlayer
 import com.axolet.cinepair.data.AddonHubEntry
 import com.axolet.cinepair.data.CatalogRail
@@ -39,6 +40,7 @@ data class AppSettings(
      * alone cannot tell "this phone's Stremio app" from "a custom server not typed yet".
      */
     val engineCustom: Boolean = false,
+    val subtitles: SubtitleStyle = SubtitleStyle(),
 ) {
     /**
      * The presets are a view over the real engine fields, so a build that already stored a
@@ -161,6 +163,8 @@ interface CinepairModel {
     val player: ExoPlayer
     /** Playback clock, kept out of [state] so the rest of the tree does not recompose twice a second. */
     val progress: StateFlow<PlayerProgress>
+    /** Active subtitle cues, kept out of [state] so cue ticks only redraw the player overlay. */
+    val cues: StateFlow<List<Cue>>
     /** Called by the activity once the first content frame is on screen. */
     fun onFirstFrame()
     fun selectTab(tab: AppTab)
@@ -200,6 +204,7 @@ interface CinepairModel {
     fun kick(id: String)
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
+    fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean = true)
     fun selectEnginePreset(preset: EnginePreset)
     fun saveProfileName(name: String)
     fun dismissProfilePrompt()

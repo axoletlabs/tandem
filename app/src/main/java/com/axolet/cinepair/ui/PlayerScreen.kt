@@ -103,13 +103,14 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
     val bufferedMs = progress.bufferedMs
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val inPip = LocalInPictureInPicture.current
+    val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showTracks by remember { mutableStateOf(false) }
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
-    BackHandler(enabled = showTracks) { showTracks = false }
-    BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet) { model.minimizePlayer() }
+    BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet && !showTracks) { model.minimizePlayer() }
+    BackHandler(enabled = showTracks && !inPip) { showTracks = false }
 
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
@@ -118,12 +119,16 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     setBackgroundColor(android.graphics.Color.BLACK)
                     useController = false
                     resizeMode = fit.mode
+                    subtitleView?.visibility = android.view.View.GONE
                     player = model.player
                 }
             },
             update = { view ->
                 if (view.player !== model.player) view.player = model.player
                 if (view.resizeMode != fit.mode) view.resizeMode = fit.mode
+                if (view.subtitleView?.visibility != android.view.View.GONE) {
+                    view.subtitleView?.visibility = android.view.View.GONE
+                }
             },
             onRelease = { view -> view.player = null },
             // Full-bleed: the surface covers the window, bars only appear in Fit mode.
@@ -133,6 +138,14 @@ fun PlayerScreen(model: CinepairModel, state: UiState) {
                     scaleX = fit.extraScale
                     scaleY = fit.extraScale
                 },
+        )
+
+        // Subtitles render outside the video zoom transform so Zoom fit never clips dialogue.
+        SubtitleOverlay(
+            cues = cues,
+            style = state.settings.subtitles,
+            bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !showTracks) 88.dp else 0.dp,
+            modifier = Modifier.fillMaxSize(),
         )
 
         // Buffering indicator stays visible in PiP: it is playback state, not chrome.
@@ -614,11 +627,38 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 @Composable
 private fun TrackSheet(model: CinepairModel, state: UiState, onDismiss: () -> Unit) {
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+    var customizingSubtitles by remember { mutableStateOf(false) }
+
     WpSheet(onDismiss = onDismiss, modal = false) {
+        BackHandler(enabled = customizingSubtitles) { customizingSubtitles = false }
+        if (customizingSubtitles) {
+            SubtitleCustomizerBody(
+                style = state.settings.subtitles,
+                onChange = model::updateSubtitleStyle,
+                onDismiss = onDismiss,
+                onBack = { customizingSubtitles = false },
+            )
+            return@WpSheet
+        }
         SheetTitleRow("Audio & subtitles", onDismiss = onDismiss)
         LazyColumn(Modifier.heightIn(max = maxListHeight)) {
             item {
-                if (state.audioTracks.isEmpty() && state.subtitleTracks.isEmpty()) {
+                GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("Subtitle appearance", WpType.Body, Wp.Label)
+                        WpText(
+                            state.settings.subtitles.summary(),
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+                GroupDivider()
+            }
+            item {
+                if (state.audioTracks.isEmpty() && state.subtitleTracks.isEmpty() && state.addonSubtitles.isEmpty()) {
                     WpText(
                         "No selectable tracks in this stream.",
                         WpType.Sub,

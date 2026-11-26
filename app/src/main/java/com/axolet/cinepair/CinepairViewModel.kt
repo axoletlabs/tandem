@@ -15,6 +15,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.axolet.cinepair.data.AddonException
@@ -65,6 +67,7 @@ import com.axolet.cinepair.ui.PlayerTrack
 import com.axolet.cinepair.ui.UiState
 import com.axolet.cinepair.ui.CinepairModel
 import com.axolet.cinepair.ui.EnginePreset
+import com.axolet.cinepair.ui.SubtitleStyle
 import com.axolet.cinepair.update.UpdateManager
 import com.axolet.cinepair.util.LanStreamProxy
 import java.io.IOException
@@ -101,6 +104,9 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         }
     private val mutableProgress = MutableStateFlow(PlayerProgress())
     override val progress = mutableProgress.asStateFlow()
+    private val mutableCues = MutableStateFlow<List<Cue>>(emptyList())
+    override val cues = mutableCues.asStateFlow()
+    private var subtitleSaveJob: Job? = null
     private val addonStore by lazy { AddonStore(app, OkHttpTransport(app.client)) }
     private val repository by lazy { AddonRepository(app, app.client) { addonStore.enabled() } }
     private val room by lazy { WatchRoom(app.client, viewModelScope) }
@@ -174,6 +180,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = playbackError(error))) }
         }
         override fun onTracksChanged(tracks: Tracks) { refreshTracks(tracks) }
+        override fun onCues(cueGroup: CueGroup) { mutableCues.value = cueGroup.cues }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY && playerStartedAt != 0L) {
                 android.util.Log.i(PLAYBACK_TAG, "player ready after ${SystemClock.elapsedRealtime() - playerStartedAt} ms")
@@ -656,6 +663,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         currentSource = null
         // A subtitle file belongs to the title it was picked for, not the next episode.
         activeSubtitle = null
+        mutableCues.value = emptyList()
         playbackJob?.cancel()
         mutableState.update {
             it.copy(
@@ -795,6 +803,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playbackJob = viewModelScope.launch {
             try {
                 player.stop()
+                mutableCues.value = emptyList()
                 // Keep `currentMedia` until the new source resolves: resolveSource uses it to
                 // decide whether the running torrent can be reused instead of stopped.
                 val saved = withContext(Dispatchers.IO) {
@@ -997,6 +1006,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         }
         currentMedia = null
         activeSubtitle = null
+        mutableCues.value = emptyList()
         lastRemote = null
         guestSourceKey = null
         mutableState.update {
@@ -1025,6 +1035,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         streamProxy.close()
         currentMedia = null
         activeSubtitle = null
+        mutableCues.value = emptyList()
         lastRemote = null
         guestSourceKey = null
         mutableState.update {
@@ -1113,6 +1124,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playerStartedAt = 0L
         streamProxy.close()
         currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
         currentSource = null
         lastRemote = null
         guestSourceKey = null
@@ -1218,6 +1231,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             guestSourceKey = sourceKey
             playbackJob?.cancel()
             player.stop()
+            mutableCues.value = emptyList()
             currentMedia = null
             mutableState.update { it.copy(roomSheet = false, detail = null, sourceSheet = false, playback = PlaybackUi(visible = true, title = snapshot.title, poster = snapshot.poster, buffering = true, sourceLabel = "Watching together")) }
             playbackJob = viewModelScope.launch {
@@ -1382,6 +1396,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         currentItem = item
         currentSource = null
         currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
         lastRemote = null
         guestSourceKey = null
         watchedForThisPlayback = false
@@ -1861,6 +1877,8 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         rememberItem(item)
         currentSource = null
         currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
         lastRemote = null
         guestSourceKey = null
         watchedForThisPlayback = false
@@ -1888,6 +1906,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         playbackJob = viewModelScope.launch {
             try {
                 player.stop()
+                mutableCues.value = emptyList()
                 val memoryKey = progressKey(item.id, episode)
                 val streams = rankedStreams(item.type, episode?.id ?: item.id, memoryKey)
                 val source = streams.firstOrNull()
@@ -2048,6 +2067,19 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
             if (engineChanged) probeEngine()
         }
         catch (e: Exception) { message(e.message ?: "Check your settings.") }
+    }
+
+    override fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean) {
+        val normalized = style.normalized()
+        mutableState.update { current ->
+            current.copy(settings = current.settings.copy(subtitles = normalized))
+        }
+        if (persist) {
+            subtitleSaveJob?.cancel()
+            subtitleSaveJob = viewModelScope.launch(Dispatchers.IO) {
+                runCatching { settingsStore.saveSubtitles(normalized) }
+            }
+        }
     }
 
     override fun probeEngine() {
@@ -2285,6 +2317,7 @@ class CinepairViewModel(application: Application) : AndroidViewModel(application
         room.close()
         streamProxy.close()
         engineStatusJob?.cancel()
+        subtitleSaveJob?.cancel()
         engine?.close()
         updater.close()
         RoomService.stop(app)
