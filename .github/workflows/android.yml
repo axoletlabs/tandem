@@ -29,7 +29,9 @@ jobs:
       TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
     steps:
       - name: Restore the signing key
-        run: printf '%s' "$TANDEM_KEYSTORE_BASE64" | base64 -d > "$TANDEM_KEYSTORE_PATH"
+        run: |
+          mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
+          printf '%s' "$TANDEM_KEYSTORE_BASE64" | base64 -d > "$TANDEM_KEYSTORE_PATH"
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
