@@ -1,3 +1,7 @@
+Tandem 0.1.10
+
+- A new launcher icon: two play marks, interlocked - a tandem of two. It ships as a full adaptive icon with a themed-icon layer, and the playback notification carries the mark's silhouette.
+
 Tandem 0.1.9
 
 - The app is Tandem now: one name for two people watching together. The package is com.axolet.tandem and links live on tandem.axolet.com. A package change installs as a new app, so grab this build once from tandem.axolet.com and remove the old icon; the Stremio sign-in and settings start fresh, and links shared under the old cinepair addresses still open.

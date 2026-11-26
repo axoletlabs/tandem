@@ -70,7 +70,7 @@ class RoomService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tandem_notification)
+            .setSmallIcon(R.drawable.tandem_notification)
             .setContentTitle("Room open")
             .setContentText("Guests can still join Tandem while the app is in the background.")
             .setContentIntent(open)

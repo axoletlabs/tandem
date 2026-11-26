@@ -18,7 +18,8 @@
     <application
         android:name=".TandemApplication"
         android:allowBackup="false"
-        android:icon="@drawable/ic_tandem"
+        android:icon="@mipmap/tandem"
+        android:roundIcon="@mipmap/tandem"
         android:label="Tandem"
         android:supportsRtl="false"
         android:theme="@style/Theme.Tandem"
