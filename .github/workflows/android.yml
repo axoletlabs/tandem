@@ -20,9 +20,11 @@ jobs:
       # The repository key is the only release key: CI and local builds must sign with it or
       # in-app updates stop installing. See signing/README.md.
       TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
-      TANDEM_KEYSTORE_PASSWORD: tandem-release
-      TANDEM_KEY_ALIAS: tandem
-      TANDEM_KEY_PASSWORD: tandem-release
+      # Values are the signing key's baked-in internals - they keep the old cinepair
+      # spelling because the keystore stores them literally and cannot be renamed.
+      TANDEM_KEYSTORE_PASSWORD: [REMOVED]
+      TANDEM_KEY_ALIAS: cinepair
+      TANDEM_KEY_PASSWORD: [REMOVED]
       # SHA-256 of that certificate; publishing with any other key would break updates.
       TANDEM_CERT_SHA256: 32208ff0dde43f7c56b1f58dc69210767719be96f09d93a83e8f81b06d439780
     steps:
