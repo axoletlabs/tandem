@@ -1,3 +1,7 @@
+Cinepair 0.1.8
+
+- A new mark: one eye, two pupils. Two of you, watching one film - that is the whole app in a single shape. Drawn fresh for the launcher at every size, adaptive and themed-icon ready as before.
+
 Cinepair 0.1.7
 
 - Rounded subtitle backgrounds now look unmistakably rounded, with a slightly lighter dusk foreground in the live preview so dark background pills read clearly right away.

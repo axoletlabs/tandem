@@ -1,8 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Cinepair mark: two play buttons, one pair. Black tile, #0A84FF + white. -->
+  <!-- Cinepair mark: one eye, two pupils. Two people, one film. Black tile, white lens, #0A84FF dots. -->
   <rect width="512" height="512" rx="118" fill="#000000"/>
-  <g stroke-linejoin="round" stroke-linecap="round" stroke-width="20">
-    <path d="M108 182 L108 330 L234 256 Z" fill="#0A84FF" stroke="#0A84FF"/>
-    <path d="M278 182 L278 330 L404 256 Z" fill="#FFFFFF" stroke="#FFFFFF"/>
-  </g>
+  <path d="M 86 256 Q 256 136 426 256 Q 256 376 86 256 Z" fill="#FFFFFF"/>
+  <circle cx="204" cy="256" r="21" fill="#0A84FF"/><circle cx="308" cy="256" r="21" fill="#0A84FF"/>
 </svg>
