@@ -242,9 +242,9 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to Color(0xFF9AA7B8),
-                        0.48f to Color(0xFF566376),
-                        0.72f to Color(0xFF232730),
-                        1f to Color(0xFF0D0E12),
+                        0.48f to Color(0xFF5D6A7D),
+                        0.72f to Color(0xFF343B47),
+                        1f to Color(0xFF232831),
                     ),
                 )
                 val hill = Path().apply {
@@ -258,7 +258,7 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                     lineTo(0f, size.height)
                     close()
                 }
-                drawPath(hill, color = Color(0xFF14161B))
+                drawPath(hill, color = Color(0xFF2A303B))
                 drawCircle(
                     color = Color(0x33FFFFFF),
                     radius = size.minDimension * 0.16f,

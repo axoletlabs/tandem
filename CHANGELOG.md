@@ -1,3 +1,8 @@
+Cinepair 0.1.7
+
+- Rounded subtitle backgrounds now look unmistakably rounded, with a slightly lighter dusk foreground in the live preview so dark background pills read clearly right away.
+- Modal sheets stay clear of the status bar with breathing room above the handle, instead of rising underneath the clock and battery icons.
+
 Cinepair 0.1.6
 
 - New app icon: one pair of play buttons, Cinepair blue and white on black. It follows the adaptive icon shape on every launcher, fills the themed-icon mode, and the playback notification now carries a proper silhouette instead of the old square tile.

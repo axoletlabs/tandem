@@ -26,15 +26,19 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -81,6 +85,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -945,10 +950,28 @@ fun WpSheet(
     modal: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val density = LocalDensity.current
+    val containerHeightPx = LocalWindowInfo.current.containerSize.height
+    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val windowHeightDp = if (containerHeightPx > 0) {
+        with(density) { containerHeightPx.toDp() }
+    } else {
+        LocalConfiguration.current.screenHeightDp.dp + safeTop + navBottom
+    }
     if (!modal) {
-        InlineSheet(onDismiss = onDismiss, dismissible = dismissible, modifier = modifier, content = content)
+        InlineSheet(
+            onDismiss = onDismiss,
+            dismissible = dismissible,
+            windowHeightDp = windowHeightDp,
+            safeTop = safeTop,
+            modifier = modifier,
+            content = content,
+        )
         return
     }
+    // Keep modal sheets cleanly below the status bar with iOS-like breathing room above the handle.
+    val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(240.dp)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { value ->
@@ -965,7 +988,9 @@ fun WpSheet(
         contentColor = Wp.Label,
         dragHandle = { SheetHandle() },
         content = {
-            CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
+            Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)) {
+                CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
+            }
         },
     )
 }
@@ -975,11 +1000,15 @@ fun WpSheet(
 private fun InlineSheet(
     onDismiss: () -> Unit,
     dismissible: Boolean,
+    windowHeightDp: Dp,
+    safeTop: Dp,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val density = LocalDensity.current
-    val maxHeight = with(density) { LocalConfiguration.current.screenHeightDp.dp * 0.92f }
+    val maxHeight = minOf(
+        windowHeightDp * 0.92f,
+        (windowHeightDp - safeTop - 16.dp).coerceAtLeast(240.dp),
+    )
     Box(Modifier.fillMaxSize().zIndex(2f)) {
         Box(
             Modifier

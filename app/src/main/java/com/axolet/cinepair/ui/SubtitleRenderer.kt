@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -167,9 +168,9 @@ fun SubtitleOverlay(
         val strokeWidthPx = (fontSizePx * 0.14f).coerceAtLeast(1.5f)
         val outlinePadH = with(density) { (strokeWidthPx * 0.55f).toDp() }
         val outlinePadV = with(density) { (strokeWidthPx * 0.35f).toDp() }
-        val bgPadH = with(density) { (fontSizePx * 0.55f).toDp() }
-        val bgPadV = with(density) { (fontSizePx * 0.24f).toDp() }
-        val bgCorner = with(density) { (fontSizePx * 0.34f).toDp() }
+        val bgPadH = with(density) { (fontSizePx * 0.72f).toDp() }
+        val bgPadV = with(density) { (fontSizePx * 0.30f).toDp() }
+        val bgCorner = with(density) { (fontSizePx * 0.78f).toDp() }
         val cueSpacing = with(density) { (fontSizePx * 0.22f).toDp() }
         val sideMargin = maxWidth * 0.05f
         val edgeMargin = maxHeight * clean.marginFraction
@@ -343,7 +344,7 @@ private fun SubtitleCueBlock(
             ) {
                 Box(
                     Modifier
-                        .clip(ContinuousCornerShape(bgCorner))
+                        .clip(RoundedCornerShape(bgCorner))
                         .background(bgColor)
                         .padding(horizontal = bgPadH, vertical = bgPadV),
                 ) {
