@@ -1,6 +1,7 @@
 Cinepair 0.1.6
 
 - New app icon: one pair of play buttons, Cinepair blue and white on black. It follows the adaptive icon shape on every launcher, fills the themed-icon mode, and the playback notification now carries a proper silhouette instead of the old square tile.
+- Subtitles are yours to style now: size, font, weight, color, opacity, edge, background and placement, with four one-tap presets and a live preview that renders exactly like the player does. Find them in Settings under Subtitles, or in the player's audio and subtitles sheet.
 
 Cinepair 0.1.5
 
