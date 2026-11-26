@@ -1,3 +1,7 @@
+Cinepair 0.1.4
+
+- A film plays while you are on a call. Playback no longer waits for audio focus, so a call that holds the phone's audio can no longer leave the player muted and stuck; the film starts and keeps running, and the call mixes over it.
+
 Cinepair 0.1.3
 
 - The host's request banner is a card now: the guest's name and their ask sit on separate lines, Not now and Play or Pause are real buttons, and the card drops in from the top and flicks away upward.
