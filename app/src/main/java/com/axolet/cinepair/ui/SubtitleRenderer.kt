@@ -128,6 +128,7 @@ private fun alignmentFor(cue: Cue, style: SubtitleStyle): Pair<Alignment.Horizon
             Layout.Alignment.ALIGN_NORMAL -> Alignment.Start to TextAlign.Start
             Layout.Alignment.ALIGN_OPPOSITE -> Alignment.End to TextAlign.End
             Layout.Alignment.ALIGN_CENTER -> Alignment.CenterHorizontally to TextAlign.Center
+            else -> alignmentFor(cue, style.copy(overrideEmbedded = true))
         }
     }
     return when (style.align) {
