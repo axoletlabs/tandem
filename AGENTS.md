@@ -1,8 +1,8 @@
-# Cinepair native
+# Tandem native
 
 This is the native Android successor to the parked web fork. Kotlin, Jetpack Compose, Media3. Do not change `/root/watchparty` or `/root/projects/watchparty-web`.
 
-- Package namespace `com.axolet.cinepair`, application ID `com.axolet.cinepair` (replaces `com.imluckii.cinepair`; Android installs the new package fresh, old installs do not update in place).
+- Package namespace `com.axolet.tandem`, application ID `com.axolet.tandem` (replaces `com.axolet.cinepair` and the older `com.imluckii.cinepair`; a package change always installs fresh, old installs do not update in place).
 - Cupertino dark inset-grouped design: Inter, black background, graphite rounded inset groups, hairline separators, blue accent, sheet modals, minimal chrome. No gradients/glows, no default Material visual language.
 - Built-in Cinemeta and Torrentio use the Stremio manifest protocol; no Library/Addons management in v1.
 - Stremio local engine default; bundled libtorrent4j standalone as an explicit option. Avoid silent remote-engine fallback.

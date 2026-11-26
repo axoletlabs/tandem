@@ -15,14 +15,14 @@ val releaseVersionCode = releaseProperties.getProperty("versionCode").trim().toI
 val releaseVersionName = releaseProperties.getProperty("versionName").trim()
 
 android {
-    namespace = "com.axolet.cinepair"
+    namespace = "com.axolet.tandem"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.axolet.cinepair"
+        applicationId = "com.axolet.tandem"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("cinepairVersionCode").orNull?.toInt() ?: releaseVersionCode
-        versionName = providers.gradleProperty("cinepairVersionName").orNull ?: releaseVersionName
+        versionCode = providers.gradleProperty("tandemVersionCode").orNull?.toInt() ?: releaseVersionCode
+        versionName = providers.gradleProperty("tandemVersionName").orNull ?: releaseVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -46,12 +46,14 @@ android {
         // a secret: it only keeps the key from being mistaken for an unencrypted blob.
         create("release") {
             storeFile = rootProject.file(
-                System.getenv("CINEPAIR_KEYSTORE_PATH") ?: "signing/[REMOVED].keystore",
+                // The signing key keeps its historical internal alias and password ("cinepair");
+                // only the file moved. Changing either would need a keystore rewrite for no gain.
+                System.getenv("TANDEM_KEYSTORE_PATH") ?: "signing/tandem-release.keystore",
             )
-            storePassword = System.getenv("CINEPAIR_KEYSTORE_PASSWORD") ?: "[REMOVED]"
-            keyAlias = System.getenv("CINEPAIR_KEY_ALIAS") ?: "cinepair"
-            keyPassword = System.getenv("CINEPAIR_KEY_PASSWORD")
-                ?: System.getenv("CINEPAIR_KEYSTORE_PASSWORD")
+            storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: "[REMOVED]"
+            keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "cinepair"
+            keyPassword = System.getenv("TANDEM_KEY_PASSWORD")
+                ?: System.getenv("TANDEM_KEYSTORE_PASSWORD")
                 ?: "[REMOVED]"
         }
     }

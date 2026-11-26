@@ -1,6 +1,6 @@
 # Shared implementation contracts
 
-All source package paths start `app/src/main/java/com/axolet/cinepair/`.
+All source package paths start `app/src/main/java/com/axolet/tandem/`.
 
 ## Data (backend delegate)
 
@@ -30,10 +30,10 @@ Implement models and `WatchRoom(client: OkHttpClient, scope: CoroutineScope)`. P
 `MovieRequest(imdbId, title, poster:String?=null, query:String?=null)`.
 `RequestResult(rid:String?=null, ok:Boolean, kind:String, message:String?=null, reason:String?=null)`.
 `PlaybackSnapshot(infoHash:String="", fileIdx:Int=0, title:String="", poster:String?=null, playing:Boolean=false, position:Double=0.0, at:Long=0, end:Boolean=false, streamUrl:String?=null)`.
-`JoinTarget(code:String, host:String?=null, port:Int=8987)` + `JoinLinks.parse(raw:String):JoinTarget?`, `JoinLinks.encode(target):String`. Plain 6-char code = relay. Local exact URI `cinepair://ip:8987/CODE`. Relay QR `cinepair://join/CODE`. `LanAddress.find():String?` native helper.
+`JoinTarget(code:String, host:String?=null, port:Int=8987)` + `JoinLinks.parse(raw:String):JoinTarget?`, `JoinLinks.encode(target):String`. Plain 6-char code = relay. Local exact URI `tandem://ip:8987/CODE`. Relay QR `tandem://join/CODE`. `LanAddress.find():String?` native helper.
 
 Protocol must interoperate with `/root/watchparty/src/lib/roomEngine.ts`, `useWatchRoom.ts`, `transport.ts`, `joinLink.ts` and `backend/server.mjs`. Use TCP newline framing for LAN, OkHttp WS for relay. Independent pure coordinator and meaningful JVM tests. Parent owns Gradle/Manifest; list requirements if needed. No UI owned here.
 
 ## UI (visual delegate)
 
-Own only `ui/` files. Parent will implement `CinepairModel` and immutable `UiState` in `ui/AppContract.kt` shortly; use those for all data/actions. Entry composable `CinepairApp(model: CinepairModel)`. Root owns Activity, VM/state/player integration. UI may use Media3's PlayerView via AndroidView as a thin native video surface, with Cupertino Compose custom controls. Parent handles player setup/lifecycle and sync. GLM will be given model contract before dependent implementation.
+Own only `ui/` files. Parent will implement `TandemModel` and immutable `UiState` in `ui/AppContract.kt` shortly; use those for all data/actions. Entry composable `TandemApp(model: TandemModel)`. Root owns Activity, VM/state/player integration. UI may use Media3's PlayerView via AndroidView as a thin native video surface, with Cupertino Compose custom controls. Parent handles player setup/lifecycle and sync. GLM will be given model contract before dependent implementation.

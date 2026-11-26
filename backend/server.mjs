@@ -331,4 +331,4 @@ wss.on('connection', (ws) => {
   });
 });
 
-httpServer.listen(PORT, '127.0.0.1', () => console.log(`cinepair sync on 127.0.0.1:${PORT}`));
+httpServer.listen(PORT, '127.0.0.1', () => console.log(`tandem sync on 127.0.0.1:${PORT}`));

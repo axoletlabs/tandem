@@ -1,15 +1,15 @@
-# Cinepair Native
+# Tandem
 
-Native Android watch-together app: Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
+Tandem: a native Android watch-together app. Kotlin, Jetpack Compose, Media3, and a Cupertino-dark inset-grouped interface. This repository is separate from the parked `watchparty-web` fork and the earlier Expo app.
 
-Application ID: `com.axolet.cinepair`. The earlier `com.imluckii.cinepair` package is retired: the identity change installs as a new app, so install this build once from the site and remove the old icon. Android 8.0 or later. The release ships ARM64 and ARMv7 splits; each carries the native torrent engine it needs.
+Application ID: `com.axolet.tandem`. The earlier `com.imluckii.cinepair` package is retired: the identity change installs as a new app, so install this build once from the site and remove the old icon. Android 8.0 or later. The release ships ARM64 and ARMv7 splits; each carries the native torrent engine it needs.
 
 ## Install
 
 The signed rolling build is published at:
 
-- https://cinepair.axolet.com/apk/cinepair.apk (the previous host, https://stremio.imlucky.me/apk/cinepair.apk, keeps serving)
-- Private GitHub release: https://github.com/imluckii/cinepair/releases/tag/android-latest
+- https://tandem.axolet.com/apk/tandem.apk (links from the previous cinepair addresses keep working)
+- Private GitHub release: https://github.com/axoletlabs/tandem/releases/tag/android-latest
 
 ## Watching
 
@@ -33,7 +33,7 @@ Media3 provides native video playback, audio focus, seeking and available audio/
 
 ### Streaming engines
 
-**Stremio is the default.** Install Stremio Android and open it once so its local engine starts at `http://127.0.0.1:11470`. Cinepair probes it and uses its range-capable HTTP torrent streams. Settings includes an Open Stremio action and lets you configure the engine address.
+**Stremio is the default.** Install Stremio Android and open it once so its local engine starts at `http://127.0.0.1:11470`. Tandem probes it and uses its range-capable HTTP torrent streams. Settings includes an Open Stremio action and lets you configure the engine address.
 
 **Built-in engine** is the standalone option in Settings. It bundles libtorrent4j rather than requiring Stremio to be installed. A native libtorrent session fetches metadata and torrent pieces, selects the requested video file, prioritizes the read window and serves verified bytes over HTTP ranges. Seeking raises the priority of the new window. Swarm availability, connection speed and the phone's codec support still determine whether a given source works. See [engine design](docs/ENGINE.md).
 
@@ -41,36 +41,36 @@ There is no automatic remote streaming server fallback. The engine and room rela
 
 ### Watch rooms
 
-Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only Cinepair. Rooms host over the relay by default, so a six-character code works from any network.
+Choose Together → Create room, or open the room sheet during playback. The host shares a QR or room link. Guests need only Tandem. Rooms host over the relay by default, so a six-character code works from any network.
 
-- **Over the internet**: the WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `https://cinepair.axolet.com/j/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
-- **On this Wi-Fi** (opt-in in Settings): the host phone runs the room coordinator on TCP 8987. Guests scan `cinepair://<host-ip>:8987/<CODE>`, and the room is labeled “Same Wi-Fi only”. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
+- **Over the internet**: the WebSocket relay at `wss://stremio.imlucky.me/sync` coordinates the room. Guests use the six-character code or `https://tandem.axolet.com/j/<CODE>`. Each guest fetches the same torrent using its own engine. A guest without Stremio uses the bundled engine. The relay carries room messages, not video.
+- **On this Wi-Fi** (opt-in in Settings): the host phone runs the room coordinator on TCP 8987. Guests scan `tandem://<host-ip>:8987/<CODE>`, and the room is labeled “Same Wi-Fi only”. A range-aware video proxy on 11473 shares only the selected video, including when Stremio's engine listens only on loopback. Phones must be on a network that allows peer connections.
 
 The host's state is broadcast every two seconds and immediately after playback controls. Guests follow play/pause and seek when the clock differs by more than two seconds. Source changes propagate to guests. The room includes a roster, kick controls and a request tray for play, pause and film changes. Closing the host ends the room. See [sync protocol](docs/SYNC.md); the relay source is preserved in `backend/server.mjs`.
 
 ## Full-app updates
 
-This Kotlin app updates by installing a complete signed APK. It checks `https://cinepair.axolet.com/apk/latest.json` on startup and when Settings is refreshed, falling back to the previous host. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
+This Kotlin app updates by installing a complete signed APK. It checks `https://tandem.axolet.com/apk/latest.json` on startup and when Settings is refreshed, falling back to the previous host. A newer `versionCode` displays a dismissible update card with the changelog. The Update button downloads with progress, verifies SHA-256, checks the APK's package/version/signing certificate, and opens Android's installer.
 
-The first installation attempt may open Android's “Allow from this source” permission for Cinepair. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
+The first installation attempt may open Android's “Allow from this source” permission for Tandem. After granting it, return to the app to continue. Android still asks before installing. Downloads with a wrong hash or signing key are discarded or rejected.
 
 The manifest has this format:
 
 ```json
 {
-  "versionCode": 14,
-  "versionName": "0.1.5",
-  "url": "https://cinepair.axolet.com/apk/cinepair-14.apk",
+  "versionCode": 18,
+  "versionName": "0.1.9",
+  "url": "https://tandem.axolet.com/apk/tandem-18.apk",
   "sha256": "64 lowercase hexadecimal characters",
   "changelog": "Release notes",
-  "urlArmv7": "https://cinepair.axolet.com/apk/cinepair-14-armv7.apk",
+  "urlArmv7": "https://tandem.axolet.com/apk/tandem-18-armv7.apk",
   "sha256Armv7": "64 lowercase hexadecimal characters"
 }
 ```
 
 The arm64 split is the primary `url`; `urlArmv7` is used on 32-bit ARM phones when present.
 
-The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `cinepair.apk` and the private rolling GitHub release. The server needs no third-party updater service.
+The CI publisher uploads the immutable versioned APK before atomically replacing `latest.json`. This prevents a manifest from naming a file that is still uploading. CI also updates `tandem.apk` and the private rolling GitHub release. The server needs no third-party updater service.
 
 ## Build and validation
 
@@ -89,9 +89,9 @@ The two-device playback check is opt-in; [QA_PARTY.md](docs/QA_PARTY.md) documen
 
 Every push runs `.github/workflows/android.yml`: lint, unit tests and signed release assembly. Artifacts contain the APK, manifest and reports. Main-branch builds also publish the rolling release and delivery endpoint. The version code comes only from `version.properties` and increases by exactly one per published release.
 
-[`signing/[REMOVED].keystore`](signing/README.md) signs **every** build — local debug, local release and CI — so a downloaded APK can always replace the installed app. CI verifies the APK certificate against the committed fingerprint and fails if it differs. The password is not a secret; the key itself must be preserved, because losing it forces every user to reinstall. Publication still uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
+[`signing/tandem-release.keystore`](signing/README.md) signs **every** build — local debug, local release and CI — so a downloaded APK can always replace the installed app. CI verifies the APK certificate against the committed fingerprint and fails if it differs. The password is not a secret; the key itself must be preserved, because losing it forces every user to reinstall. Publication still uses a dedicated SSH key restricted to `scripts/publish-native-update.py`.
 
-Local builds can override the key with `CINEPAIR_KEYSTORE_PATH`, `CINEPAIR_KEYSTORE_PASSWORD`, `CINEPAIR_KEY_ALIAS` and `CINEPAIR_KEY_PASSWORD`. Do not point CI at a different key: updates would stop installing.
+Local builds can override the key with `TANDEM_KEYSTORE_PATH`, `TANDEM_KEYSTORE_PASSWORD`, `TANDEM_KEY_ALIAS` and `TANDEM_KEY_PASSWORD`. Do not point CI at a different key: updates would stop installing.
 
 ## v1 boundaries
 

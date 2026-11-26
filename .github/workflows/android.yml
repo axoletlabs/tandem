@@ -1,4 +1,4 @@
-name: Cinepair Android APK
+name: Tandem Android APK
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: cinepair-android-${{ github.ref }}
+  group: tandem-android-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -19,12 +19,12 @@ jobs:
     env:
       # The repository key is the only release key: CI and local builds must sign with it or
       # in-app updates stop installing. See signing/README.md.
-      CINEPAIR_KEYSTORE_PATH: signing/[REMOVED].keystore
-      CINEPAIR_KEYSTORE_PASSWORD: [REMOVED]
-      CINEPAIR_KEY_ALIAS: cinepair
-      CINEPAIR_KEY_PASSWORD: [REMOVED]
+      TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
+      TANDEM_KEYSTORE_PASSWORD: tandem-release
+      TANDEM_KEY_ALIAS: tandem
+      TANDEM_KEY_PASSWORD: tandem-release
       # SHA-256 of that certificate; publishing with any other key would break updates.
-      CINEPAIR_CERT_SHA256: 32208ff0dde43f7c56b1f58dc69210767719be96f09d93a83e8f81b06d439780
+      TANDEM_CERT_SHA256: 32208ff0dde43f7c56b1f58dc69210767719be96f09d93a83e8f81b06d439780
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -52,8 +52,8 @@ jobs:
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           ./gradlew lintRelease testReleaseUnitTest assembleRelease --no-daemon --stacktrace \
-            -PcinepairVersionCode="$VERSION_CODE" \
-            -PcinepairVersionName="$VERSION_NAME"
+            -PtandemVersionCode="$VERSION_CODE" \
+            -PtandemVersionName="$VERSION_NAME"
       - name: Verify the signing key
         run: |
           APKSIGNER="$(command -v apksigner || true)"
@@ -68,8 +68,8 @@ jobs:
             DIGEST="$(grep -i 'certificate SHA-256 digest' /tmp/certs.txt | head -1 | awk '{print $NF}' \
               | tr -d ':' | tr '[:upper:]' '[:lower:]')"
             echo "$APK digest: $DIGEST"
-            if [ "$DIGEST" != "$CINEPAIR_CERT_SHA256" ]; then
-              echo "$APK signed by '$DIGEST', expected $CINEPAIR_CERT_SHA256" >&2
+            if [ "$DIGEST" != "$TANDEM_CERT_SHA256" ]; then
+              echo "$APK signed by '$DIGEST', expected $TANDEM_CERT_SHA256" >&2
               exit 1
             fi
           done
@@ -79,27 +79,24 @@ jobs:
           OUT=app/build/outputs/apk/release
           # The manifest's primary URL stays the plain name (arm64); the 32-bit split rides
           # alongside it so a phone that cannot run arm64 still updates.
-          cp "$OUT/app-arm64-v8a-release.apk" out/cinepair.apk
-          cp "$OUT/app-armeabi-v7a-release.apk" out/cinepair-armv7.apk
-          # Move the download host with the domain: use cinepair.axolet.com once it actually
-          # serves the updater, so this release can never hand phones a URL that does not answer.
-          APK_BASE="https://cinepair.axolet.com/apk"
-          if ! curl -fsS --max-time 8 "$APK_BASE/latest.json" >/dev/null 2>&1; then
-            APK_BASE="https://stremio.imlucky.me/apk"
-          fi
+          cp "$OUT/app-arm64-v8a-release.apk" out/tandem.apk
+          cp "$OUT/app-armeabi-v7a-release.apk" out/tandem-armv7.apk
+          # The Tandem line has exactly one home; no legacy fallback, because the previous
+          # mirror serves the old package's manifest and would point this release nowhere.
+          APK_BASE="https://tandem.axolet.com/apk"
           echo "apk base: $APK_BASE"
-          python3 scripts/create-update-manifest.py out/cinepair.apk \
-            --alt-apk out/cinepair-armv7.apk \
+          python3 scripts/create-update-manifest.py out/tandem.apk \
+            --alt-apk out/tandem-armv7.apk \
             --base-url "$APK_BASE" \
             --version-code "$VERSION_CODE" \
             --version-name "$VERSION_NAME" \
             --changelog CHANGELOG.md --output out/latest.json
       - uses: actions/upload-artifact@v4
         with:
-          name: cinepair-apk
+          name: tandem-apk
           path: |
-            out/cinepair.apk
-            out/cinepair-armv7.apk
+            out/tandem.apk
+            out/tandem-armv7.apk
             out/latest.json
             app/build/reports/
           if-no-files-found: error
@@ -109,9 +106,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view android-latest >/dev/null 2>&1; then
-            gh release create android-latest --title 'Cinepair Android' --notes-file CHANGELOG.md --prerelease
+            gh release create android-latest --title 'Tandem Android' --notes-file CHANGELOG.md --prerelease
           fi
-          gh release upload android-latest out/cinepair.apk out/cinepair-armv7.apk out/latest.json --clobber
+          gh release upload android-latest out/tandem.apk out/tandem-armv7.apk out/latest.json --clobber
           gh release edit android-latest --notes-file CHANGELOG.md
       - name: Publish APK and manifest to the updater endpoint
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -122,11 +119,11 @@ jobs:
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/cinepair_deploy
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/tandem_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/cinepair_deploy ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/tandem_deploy ~/.ssh/known_hosts
           # The receiver on the delivery server validates names, checksums and the versionCode
           # line; its source of truth is scripts/publish-native-update.py and it is redeployed
           # together with this workflow.
-          tar -C out -cf out/publish.tar cinepair.apk cinepair-armv7.apk latest.json
-          ssh -i ~/.ssh/cinepair_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" publish < out/publish.tar
+          tar -C out -cf out/publish.tar tandem.apk tandem-armv7.apk latest.json
+          ssh -i ~/.ssh/tandem_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" publish < out/publish.tar

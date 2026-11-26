@@ -28,7 +28,7 @@ The sandbox's optimized, production-signed build also rendered real posters acro
 
 ```sh
 ./gradlew connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.cinepair.PosterImagesTest,com.axolet.cinepair.NativePosterTest
+  -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.tandem.PosterImagesTest,com.axolet.tandem.NativePosterTest
 ```
 
 The rail captures are written to the app's external files `screenshots/` directory as `posters-<rail-key>.png`, plus `posters-scroll-return.png`. After the GLM 5.3 Flash max vision pass and final visual changes, both Android tests passed again in 20.472 seconds. Returning from the final rail recorded 16 memory-cache hits and zero network fetches. Debug/release lint, compilation and all 102 JVM tests passed in boxd.

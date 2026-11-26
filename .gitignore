@@ -10,7 +10,7 @@ out/
 *.aab
 *.keystore
 *.jks
-!signing/[REMOVED].keystore
+!signing/tandem-release.keystore
 .DS_Store
 __pycache__/
 *.pyc

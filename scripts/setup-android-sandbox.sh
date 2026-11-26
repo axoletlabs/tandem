@@ -3,8 +3,8 @@ set -euo pipefail
 sdk_root="${ANDROID_HOME:-$HOME/android-sdk}"
 mkdir -p "$sdk_root/cmdline-tools"
 if [ ! -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]; then
-  curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o /tmp/cinepair-cmdline.zip
-  unzip -q /tmp/cinepair-cmdline.zip -d "$sdk_root/cmdline-tools"
+  curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o /tmp/tandem-cmdline.zip
+  unzip -q /tmp/tandem-cmdline.zip -d "$sdk_root/cmdline-tools"
   mv "$sdk_root/cmdline-tools/cmdline-tools" "$sdk_root/cmdline-tools/latest"
 fi
 export ANDROID_HOME="$sdk_root"
@@ -14,5 +14,5 @@ yes | "$sdkmanager" --licenses >/dev/null || true
 "$sdkmanager" --install 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
 if [ "${1:-}" = "--emulator" ]; then
   "$sdkmanager" --install 'emulator' 'system-images;android-35;google_apis;x86_64'
-  echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --force --name cinepair --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+  echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --force --name tandem --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
 fi

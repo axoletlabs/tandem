@@ -24,7 +24,7 @@ Never run both methods on one emulator.
   and is not installed on the guest).
 - Host: a local TCP room on port 8987 reaches `LIVE`, logs its six-character code, and sees the
   guest's real roster row.
-- Guest: joins through `cinepair://<hostAddress>:8987/<CODE>`, opens the host's video proxy,
+- Guest: joins through `tandem://<hostAddress>:8987/<CODE>`, opens the host's video proxy,
   renders video, observes the host pause, then lands on the host's 90 s seek/resume with its
   **own Media3 clock** within 2.5 s of the host.
 - Guest asks the host to pause; the host accepts (`req-result ok`), pauses and the guest follows
@@ -41,7 +41,7 @@ Never run both methods on one emulator.
 ## Install and forward
 
 ```sh
-APP=com.axolet.cinepair
+APP=com.axolet.tandem
 APK=app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5554 install -r "$APK"
 adb -s emulator-5556 install -r "$APK"
@@ -60,7 +60,7 @@ joined (`10.0.2.2`) and keeps port 11473, so the forwarded proxy is used.
 
 ```sh
 adb -s emulator-5554 shell am instrument -w -r \
-  -e class 'com.axolet.cinepair.NativePartyPlaybackTest#host' \
+  -e class 'com.axolet.tandem.NativePartyPlaybackTest#host' \
   -e partyActor host \
   "$APP.test/androidx.test.runner.AndroidJUnitRunner"
 ```
@@ -71,7 +71,7 @@ shell) and poll the log. The host takes a while to fetch metadata and start the 
 code:
 
 ```sh
-adb -s emulator-5554 logcat -d -s CinepairPartyTest | grep 'PARTY_CODE='
+adb -s emulator-5554 logcat -d -s TandemPartyTest | grep 'PARTY_CODE='
 # PARTY_CODE=K7M2QP
 # PARTY_ROOM hostAddress=10.0.2.15 port=8987 local=true
 ```
@@ -83,7 +83,7 @@ adb -s emulator-5554 logcat -d -s CinepairPartyTest | grep 'PARTY_CODE='
 
 ```sh
 adb -s emulator-5556 shell am instrument -w -r \
-  -e class 'com.axolet.cinepair.NativePartyPlaybackTest#guest' \
+  -e class 'com.axolet.tandem.NativePartyPlaybackTest#guest' \
   -e partyActor guest \
   -e roomCode K7M2QP \
   -e hostAddress 10.0.2.2 \
@@ -92,9 +92,9 @@ adb -s emulator-5556 shell am instrument -w -r \
 ```
 
 `roomCode` is required. `hostAddress` defaults to `10.0.2.2`; `roomPort` defaults to `8987`.
-`-e joinUrl cinepair://10.0.2.2:8987/K7M2QP` overrides the whole URI if ever needed.
+`-e joinUrl tandem://10.0.2.2:8987/K7M2QP` overrides the whole URI if ever needed.
 
-## Expected log phases (tag `CinepairPartyTest`)
+## Expected log phases (tag `TandemPartyTest`)
 
 Host:
 
@@ -113,7 +113,7 @@ PARTY_HOST_LEFT totalMs=...
 Guest:
 
 ```
-PARTY_GUEST_JOIN code=K7M2QP url=cinepair://10.0.2.2:8987/K7M2QP
+PARTY_GUEST_JOIN code=K7M2QP url=tandem://10.0.2.2:8987/K7M2QP
 PARTY_GUEST_LIVE ...
 PARTY_GUEST_PREPARED ...
 PARTY_GUEST_PAUSED hostPositionMs=...
@@ -135,8 +135,8 @@ guest is certainly playing.
 Collect both sides for the QA report:
 
 ```sh
-adb -s emulator-5554 logcat -d -s CinepairPartyTest > host-party.log
-adb -s emulator-5556 logcat -d -s CinepairPartyTest > guest-party.log
+adb -s emulator-5554 logcat -d -s TandemPartyTest > host-party.log
+adb -s emulator-5556 logcat -d -s TandemPartyTest > guest-party.log
 ```
 
 ## Timings and tolerances
@@ -162,7 +162,7 @@ Written by `UiAutomation` to the app's external files directory, under `screensh
 | `party-guest-ended.png` | guest | host ended, guest paused with the ended sheet |
 
 ```sh
-D=/sdcard/Android/data/com.axolet.cinepair/files/screenshots
+D=/sdcard/Android/data/com.axolet.tandem/files/screenshots
 adb -s emulator-5554 pull "$D/party-host-roster.png" docs/screenshots/
 adb -s emulator-5554 pull "$D/party-host-paused.png" docs/screenshots/
 adb -s emulator-5556 pull "$D/party-guest-player.png" docs/screenshots/
@@ -182,7 +182,7 @@ run.
   installed APK predates the LAN URL alias rewrite (the guest would be dialling the host's
   `10.0.2.15` address).
 - **Host never logs `PARTY_CODE`** — the room could not bind 8987 (another run is still alive),
-  or the Torrentio source never became playable. Check `CinepairSmoke`/engine lines and the
+  or the Torrentio source never became playable. Check `TandemSmoke`/engine lines and the
   host test failure message.
 - **Guest logs `PARTY_GUEST_PAUSE_CLOCK ... checked=false`** — the guest was still opening the
   stream during the 4 s pause. It still has to pass the resume and accepted-pause checks; rerun

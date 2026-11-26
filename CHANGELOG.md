@@ -1,3 +1,7 @@
+Tandem 0.1.9
+
+- The app is Tandem now: one name for two people watching together. The package is com.axolet.tandem and links live on tandem.axolet.com. A package change installs as a new app, so grab this build once from tandem.axolet.com and remove the old icon; the Stremio sign-in and settings start fresh, and links shared under the old cinepair addresses still open.
+
 Cinepair 0.1.8
 
 - A new mark: one eye, two pupils. Two of you, watching one film - that is the whole app in a single shape. Drawn fresh for the launcher at every size, adaptive and themed-icon ready as before.

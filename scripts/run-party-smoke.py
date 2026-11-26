@@ -2,7 +2,7 @@
 """Run the two emulator actors, starting the guest as soon as the host emits its code.
 
 Build/install app-debug.apk and app-debug-androidTest.apk on emulator-5554 and emulator-5556
-first. Set CINEPAIR_ADB if platform-tools is not on PATH. Logs go to out/party-qa.
+first. Set TANDEM_ADB if platform-tools is not on PATH. Logs go to out/party-qa.
 """
 import os
 from pathlib import Path
@@ -12,11 +12,11 @@ import subprocess
 import threading
 import time
 
-adb = os.environ.get("CINEPAIR_ADB", "adb")
+adb = os.environ.get("TANDEM_ADB", "adb")
 output = Path("out/party-qa")
 output.mkdir(parents=True, exist_ok=True)
-component = "com.axolet.cinepair.test/androidx.test.runner.AndroidJUnitRunner"
-test = "com.axolet.cinepair.NativePartyPlaybackTest"
+component = "com.axolet.tandem.test/androidx.test.runner.AndroidJUnitRunner"
+test = "com.axolet.tandem.NativePartyPlaybackTest"
 events = queue.Queue()
 logcats = []
 actors = {}
@@ -42,7 +42,7 @@ try:
         subprocess.run([adb, "-s", "emulator-5554", "forward", f"tcp:{port}", f"tcp:{port}"], check=True)
     for role, serial in (("host", "emulator-5554"), ("guest", "emulator-5556")):
         subprocess.run([adb, "-s", serial, "logcat", "-c"], check=True)
-        process = subprocess.Popen([adb, "-s", serial, "logcat", "-v", "raw", "-s", "CinepairPartyTest"], stdout=subprocess.PIPE, text=True)
+        process = subprocess.Popen([adb, "-s", serial, "logcat", "-v", "raw", "-s", "TandemPartyTest"], stdout=subprocess.PIPE, text=True)
         logcats.append(process)
         threading.Thread(target=pump, args=(role, process), daemon=True).start()
     actor("host")
@@ -76,7 +76,7 @@ finally:
         if process.poll() is None:
             process.terminate()
             serial = "emulator-5554" if role == "host" else "emulator-5556"
-            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.axolet.cinepair"])
+            subprocess.run([adb, "-s", serial, "shell", "am", "force-stop", "com.axolet.tandem"])
     for process in logcats:
         process.terminate()
     for log in files:

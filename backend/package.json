@@ -1,9 +1,9 @@
 {
-  "name": "cinepair-sync",
+  "name": "tandem-sync",
   "private": true,
   "type": "module",
   "version": "1.0.0",
-  "description": "Room + playback-state sync server for the Cinepair app",
+  "description": "Room + playback-state sync server for the Tandem app",
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs"

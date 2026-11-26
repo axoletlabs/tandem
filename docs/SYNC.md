@@ -1,8 +1,8 @@
 # Sync (rooms)
 
-Native port of the proven Cinepair room protocol. All code lives in
-`app/src/main/java/com/axolet/cinepair/sync/`; tests live in
-`app/src/test/java/com/axolet/cinepair/sync/`. **No UI or player code is owned here.**
+Native port of the proven Tandem room protocol. All code lives in
+`app/src/main/java/com/axolet/tandem/sync/`; tests live in
+`app/src/test/java/com/axolet/tandem/sync/`. **No UI or player code is owned here.**
 
 ## Public API
 
@@ -29,8 +29,8 @@ Helpers:
 
 - `JoinLinks.parse(raw): JoinTarget?` / `JoinLinks.encode(target): String` /
   `JoinLinks.describe(target): String`
-  - LAN: `cinepair://192.168.1.20:8987/ABC123`
-  - relay QR: `cinepair://join/ABC123`
+  - LAN: `tandem://192.168.1.20:8987/ABC123`
+  - relay QR: `tandem://join/ABC123`
   - bare six-character code = relay; also accepts the proven share-text form
     `192.168.1.20:8987 ABC123`.
 - `LanAddress.find(): String?` picks the best Wi-Fi IPv4 address, skipping loopback and

@@ -16,12 +16,12 @@
         <package android:name="com.stremio.two" />
     </queries>
     <application
-        android:name=".CinepairApplication"
+        android:name=".TandemApplication"
         android:allowBackup="false"
-        android:icon="@drawable/ic_cinepair"
-        android:label="Cinepair"
+        android:icon="@drawable/ic_tandem"
+        android:label="Tandem"
         android:supportsRtl="false"
-        android:theme="@style/Theme.Cinepair"
+        android:theme="@style/Theme.Tandem"
         android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="true">
         <activity
@@ -40,11 +40,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="watchparty" />
-                <data android:scheme="cinepair" />
+                <data android:scheme="tandem" />
                 <data android:scheme="wp" />
             </intent-filter>
-            <!-- The real share link: https://cinepair.axolet.com/j/CODE. Verified with the
-                 assetlinks.json published on that domain, so a tap opens Cinepair directly.
+            <!-- The real share link: https://tandem.axolet.com/j/CODE. Verified with the
+                 assetlinks.json published on that domain, so a tap opens Tandem directly.
                  The old host stays claimed for links shared before the move. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
@@ -52,11 +52,11 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="cinepair.axolet.com"
+                    android:host="tandem.axolet.com"
                     android:pathPrefix="/j/" />
                 <data
                     android:scheme="https"
-                    android:host="cinepair.imlucky.me"
+                    android:host="tandem.imlucky.me"
                     android:pathPrefix="/j/" />
             </intent-filter>
         </activity>
@@ -68,7 +68,7 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
-        <!-- Keeps a LAN room and its TCP server alive while Cinepair is backgrounded. -->
+        <!-- Keeps a LAN room and its TCP server alive while Tandem is backgrounded. -->
         <service
             android:name=".RoomService"
             android:exported="false"

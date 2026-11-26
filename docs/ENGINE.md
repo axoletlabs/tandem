@@ -1,6 +1,6 @@
 # Torrent engines
 
-Two `TorrentEngine` implementations live in `app/src/main/java/com/axolet/cinepair/engine/`:
+Two `TorrentEngine` implementations live in `app/src/main/java/com/axolet/tandem/engine/`:
 
 | Engine | Class | Transport | Port |
 | --- | --- | --- | --- |

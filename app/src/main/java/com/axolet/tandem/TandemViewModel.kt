@@ -1,0 +1,2327 @@
+package com.axolet.tandem
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem as PlayerItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.axolet.tandem.data.AddonException
+import com.axolet.tandem.data.AddonHubEntry
+import com.axolet.tandem.data.AddonRepository
+import com.axolet.tandem.data.AddonStore
+import com.axolet.tandem.data.normalizeAddonUrl
+import com.axolet.tandem.data.AddonProtocol
+import com.axolet.tandem.data.AccountStore
+import com.axolet.tandem.data.CatalogRail
+import com.axolet.tandem.data.ContinueItem
+import com.axolet.tandem.data.Episode
+import com.axolet.tandem.data.InstalledAddon
+import com.axolet.tandem.data.LibraryStore
+import com.axolet.tandem.data.MediaItem
+import com.axolet.tandem.data.OkHttpTransport
+import com.axolet.tandem.data.SettingsStore
+import com.axolet.tandem.data.SourceRanking
+import com.axolet.tandem.data.StreamOption
+import com.axolet.tandem.data.StremioAccount
+import com.axolet.tandem.data.StremioAccountClient
+import com.axolet.tandem.data.StremioApiException
+import com.axolet.tandem.data.StremioSync
+import com.axolet.tandem.data.SubtitleOption
+import com.axolet.tandem.data.progressKey
+import com.axolet.tandem.engine.EngineMedia
+import com.axolet.tandem.engine.EngineMode
+import com.axolet.tandem.engine.EngineRequest
+import com.axolet.tandem.engine.EnginePhase
+import com.axolet.tandem.engine.EngineStatus
+import com.axolet.tandem.engine.StandaloneEngine
+import com.axolet.tandem.engine.StremioEngine
+import com.axolet.tandem.engine.TorrentEngine
+import com.axolet.tandem.sync.JoinLinks
+import com.axolet.tandem.sync.JoinTarget
+import com.axolet.tandem.sync.PlaybackSnapshot
+import com.axolet.tandem.sync.MovieRequest
+import com.axolet.tandem.sync.RoomPersistence
+import com.axolet.tandem.sync.RoomPhase
+import com.axolet.tandem.sync.RoomRole
+import com.axolet.tandem.sync.RoomSession
+import com.axolet.tandem.sync.WatchRoom
+import com.axolet.tandem.ui.AppSettings
+import com.axolet.tandem.ui.AppTab
+import com.axolet.tandem.ui.PlaybackUi
+import com.axolet.tandem.ui.PlayerProgress
+import com.axolet.tandem.ui.PlayerTrack
+import com.axolet.tandem.ui.UiState
+import com.axolet.tandem.ui.TandemModel
+import com.axolet.tandem.ui.EnginePreset
+import com.axolet.tandem.ui.SubtitleStyle
+import com.axolet.tandem.update.UpdateManager
+import com.axolet.tandem.util.LanStreamProxy
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class TandemViewModel(application: Application) : AndroidViewModel(application), TandemModel {
+    private val app = application as TandemApplication
+    private val settingsStore = SettingsStore(app)
+    private val mutableState = MutableStateFlow(UiState())
+    override val state = mutableState.asStateFlow()
+    override val player: ExoPlayer
+        get() {
+            val value = app.player()
+            attachPlayerListeners(value)
+            return value
+        }
+    private val mutableProgress = MutableStateFlow(PlayerProgress())
+    override val progress = mutableProgress.asStateFlow()
+    private val mutableCues = MutableStateFlow<List<Cue>>(emptyList())
+    override val cues = mutableCues.asStateFlow()
+    private var subtitleSaveJob: Job? = null
+    private val addonStore by lazy { AddonStore(app, OkHttpTransport(app.client)) }
+    private val repository by lazy { AddonRepository(app, app.client) { addonStore.enabled() } }
+    private val room by lazy { WatchRoom(app.client, viewModelScope) }
+    private val roomStore = RoomPersistence(app)
+    private val libraryStore = LibraryStore(app)
+    // The keystore-backed store does disk and crypto work; build and read it off the main thread.
+    private val accountStore by lazy { AccountStore(app) }
+    private val accountClient by lazy { StremioAccountClient(OkHttpTransport(app.client)) }
+    private val stremioSync by lazy { StremioSync(accountClient, libraryStore) }
+    private val storageAudit by lazy { app.storageAudit }
+    private val updater by lazy { UpdateManager(app, app.client, viewModelScope) }
+    private val streamProxy by lazy { LanStreamProxy(app.client) }
+    private var engine: TorrentEngine? = null
+    private var engineMode: EngineMode? = null
+    private var engineBase: String? = null
+    private var engineStatusJob: Job? = null
+    private var searchJob: Job? = null
+    private var homeJob: Job? = null
+    private var detailJob: Job? = null
+    private var sourcesJob: Job? = null
+    private var subtitleJob: Job? = null
+    private var playbackJob: Job? = null
+    private var currentMedia: EngineMedia? = null
+    private var activeSubtitle: SubtitleOption? = null
+    private var currentSource: StreamOption? = null
+    private var currentItem: MediaItem? = null
+    private var lastRemote: PlaybackSnapshot? = null
+    private var guestSourceKey: String? = null
+    private var lastResultRid: String? = null
+    private var lastBroadcastAt = 0L
+    private var lastJoinTarget: JoinTarget? = null
+    private var resumeChecked = false
+    private var playerStartedAt = 0L
+    private var toastRequestId: String? = null
+    private val toastSeen = mutableSetOf<String>()
+    private var watchedForThisPlayback = false
+    private var lastProgressSavedAt = 0L
+    private var lastProgressPushAt = 0L
+    private val rememberLock = Mutex()
+
+    /** Tap timestamp for honest tap→attached→first-frame lines in logcat. */
+    private var tapStartedAt = 0L
+
+    /** Estimated hostClock − thisPhoneClock, refreshed from every room snapshot. */
+    @Volatile
+    private var clockOffsetMs = 0L
+    private var clockSamples = 0
+
+    /** Set once so a phone without Stremio says so on the first play, not on every one. */
+    private var stremioFallbackNoticed = false
+
+    /** Monotonic state sequence for this host session; guests drop reordered frames. */
+    private var broadcastSeq = 0L
+    private var lastSnapshotSeq = 0L
+
+    /** Streams fetched while the detail sheet was still opening; shown instantly when asked. */
+    private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, CachedSources>()
+
+    private data class CachedSources(val at: Long, val list: List<StreamOption>)
+
+    /** Persist/service work only when the room's identity actually changes, not on every frame. */
+    private var roomMarker: String? = null
+    private var rosterMarker: String? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            refreshPlayback()
+            if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_STATE_CHANGED)) broadcast()
+        }
+        override fun onPlayerError(error: PlaybackException) {
+            mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = playbackError(error))) }
+        }
+        override fun onTracksChanged(tracks: Tracks) { refreshTracks(tracks) }
+        override fun onCues(cueGroup: CueGroup) { mutableCues.value = cueGroup.cues }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY && playerStartedAt != 0L) {
+                android.util.Log.i(PLAYBACK_TAG, "player ready after ${SystemClock.elapsedRealtime() - playerStartedAt} ms")
+            }
+            if (playbackState == Player.STATE_ENDED) finishWatching()
+        }
+    }
+
+    /** First decoded frame is the real "video started" mark; STATE_READY only means buffered. */
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            if (playerStartedAt != 0L) {
+                android.util.Log.i(
+                    PLAYBACK_TAG,
+                    "first frame after ${SystemClock.elapsedRealtime() - playerStartedAt} ms (decode ${renderTimeMs} ms)",
+                )
+            }
+            if (tapStartedAt != 0L) {
+                android.util.Log.i(
+                    PLAYBACK_TAG,
+                    "tap→first frame ${SystemClock.elapsedRealtime() - tapStartedAt} ms",
+                )
+                tapStartedAt = 0L
+            }
+        }
+    }
+
+    /** Attached once, when the player is actually built, not at launch. */
+    @Volatile private var playerListenersAttached = false
+
+    private fun attachPlayerListeners(target: ExoPlayer) {
+        if (playerListenersAttached) return
+        playerListenersAttached = true
+        target.addListener(playerListener)
+        target.addAnalyticsListener(analyticsListener)
+    }
+
+    private val settingsLoaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /** Room restore, update check and other binder work wait for the first content frame. */
+    @Volatile private var startupDone = false
+
+    init {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                // A corrupt store must not leave `settingsLoaded` unset: play() would wait for
+                // a gate that never opens. Defaults are the honest fallback.
+                LoadedStartup(
+                    settings = runCatching { settingsStore.load() }.getOrDefault(AppSettings()),
+                    library = runCatching { libraryStore.library() }.getOrDefault(emptyList()),
+                    watched = runCatching { libraryStore.watched() }.getOrDefault(emptySet()),
+                    continueWatching = runCatching { libraryStore.continueWatching() }.getOrDefault(emptyList()),
+                )
+            }
+            mutableState.update {
+                it.copy(
+                    settings = loaded.settings,
+                    library = loaded.library,
+                    watched = loaded.watched,
+                    continueWatching = loaded.continueWatching,
+                    settingsLoaded = true,
+                )
+            }
+            settingsLoaded.complete(Unit)
+            refreshHome()
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { accountStore.load() }
+            if (saved != null && mutableState.value.account == null) {
+                mutableState.update { it.copy(account = saved) }
+                syncAccount(pushLocal = false)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Reading the installed set touches assets and preferences; never on the main thread.
+            val installed = addonStore.addons()
+            mutableState.update { it.copy(addons = installed) }
+        }
+        // A loopback HTTP probe costs nothing; a native session start on every launch does. The
+        // built-in engine is probed when it is actually needed (first play or the Settings Test).
+        warmEngineVerdict()
+        viewModelScope.launch { updater.state.collect { value -> mutableState.update { it.copy(update = value) } } }
+        viewModelScope.launch { app.online.collect { online -> mutableState.update { it.copy(online = online) } } }
+        viewModelScope.launch {
+            room.session.collect { session ->
+                val previous = mutableState.value.room
+                mutableState.update { it.copy(room = session) }
+                persistRoom(session)
+                updateRequestToast(session)
+                if (session.role == RoomRole.HOST && session.phase == RoomPhase.LIVE) {
+                    // A guest that just joined is holding the last stored frame, which can be
+                    // stale (an old `at`, an old position). Re-broadcast as soon as the roster
+                    // changes so the join starts from the truth.
+                    val roster = session.participants.joinToString(",") { it.id + it.connected }
+                    if (roster != rosterMarker) {
+                        rosterMarker = roster
+                        if (currentMedia != null) broadcast()
+                    }
+                }
+                if (session.phase == RoomPhase.IDLE) rosterMarker = null
+                if (session.role == RoomRole.GUEST) {
+                    val remote = session.lastState
+                    if (remote != null && remote != lastRemote) {
+                        lastRemote = remote
+                        applyRemote(remote)
+                    }
+                    if (session.phase == RoomPhase.ENDED || session.phase == RoomPhase.ERROR) {
+                        player.pause()
+                        mutableState.update { it.copy(roomSheet = true) }
+                    }
+                }
+                val result = session.lastResult
+                if (result != null && (result.rid ?: result.toString()) != lastResultRid) {
+                    lastResultRid = result.rid ?: result.toString()
+                    message(result.message ?: if (result.ok) "Request accepted." else "The host declined your request.")
+                }
+                if (session.phase == RoomPhase.IDLE) {
+                    toastSeen.clear()
+                    toastRequestId = null
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(500)
+                // The clock is its own flow: the timeline redraws, the rest of the tree does not.
+                // Nothing here touches the player while no film is open.
+                if (state.value.playback.visible) {
+                    val active = player
+                    mutableProgress.value = PlayerProgress(
+                        positionMs = active.currentPosition.coerceAtLeast(0),
+                        bufferedMs = active.bufferedPosition.coerceAtLeast(0),
+                        durationMs = active.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L,
+                    )
+                    if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE && playbackJob?.isActive != true) lastRemote?.let(::followClock)
+                    saveProgressIfNeeded()
+                }
+                if (System.currentTimeMillis() - lastBroadcastAt >= 2_000) broadcast()
+            }
+        }
+    }
+
+    override fun onFirstFrame() {
+        if (startupDone) return
+        startupDone = true
+        attachPlayerListeners(player)
+        resumeRoomIfNeeded()
+        // The update card is not urgent; a launch that only lasts a second still gets it next time.
+        viewModelScope.launch {
+            delay(2_000)
+            updater.check()
+        }
+        prefetchVisibleMeta()
+    }
+
+    private class LoadedStartup(
+        val settings: AppSettings,
+        val library: List<MediaItem>,
+        val watched: Set<String>,
+        val continueWatching: List<ContinueItem>,
+    )
+
+    /**
+     * The host toast shows the newest ask that has not been shown yet. Dismissing it only hides
+     * the nudge: the request stays in the Together tray, so nothing is lost.
+     */
+    private fun updateRequestToast(session: RoomSession) {
+        if (session.role != RoomRole.HOST) {
+            if (mutableState.value.requestToast != null) mutableState.update { it.copy(requestToast = null) }
+            return
+        }
+        // Newest unseen ask first; once every ask has been seen the toast stays hidden and the
+        // Together tray remains the durable list.
+        val request = session.requests.firstOrNull { it.id == toastRequestId }
+            ?: session.requests.firstOrNull { it.id !in toastSeen }
+        toastRequestId = request?.id
+        if (mutableState.value.requestToast?.id != request?.id) {
+            mutableState.update { it.copy(requestToast = request) }
+        }
+    }
+
+    override fun selectTab(tab: AppTab) {
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        mutableState.update { it.copy(
+            tab = tab,
+            detail = null,
+            loadingDetail = false,
+            sourceSheet = false,
+            // Leaving Search abandons a pending "request a title" pick.
+            requestingTitle = if (tab == AppTab.SEARCH) it.requestingTitle else false,
+            profilePrompt = if (tab == AppTab.PARTY && !it.settings.namePrompted) true else it.profilePrompt,
+        ) }
+    }
+
+    override fun saveProfileName(name: String) {
+        val trimmed = name.trim().take(24)
+        if (trimmed.isEmpty()) {
+            message("Pick a name so people know who they are.")
+            return
+        }
+        updateSettings(state.value.settings.copy(name = trimmed, namePrompted = true))
+        mutableState.update { it.copy(profilePrompt = false) }
+        // Arriving through a share link prefills the code; once a name exists, finish the join.
+        val pending = state.value.joinDraft
+        if (lastJoinTarget != null && pending.isNotBlank()) {
+            lastJoinTarget = null
+            joinRoom(pending)
+        }
+    }
+
+    override fun dismissProfilePrompt() {
+        // The name step is mandatory: without a name a room cannot show who anybody is.
+        if (state.value.settings.name.isBlank()) return
+        updateSettings(state.value.settings.copy(namePrompted = true))
+        mutableState.update { it.copy(profilePrompt = false) }
+    }
+
+    override fun focusSearch() {
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        mutableState.update {
+            it.copy(
+                tab = AppTab.SEARCH,
+                detail = null,
+                loadingDetail = false,
+                sourceSheet = false,
+                searchFocus = it.searchFocus + 1,
+            )
+        }
+    }
+
+    override fun openImdb(id: String) {
+        val imdbId = id.trim()
+        if (!imdbId.startsWith("tt")) { message("This title has no IMDb page."); return }
+        runCatching {
+            app.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.imdb.com/title/$imdbId/"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onFailure { message("Couldn't open IMDb.") }
+    }
+
+    override fun refreshHome() = loadHome(force = true)
+
+    /**
+     * [force] is the difference between a user asking for fresh rails and the addon sync arriving
+     * a moment after launch: the first restarts the feed, the second must not throw away requests
+     * that are already in flight.
+     */
+    private fun loadHome(force: Boolean) {
+        if (!force && homeJob?.isActive == true) return
+        homeJob?.cancel()
+        val hadRails = state.value.rails.isNotEmpty()
+        homeJob = viewModelScope.launch {
+            if (!hadRails) mutableState.update { it.copy(loadingHome = true, homeError = null) }
+            com.axolet.tandem.util.Startup.mark("home started")
+            val arrived = LinkedHashMap<String, CatalogRail>()
+            var order: List<String> = emptyList()
+            var firstRail = true
+            fun publish() {
+                val feed = synchronized(arrived) { buildFeed(order, arrived) }
+                if (feed.isNotEmpty()) {
+                    if (firstRail) {
+                        firstRail = false
+                        com.axolet.tandem.util.Startup.mark("first rails")
+                        prefetchPosters(feed)
+                    }
+                    mutableState.update { it.copy(rails = feed, homeError = null) }
+                }
+            }
+            try {
+                val repo = withContext(Dispatchers.IO) { repository }
+                // Rails paint as they land: the skeleton waits for the first one, not the slowest.
+                val rails = repo.home { keys, rail ->
+                    synchronized(arrived) {
+                        order = keys
+                        arrived[rail.key] = rail
+                    }
+                    publish()
+                }
+                com.axolet.tandem.util.Startup.mark("home done")
+                val allFailed = rails.all { rail -> rail.items.isEmpty() }
+                if (allFailed && !hadRails) {
+                    // The designed full-screen state is reachable: one rail with an error for every
+                    // catalog is not a feed, it is a failure.
+                    mutableState.update {
+                        it.copy(
+                            rails = emptyList(),
+                            loadingHome = false,
+                            homeError = rails.firstNotNullOfOrNull { rail -> rail.error }
+                                ?: "Catalogs could not load. Check your connection and try again.",
+                        )
+                    }
+                } else if (allFailed) {
+                    // A failed pull keeps the last good feed; the toast is the only feedback.
+                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                    message("Couldn't refresh. Check your connection and try again.")
+                } else {
+                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (hadRails || synchronized(arrived) { arrived.isNotEmpty() }) {
+                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                    message("Couldn't refresh. Check your connection and try again.")
+                } else {
+                    mutableState.update {
+                        it.copy(loadingHome = false, homeError = friendlyError(e, "Catalogs could not load. Check your connection and try again."))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Warm the first screen of artwork so the rail fills without waiting for a scroll. */
+    private fun prefetchPosters(rails: List<CatalogRail>) {
+        val loader = runCatching { coil3.SingletonImageLoader.get(app) }.getOrNull() ?: return
+        rails.take(2)
+            .flatMap { rail -> rail.items.take(8) }
+            .mapNotNull { it.poster }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .forEach { url ->
+                runCatching {
+                    loader.enqueue(coil3.request.ImageRequest.Builder(app).data(url).build())
+                }
+            }
+    }
+
+    /** Trending first, then every rail in the order the repository resolved, not arrival order. */
+    private fun buildFeed(order: List<String>, rails: Map<String, CatalogRail>): List<CatalogRail> {
+        val visible = order.mapNotNull { rails[it] }
+        val movies = rails["popular-movies"]?.items.orEmpty()
+        val series = rails["popular-series"]?.items.orEmpty()
+        val trending = (0 until 6)
+            .flatMap { listOfNotNull(movies.getOrNull(it), series.getOrNull(it)) }
+            .distinctBy { it.type + it.id }
+        return if (trending.isNotEmpty()) {
+            listOf(CatalogRail("trending", "Trending now", "mixed", trending)) + visible
+        } else {
+            visible
+        }
+    }
+
+    override fun search(query: String) {
+        searchJob?.cancel()
+        val term = query.trim()
+        // What is already on the phone answers instantly; the network only adds to it.
+        val local = if (term.length >= 2) localSearch(term) else emptyList()
+        mutableState.update {
+            it.copy(
+                query = query,
+                searching = term.length >= 2,
+                searchError = null,
+                searchResults = when {
+                    term.isBlank() -> emptyList()
+                    local.isNotEmpty() -> local
+                    else -> it.searchResults
+                },
+            )
+        }
+        if (term.length < 2) return
+        searchJob = viewModelScope.launch {
+            delay(300)
+            try {
+                val repo = withContext(Dispatchers.IO) { repository }
+                val results = repo.search(term)
+                mutableState.update { it.copy(searching = false, searchResults = results) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutableState.update { it.copy(searching = false, searchError = friendlyError(e, "Search could not load.")) } }
+        }
+    }
+
+    private fun localSearch(term: String): List<MediaItem> {
+        val needle = term.lowercase()
+        val known = state.value
+        return (known.rails.flatMap { it.items } + known.library + known.continueWatching.map { it.item })
+            .asSequence()
+            .filter { it.name.lowercase().contains(needle) }
+            .distinctBy { it.type + it.id }
+            .take(30)
+            .toList()
+    }
+
+    /**
+     * The next tap is almost always on the first rail. Warm the detail response once the feed
+     * has painted, in a small bounded batch, so the sheet opens with its synopsis already there.
+     */
+    private fun prefetchVisibleMeta() {
+        viewModelScope.launch {
+            delay(1_500)
+            val items = state.value.rails
+                .take(2)
+                .flatMap { rail -> rail.items.take(3) }
+                .distinctBy { it.type + it.id }
+                .take(6)
+            if (items.isEmpty()) return@launch
+            val repo = withContext(Dispatchers.IO) { repository }
+            items.forEach { item -> runCatching { repo.meta(item.type, item.id) } }
+        }
+    }
+
+    override fun openMedia(item: MediaItem) {
+        // A guest in "request a title" mode is picking something for the host, not browsing.
+        if (state.value.requestingTitle) {
+            mutableState.update { it.copy(requestingTitle = false) }
+            if (isGuest()) {
+                requestMovie(item)
+                return
+            }
+        }
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        mutableState.update { it.copy(detail = item, loadingDetail = true, detailError = null, selectedEpisode = null, sourceSheet = false, sources = emptyList(), sourceError = null) }
+        detailJob = viewModelScope.launch {
+            try {
+                val repo = withContext(Dispatchers.IO) { repository }
+                val meta = repo.meta(item.type, item.id)
+                val remoteWatched = if (meta.type == "series") {
+                    stremioSync.watchedFromRemote(meta)
+                } else {
+                    emptySet()
+                }
+                val mergedWatched = withContext(Dispatchers.IO) {
+                    libraryStore.remember(meta)
+                    if (remoteWatched.isNotEmpty()) libraryStore.addWatched(remoteWatched) else null
+                }
+                val first = meta.videos.filter { it.season > 0 }.minWithOrNull(compareBy<Episode> { it.season }.thenBy { it.episode })
+                mutableState.update {
+                    it.copy(
+                        detail = meta,
+                        loadingDetail = false,
+                        selectedSeason = first?.season ?: 1,
+                        selectedEpisode = first,
+                        watched = mergedWatched ?: it.watched,
+                    )
+                }
+                warmSources(meta, first)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) } }
+        }
+    }
+
+    override fun closeDetail() { detailJob?.cancel(); sourcesJob?.cancel(); mutableState.update { it.copy(detail = null, sourceSheet = false, loadingDetail = false) } }
+    override fun selectSeason(season: Int) { mutableState.update { state -> state.copy(selectedSeason = season, selectedEpisode = state.detail?.videos?.filter { it.season == season }?.minByOrNull { it.episode }) } }
+    override fun selectEpisode(episode: Episode) { mutableState.update { it.copy(selectedEpisode = episode, selectedSeason = episode.season) }; showSources() }
+
+    /** Series transport: step through the episode list without leaving the player. */
+    override fun nextEpisode() = stepEpisode(forward = true)
+
+    override fun previousEpisode() = stepEpisode(forward = false)
+
+    private fun stepEpisode(forward: Boolean) {
+        val item = currentItem ?: state.value.detail ?: return
+        val episodes = item.videos.filter { it.season > 0 }
+            .sortedWith(compareBy<Episode> { it.season }.thenBy { it.episode })
+        if (episodes.isEmpty()) return
+        val playback = state.value.playback
+        val selected = state.value.selectedEpisode
+        val index = episodes.indexOfFirst { it.season == playback.season && it.episode == playback.episode }
+            .takeIf { it >= 0 }
+            ?: episodes.indexOfFirst { it.season == selected?.season && it.episode == selected?.episode }
+        val target = episodes.getOrNull(if (index < 0) 0 else index + if (forward) 1 else -1) ?: return
+        if (isGuest()) { requestMovie(item); return }
+        mutableState.update { it.copy(selectedEpisode = target, selectedSeason = target.season) }
+        playEpisode(item, target)
+    }
+
+    /**
+     * Switch episodes in place. The source list belongs to the episode id, so it is fetched
+     * again for the new one: reusing the previous stream would play the wrong episode.
+     */
+    private fun playEpisode(item: MediaItem, episode: Episode) {
+        val title = "${item.name} · S${episode.season} E${episode.episode}"
+        tapStartedAt = SystemClock.elapsedRealtime()
+        currentItem = item
+        lastRemote = null
+        guestSourceKey = null
+        currentSource = null
+        // A subtitle file belongs to the title it was picked for, not the next episode.
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        playbackJob?.cancel()
+        mutableState.update {
+            it.copy(
+                playback = it.playback.copy(
+                    title = title,
+                    buffering = true,
+                    error = null,
+                    ended = false,
+                    positionMs = 0,
+                    durationMs = 0,
+                    seriesId = item.id,
+                    season = episode.season,
+                    episode = episode.episode,
+                ),
+            )
+        }
+        playbackJob = viewModelScope.launch {
+            try {
+                player.stop()
+                val memoryKey = progressKey(item.id, episode)
+                val streams = rankedStreams(item.type, episode.id, memoryKey)
+                val next = streams.firstOrNull()
+                    ?: error("No sources found for this episode.")
+                currentSource = next
+                val media = resolveSource(next, state.value.settings.engineMode)
+                currentMedia = media
+                rememberSource(memoryKey, next)
+                if (room.session.value.local && room.session.value.role == RoomRole.HOST)
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                startPlayer(media.url, title, item.poster, 0L, true)
+                broadcast()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = friendlyError(e, "Could not start this episode."))) }
+            }
+        }
+    }
+
+    private inline fun <T> sourceLet(block: () -> T): T = block()
+
+    override fun showSources() {
+        val detail = state.value.detail ?: currentItem ?: return
+        if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE) { requestMovie(detail); return }
+        val id = if (detail.type == "series") state.value.selectedEpisode?.id else detail.id
+        if (id.isNullOrBlank()) { message("Choose an episode first."); return }
+        sourcesJob?.cancel()
+        mutableState.update { it.copy(sourceSheet = true, loadingSources = true, sources = emptyList(), sourceError = null) }
+        sourcesJob = viewModelScope.launch {
+            try {
+                val memoryKey = if (detail.type == "series") progressKey(detail.id, state.value.selectedEpisode) else progressKey(detail.id, null)
+                val sources = rankedStreams(detail.type, id, memoryKey)
+                mutableState.update { it.copy(loadingSources = false, sources = sources, sourceError = if (sources.isEmpty()) "No sources found for this title. Try another episode or check again later." else null) }
+                preloadTopSource(sources)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutableState.update { it.copy(loadingSources = false, sourceError = friendlyError(e, "Could not load sources.")) } }
+        }
+    }
+
+    override fun dismissSources() {
+        sourcesJob?.cancel()
+        engine?.cancelPreload()
+        mutableState.update { it.copy(sourceSheet = false, loadingSources = false) }
+    }
+
+    /**
+     * Metadata and peer discovery for the top-ranked torrent start while the person is still
+     * reading the sheet. Files stay at IGNORE, so the cost is a few hundred KB of chatter, and
+     * the same handle is reused if that row is the one tapped.
+     */
+    private fun preloadTopSource(sources: List<StreamOption>) {
+        if (state.value.settings.engineMode != EngineMode.STANDALONE) return
+        val warm = sources.firstOrNull { !it.infoHash.isNullOrBlank() && it.url.isNullOrBlank() } ?: return
+        val hash = warm.infoHash ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { getEngine(EngineMode.STANDALONE).preload(hash, warm.sources) }
+        }
+    }
+
+    /** One ordered list: the remembered pick first, then the ranking. */
+    private suspend fun rankedStreams(type: String, id: String, memoryKey: String?): List<StreamOption> {
+        val cacheKey = "$type:$id"
+        val now = System.currentTimeMillis()
+        val hit = sourceCache[cacheKey]?.takeIf { now - it.at < SOURCE_TTL_MS }?.list
+        val repo = withContext(Dispatchers.IO) { repository }
+        val sources = hit ?: repo.streams(type, id).also {
+            sourceCache[cacheKey] = CachedSources(now, it)
+        }
+        val preferred = memoryKey?.let { key -> withContext(Dispatchers.IO) { libraryStore.lastSource(key) } }
+        return SourceRanking.rank(sources, preferred)
+    }
+
+    /**
+     * The sheet is usually opened after a few seconds of reading, so the addon round trip starts
+     * as soon as the detail is known and the top torrent warms its metadata in the background.
+     */
+    private fun warmSources(item: MediaItem, episode: Episode?) {
+        viewModelScope.launch {
+            try {
+                val id = episode?.id ?: item.id
+                val list = rankedStreams(item.type, id, progressKey(item.id, episode))
+                preloadTopSource(list)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A warm-up that fails is invisible: the sheet does the real request.
+            }
+        }
+    }
+
+    private fun rememberSource(memoryKey: String, source: StreamOption) {
+        val key = SourceRanking.key(source) ?: return
+        viewModelScope.launch(Dispatchers.IO) { libraryStore.rememberSource(memoryKey, key) }
+    }
+
+    override fun play(source: StreamOption) {
+        if (!state.value.settingsLoaded) {
+            // A tap in the first few milliseconds would otherwise read default settings (wrong
+            // engine, wrong server). Wait for the real ones instead of guessing.
+            viewModelScope.launch { settingsLoaded.await(); play(source) }
+            return
+        }
+        if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE) { message("Ask the host to change the film."); return }
+        val item = state.value.detail ?: currentItem ?: return
+        val episode = state.value.selectedEpisode
+        tapStartedAt = SystemClock.elapsedRealtime()
+        // Pause the previous selection for everyone while the next torrent obtains metadata.
+        if (currentMedia != null) { player.pause(); broadcast() }
+        currentSource = source
+        currentItem = item
+        lastRemote = null
+        guestSourceKey = null
+        val title = if (item.type == "series" && episode != null) "${item.name} · S${episode.season} E${episode.episode}" else item.name
+        watchedForThisPlayback = false
+        lastProgressSavedAt = 0L
+        mutableState.update { it.copy(sourceSheet = false, playback = PlaybackUi(visible = true, expanded = true, title = title, poster = item.poster, buffering = true, sourceLabel = source.name.replace('\n', ' '), seriesId = item.id.takeIf { item.type == "series" }, season = episode?.season ?: 0, episode = episode?.episode ?: 0)) }
+        playbackJob?.cancel()
+        playbackJob = viewModelScope.launch {
+            try {
+                player.stop()
+                mutableCues.value = emptyList()
+                // Keep `currentMedia` until the new source resolves: resolveSource uses it to
+                // decide whether the running torrent can be reused instead of stopped.
+                val saved = withContext(Dispatchers.IO) {
+                    libraryStore.entryFor(item.id, episode)?.takeIf { it.fraction < 0.95f }
+                }
+                val media = resolveSource(
+                    source,
+                    state.value.settings.engineMode,
+                    startOffsetMs = saved?.positionMs ?: 0L,
+                    durationMs = saved?.durationMs ?: 0L,
+                )
+                currentMedia = media
+                rememberSource(progressKey(item.id, episode), source)
+                if (room.session.value.local && room.session.value.role == RoomRole.HOST)
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                activeSubtitle = null
+                startPlayer(media.url, title, item.poster, saved?.positionMs ?: 0L, true)
+                broadcast()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = friendlyError(e, "Could not start this source."))) }
+            }
+        }
+    }
+
+    private suspend fun resolveSource(
+        source: StreamOption,
+        mode: EngineMode,
+        startOffsetMs: Long = 0,
+        durationMs: Long = 0,
+    ): EngineMedia {
+        val startedAt = SystemClock.elapsedRealtime()
+        source.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let {
+            android.util.Log.i(PLAYBACK_TAG, "direct stream resolved in ${SystemClock.elapsedRealtime() - startedAt} ms")
+            return EngineMedia(it, "", 0)
+        }
+        val hash = source.infoHash ?: error("This source cannot be played here. Choose another source.")
+        val provider = playbackEngine(mode)
+        // Re-picking another file from the torrent already running would throw away a warm
+        // session and re-fetch metadata (tens of seconds). prepare() switches a different
+        // torrent itself, so stopping here would only kill a preloaded handle.
+        val resolved = provider.prepare(
+            EngineRequest(
+                hash,
+                source.fileIdx,
+                source.behaviorHints?.get("filename")?.toString()?.trim('"'),
+                source.sources,
+                startOffsetMs = startOffsetMs,
+                durationMs = durationMs,
+            ),
+        )
+        android.util.Log.i(
+            PLAYBACK_TAG,
+            "${mode.name.lowercase()} prepared in ${SystemClock.elapsedRealtime() - startedAt} ms",
+        )
+        return resolved
+    }
+
+    /**
+     * The engine for playback, using the verdict the startup probe already paid for. A phone
+     * without Stremio must not burn 2.5-7.5 s on a loopback detect before falling back.
+     */
+    private suspend fun playbackEngine(mode: EngineMode): TorrentEngine {
+        if (mode == EngineMode.STREMIO && state.value.engineAvailable == false) {
+            if (!stremioFallbackNoticed) {
+                stremioFallbackNoticed = true
+                message("Stremio isn't running, so the built-in engine is playing this.")
+            }
+            return getEngine(EngineMode.STANDALONE)
+        }
+        return getEngine(mode)
+    }
+
+    private companion object {
+        const val PLAYBACK_TAG = "TandemPlayback"
+
+        /** Resume points are cheap; saving every few seconds keeps "Continue watching" honest. */
+        const val PROGRESS_INTERVAL_MS = 8_000L
+
+        /** This close to the end counts as finished rather than resumable. */
+        const val FINISH_WINDOW_MS = 20_000L
+
+        /** A prefetched addon response is still fresh enough to show without a second request. */
+        const val SOURCE_TTL_MS = 60_000L
+
+        /** A clock difference beyond this is a real jump, not drift to nudge with playback speed. */
+        const val HARD_SEEK_MS = 5_000L
+
+        /** Stay this far from the end so a seek never lands on ENDED. */
+        const val END_GUARD_MS = 500L
+
+        /** A guest ask older than this is treated as lost, not as a reason to block the next. */
+        const val PENDING_ASK_MS = 30_000L
+
+        /** A host frame older than this is stale (a stored join frame, not a live clock). */
+        const val STALE_SNAPSHOT_MS = 30_000L
+
+        /**
+         * Resume points reach the account at most once a minute during playback, and at once on
+         * pause or close. Every eight seconds would be a datastore write per viewer per minute
+         * with no benefit: the Stremio apps treat the offset as a hint.
+         */
+        const val REMOTE_PROGRESS_INTERVAL_MS = 60_000L
+    }
+
+    private fun getEngine(mode: EngineMode): TorrentEngine {
+        val base = state.value.settings.stremioUrl
+        if (engine == null || engineMode != mode || (mode == EngineMode.STREMIO && engineBase != base)) {
+            engineStatusJob?.cancel()
+            engine?.close()
+            engine = if (mode == EngineMode.STREMIO) StremioEngine(app.client, base) else StandaloneEngine(app)
+            engineMode = mode
+            engineBase = base
+            engineStatusJob = viewModelScope.launch { engine!!.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } } }
+        }
+        return engine!!
+    }
+
+    private fun startPlayer(url: String, title: String, poster: String?, position: Long, playing: Boolean) {
+        playerStartedAt = SystemClock.elapsedRealtime()
+        rememberItem(currentItem)
+        loadAddonSubtitles(currentItem, state.value.selectedEpisode)
+        watchedForThisPlayback = false
+        lastProgressSavedAt = 0L
+        android.util.Log.i(PLAYBACK_TAG, "media item attached; waiting for first frame")
+        if (tapStartedAt != 0L) {
+            android.util.Log.i(PLAYBACK_TAG, "tap→attached ${SystemClock.elapsedRealtime() - tapStartedAt} ms")
+        }
+        attachMedia(url, title, poster, position, playing, activeSubtitle)
+        runCatching { app.startService(Intent(app, PlaybackService::class.java)) }
+        mutableState.update { it.copy(playback = it.playback.copy(visible = true, expanded = true, title = title, poster = poster, error = null, buffering = true)) }
+    }
+
+    /** An explicit container hint saves ExoPlayer a sniffing read and a class of misdetection. */
+    private fun mimeFor(url: String): String? = when (url.substringBefore('?').substringAfterLast('.', "").lowercase()) {
+        "mp4", "m4v" -> MimeTypes.VIDEO_MP4
+        "mkv" -> MimeTypes.VIDEO_MATROSKA
+        "webm" -> MimeTypes.VIDEO_WEBM
+        "ts", "m2ts", "mts" -> MimeTypes.VIDEO_MP2T
+        "mov" -> MimeTypes.VIDEO_MP4
+        "avi" -> MimeTypes.VIDEO_AVI
+        else -> null
+    }
+
+    /**
+     * Attaches the stream, with the chosen addon subtitle when there is one. Media3 only reads
+     * subtitle configurations at prepare time, so switching a track re-attaches the same stream
+     * at the current position.
+     */
+    private fun attachMedia(
+        url: String,
+        title: String,
+        poster: String?,
+        position: Long,
+        playing: Boolean,
+        subtitle: SubtitleOption?,
+    ) {
+        val builder = PlayerItem.Builder()
+            .setUri(url)
+            .setMimeType(mimeFor(url))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtworkUri(poster?.let(Uri::parse))
+                    .build(),
+            )
+        if (subtitle != null) {
+            builder.setSubtitleConfigurations(
+                listOf(
+                    PlayerItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                        .setMimeType(AddonProtocol.subtitleMimeType(subtitle.url))
+                        .setLanguage(subtitle.lang.take(12))
+                        .setLabel(subtitle.lang)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build(),
+                ),
+            )
+        }
+        player.setMediaItem(builder.build(), position)
+        player.prepare()
+        player.playWhenReady = playing
+    }
+
+    override fun closePlayer() {
+        playbackJob?.cancel()
+        subtitleJob?.cancel()
+        saveProgressIfNeeded(force = true)
+        player.stop()
+        if (room.session.value.role == RoomRole.HOST) room.leave()
+        if (room.session.value.role == RoomRole.GUEST) room.leave()
+        streamProxy.close()
+        viewModelScope.launch {
+            engine?.stop()
+            // Playback is over for the session: close the engine so its private download
+            // folder is deleted now rather than lingering until the next app start.
+            engine?.close()
+            engine = null
+            engineMode = null
+            engineBase = null
+        }
+        currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        lastRemote = null
+        guestSourceKey = null
+        mutableState.update {
+            it.copy(
+                playback = PlaybackUi(),
+                roomSheet = false,
+                addonSubtitles = emptyList(),
+                selectedSubtitle = null,
+            )
+        }
+        app.stopService(Intent(app, PlaybackService::class.java))
+    }
+
+    /**
+     * Leave the player without ending the room. The mini-player is gone, so staying on the
+     * detail page with a hidden, still-downloading engine would be a trap: stop the stream and
+     * hand the screen back, while the room roster and connection stay up.
+     */
+    override fun minimizePlayer() {
+        playbackJob?.cancel()
+        subtitleJob?.cancel()
+        saveProgressIfNeeded(force = true)
+        player.stop()
+        playerStartedAt = 0L
+        viewModelScope.launch { engine?.stop() }
+        streamProxy.close()
+        currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        lastRemote = null
+        guestSourceKey = null
+        mutableState.update {
+            it.copy(
+                playback = PlaybackUi(),
+                sourceSheet = false,
+                addonSubtitles = emptyList(),
+                selectedSubtitle = null,
+            )
+        }
+        app.stopService(Intent(app, PlaybackService::class.java))
+    }
+    override fun expandPlayer() { mutableState.update { it.copy(playback = it.playback.copy(visible = true, expanded = true), detail = null) } }
+
+    override fun togglePlayback() {
+        if (isGuest()) { request(if (lastRemote?.playing == true) "pause" else "play"); return }
+        // An ended player ignores play(); restart from the beginning instead of a dead tap.
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause() else player.play()
+        if (!player.playWhenReady) saveProgressIfNeeded(force = true)
+        broadcast()
+    }
+    override fun seekTo(positionMs: Long) {
+        if (isGuest()) { message("The host controls seeking."); return }
+        player.seekTo(clampToMedia(positionMs))
+        broadcast()
+    }
+    override fun retryPlayback() {
+        if (isGuest()) lastRemote?.let { guestSourceKey = null; applyRemote(it) }
+        else currentSource?.let(::play)
+    }
+
+    private fun refreshPlayback() {
+        mutableState.update { state ->
+            if (!state.playback.visible) state else state.copy(playback = state.playback.copy(
+                playing = player.isPlaying,
+                ended = player.playbackState == Player.STATE_ENDED,
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L,
+                bufferedMs = player.bufferedPosition.coerceAtLeast(0),
+                buffering = playbackJob?.isActive == true || player.playbackState == Player.STATE_BUFFERING,
+            ))
+        }
+    }
+
+    override fun hostRoom() {
+        if (room.session.value.phase in listOf(RoomPhase.LIVE, RoomPhase.CONNECTING, RoomPhase.RECONNECTING)) { showRoom(true); return }
+        mutableState.update { it.copy(roomSheet = true) }
+        viewModelScope.launch {
+            try {
+                val settings = state.value.settings
+                // Reuse the code already on screen (and in the last shared link) when this phone
+                // is reopening its own room.
+                val reuse = roomStore.load()?.takeIf { it.role == RoomRole.HOST }?.code
+                if (settings.localRooms) room.hostLocal(settings.name, preferredCode = reuse) else room.hostRelay(settings.name, settings.relayUrl, reuse)
+                if (currentMedia != null) withContext(Dispatchers.IO) { streamProxy.setSource(currentMedia!!.url) }
+                broadcast()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message(e.message ?: "Could not create a room.") }
+        }
+    }
+
+    override fun joinRoom(raw: String) {
+        val target = JoinLinks.parse(raw)
+        if (target == null) {
+            message("Enter a six-character code or scan the host's room QR.")
+            return
+        }
+        // Tapping a link to the room already on this phone — including the host's own share
+        // link — must return to that room. Joining it again tore the room down and then asked
+        // the relay for a code that had just been closed: the "room not found" dead end.
+        val live = room.session.value
+        val alreadyHere = live.phase in listOf(RoomPhase.LIVE, RoomPhase.CONNECTING, RoomPhase.RECONNECTING) &&
+            live.code.isNotBlank() && live.code.equals(target.code, ignoreCase = true)
+        if (alreadyHere) {
+            lastJoinTarget = null
+            mutableState.update {
+                it.copy(tab = AppTab.PARTY, roomSheet = true, joinDraft = target.code, profilePrompt = false)
+            }
+            message(if (live.role == RoomRole.HOST) "You are hosting room ${target.code}." else "You are already in room ${target.code}.")
+            return
+        }
+        lastJoinTarget = target
+        playbackJob?.cancel()
+        player.stop()
+        playerStartedAt = 0L
+        streamProxy.close()
+        currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        currentSource = null
+        lastRemote = null
+        guestSourceKey = null
+        mutableState.update { it.copy(tab = AppTab.PARTY, roomSheet = true, joinDraft = target.code, playback = PlaybackUi()) }
+        room.join(target, state.value.settings.name, state.value.settings.relayUrl)
+    }
+
+    /**
+     * A tap on https://tandem.imlucky.me/j/CODE. With a name already set the join starts
+     * immediately; otherwise the Together screen opens with the code prefilled and the
+     * mandatory name step in front of it.
+     */
+    override fun handleJoinLink(raw: String) {
+        val target = JoinLinks.parse(raw) ?: return
+        val settings = state.value.settings
+        if (settings.name.isNotBlank() && settings.namePrompted) {
+            message("Joining room ${target.code}.")
+            joinRoom(raw)
+            return
+        }
+        lastJoinTarget = target
+        mutableState.update {
+            it.copy(
+                tab = AppTab.PARTY,
+                roomSheet = false,
+                detail = null,
+                sourceSheet = false,
+                joinDraft = target.code,
+                profilePrompt = true,
+            )
+        }
+    }
+
+    override fun updateJoinDraft(value: String) {
+        mutableState.update { it.copy(joinDraft = value.take(200)) }
+    }
+
+    override fun retryJoin() {
+        val target = lastJoinTarget ?: return
+        room.join(target, state.value.settings.name, state.value.settings.relayUrl)
+        mutableState.update { it.copy(roomSheet = true) }
+    }
+
+    override fun leaveRoom() {
+        val guest = room.session.value.role == RoomRole.GUEST
+        room.leave()
+        streamProxy.close()
+        lastRemote = null
+        mutableState.update { it.copy(roomSheet = false) }
+        if (guest) closePlayer()
+    }
+    override fun showRoom(show: Boolean) { mutableState.update { it.copy(roomSheet = show) } }
+    private fun isGuest() = room.session.value.role == RoomRole.GUEST && room.session.value.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
+
+    private fun broadcast() {
+        val session = room.session.value
+        if (session.role != RoomRole.HOST || session.phase != RoomPhase.LIVE) return
+        val media = currentMedia ?: return
+        val playback = state.value.playback
+        val sharedUrl = if (session.local) session.hostAddress?.let { "http://$it:${streamProxy.port}/stream" } else media.url.takeIf { !it.contains("127.0.0.1") && !it.contains("localhost") }
+        // Intent, not `isPlaying`: a host that is buffering still wants guests to play.
+        val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        broadcastSeq += 1
+        room.broadcast(
+            PlaybackSnapshot(
+                infoHash = media.infoHash,
+                fileIdx = media.fileIndex,
+                title = playback.title,
+                poster = playback.poster,
+                playing = playing,
+                position = player.currentPosition.coerceAtLeast(0) / 1000.0,
+                at = System.currentTimeMillis(),
+                streamUrl = sharedUrl,
+                trackers = currentSource?.sources.orEmpty(),
+                filename = currentSource?.behaviorHints?.get("filename")?.toString()?.trim('"'),
+                buffering = playback.buffering,
+                seq = broadcastSeq,
+            ),
+        )
+        lastBroadcastAt = System.currentTimeMillis()
+    }
+
+    private fun applyRemote(snapshot: PlaybackSnapshot) {
+        if (snapshot.end) {
+            player.pause()
+            mutableState.update { it.copy(message = "The host ended the room.", roomSheet = true) }
+            return
+        }
+        if (snapshot.infoHash.isBlank() && snapshot.streamUrl.isNullOrBlank()) return
+        // A stored (or out-of-order) frame must not seek a fresh guest to an old position. Before
+        // any clock sample exists, only the raw stamp can tell; afterwards the sequence does.
+        if (snapshot.playing && snapshot.at > 0 && clockSamples == 0 &&
+            System.currentTimeMillis() - snapshot.at > STALE_SNAPSHOT_MS
+        ) return
+        noteClock(snapshot)
+        if (snapshot.seq > 0) {
+            if (snapshot.seq == 1L) lastSnapshotSeq = 0L
+            if (snapshot.seq < lastSnapshotSeq) return
+            lastSnapshotSeq = snapshot.seq
+        }
+        val sourceKey = "${snapshot.infoHash}/${snapshot.fileIdx}/${snapshot.streamUrl.orEmpty()}"
+        if (guestSourceKey != sourceKey || !state.value.playback.visible) {
+            guestSourceKey = sourceKey
+            playbackJob?.cancel()
+            player.stop()
+            mutableCues.value = emptyList()
+            currentMedia = null
+            mutableState.update { it.copy(roomSheet = false, detail = null, sourceSheet = false, playback = PlaybackUi(visible = true, title = snapshot.title, poster = snapshot.poster, buffering = true, sourceLabel = "Watching together")) }
+            playbackJob = viewModelScope.launch {
+                try {
+                    val session = room.session.value
+                    val direct = snapshot.streamUrl?.takeIf { it.startsWith("https://") || (session.local && it.startsWith("http://")) }
+                        ?.let { raw ->
+                            val url = raw.toHttpUrlOrNull()
+                            // The address used to join is authoritative on LAN (aliases, VPNs,
+                            // and forwarded connections may differ from the host's first IP).
+                            if (session.local && url?.scheme == "http" && session.hostAddress != null)
+                                url.newBuilder().host(session.hostAddress).build().toString()
+                            else raw
+                        }
+                    val media = if (direct != null) EngineMedia(direct, snapshot.infoHash, snapshot.fileIdx) else {
+                        var mode = state.value.settings.engineMode
+                        if (mode == EngineMode.STREMIO && !getEngine(mode).probe()) { mode = EngineMode.STANDALONE; message("Using the built-in engine for this room.") }
+                        getEngine(mode).prepare(
+                            EngineRequest(
+                                infoHash = snapshot.infoHash,
+                                fileIndex = snapshot.fileIdx,
+                                fileName = snapshot.filename,
+                                trackers = snapshot.trackers,
+                            ),
+                        )
+                    }
+                    currentMedia = media
+                    val latest = lastRemote ?: snapshot
+                    startPlayer(media.url, latest.title, latest.poster, targetPosition(latest), latest.playing)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = friendlyError(e, "Could not open the host's stream."))) } }
+            }
+        } else followClock(snapshot)
+    }
+
+    /**
+     * The two phones do not share a clock. Each snapshot carries the host's send stamp, so its
+     * distance from this phone's clock estimates the offset; an exponential average keeps a
+     * single slow frame from shifting playback by seconds.
+     */
+    private fun noteClock(snapshot: PlaybackSnapshot) {
+        if (snapshot.at <= 0) return
+        val sample = snapshot.at - System.currentTimeMillis()
+        clockOffsetMs = if (clockSamples == 0) sample else (clockOffsetMs * 0.8 + sample * 0.2).toLong()
+        if (clockSamples < 30) clockSamples++
+    }
+
+    private fun targetPosition(snapshot: PlaybackSnapshot): Long {
+        val elapsed = if (snapshot.playing) {
+            (System.currentTimeMillis() + clockOffsetMs - snapshot.at).coerceAtLeast(0) / 1000.0
+        } else {
+            0.0
+        }
+        return ((snapshot.position + elapsed) * 1000).toLong().coerceAtLeast(0)
+    }
+
+    private fun followClock(snapshot: PlaybackSnapshot) {
+        if (snapshot.end || !state.value.playback.visible || player.mediaItemCount == 0) return
+        val target = targetPosition(snapshot)
+        val current = player.currentPosition
+        val drift = target - current
+        // Small drift is corrected by playing 3% fast or slow for a moment; a big one is a real
+        // jump (a join, a pause, a host seek) and is applied at once, clamped inside the film.
+        if (snapshot.playing && player.playbackState == Player.STATE_READY &&
+            abs(drift) in 250..HARD_SEEK_MS
+        ) {
+            val speed = (1.0 + drift.toDouble() / 4_000.0).coerceIn(0.97, 1.03)
+            player.setPlaybackSpeed(speed.toFloat())
+        } else {
+            if (player.playbackParameters.speed != 1f) player.setPlaybackSpeed(1f)
+            if (snapshot.playing || player.playbackState != Player.STATE_READY) {
+                if (abs(drift) > HARD_SEEK_MS && snapshot.playing) player.seekTo(clampToMedia(target))
+                else if (!snapshot.playing && abs(drift) > 2_000) player.seekTo(clampToMedia(target))
+            } else if (abs(drift) > 2_000) {
+                player.seekTo(clampToMedia(target))
+            }
+        }
+        if (player.playWhenReady != snapshot.playing) {
+            player.playWhenReady = snapshot.playing
+            if (!snapshot.playing) player.setPlaybackSpeed(1f)
+        }
+    }
+
+    /** Never seek to the last half second: ExoPlayer reports ENDED and the room jumps home. */
+    private fun clampToMedia(positionMs: Long): Long {
+        val duration = player.duration
+        return if (duration > 0 && duration != C.TIME_UNSET) {
+            positionMs.coerceIn(0, (duration - END_GUARD_MS).coerceAtLeast(0))
+        } else {
+            positionMs.coerceAtLeast(0)
+        }
+    }
+
+    override fun request(kind: String) {
+        if (blockedByPendingAsk()) return
+        room.request(kind)
+        message(if (kind == "pause") "Asked the host to pause." else "Asked the host to play.")
+    }
+    override fun requestMovie(item: MediaItem) {
+        if (blockedByPendingAsk()) return
+        room.request("movie", MovieRequest(item.id, item.name, item.poster))
+        message("Asked the host to play “${item.name}”.")
+    }
+
+    /** An ask the host never answered stops blocking; the next tap sends a fresh one. */
+    private fun blockedByPendingAsk(): Boolean {
+        val session = room.session.value
+        val pending = session.pendingRequest ?: return false
+        if (System.currentTimeMillis() - session.pendingSince > PENDING_ASK_MS) {
+            room.clearPending()
+            return false
+        }
+        message(
+            if (pending == "movie") "The host is still answering your last request."
+            else "The host is still answering your last request.",
+        )
+        return true
+    }
+    override fun requestTitle() {
+        if (!isGuest()) { message("Join a room to ask the host for a title."); return }
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        mutableState.update {
+            it.copy(
+                tab = AppTab.SEARCH,
+                requestingTitle = true,
+                detail = null,
+                loadingDetail = false,
+                sourceSheet = false,
+                searchFocus = it.searchFocus + 1,
+            )
+        }
+        message("Find a title, then tap it to send the request.")
+    }
+    override fun dismissRequestToast() {
+        val id = state.value.requestToast?.id
+        if (id != null) toastSeen.add(id)
+        updateRequestToast(room.session.value)
+        // Showing the next queued ask right away; the toast itself hides when none is left.
+        if (state.value.requestToast?.id == id) mutableState.update { it.copy(requestToast = null) }
+    }
+    override fun kick(id: String) = room.kick(id)
+    override fun resolve(id: String, accepted: Boolean) {
+        val pending = room.session.value.requests.find { it.id == id } ?: return
+        room.resolve(id, accepted)
+        if (!accepted) return
+        when (pending.kind) {
+            "pause" -> player.pause()
+            "play" -> player.play()
+            "movie" -> pending.payload?.let { acceptMovieRequest(MediaItem(it.imdbId, it.title, poster = it.poster)) }
+        }
+        broadcast()
+    }
+
+    /**
+     * Host accepted a guest's title. Look it up, take the first playable source and start it,
+     * so "Accept" loads the film rather than dropping the host on a detail page to tap again.
+     */
+    private fun acceptMovieRequest(item: MediaItem) {
+        playbackJob?.cancel()
+        sourcesJob?.cancel()
+        currentItem = item
+        currentSource = null
+        currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        lastRemote = null
+        guestSourceKey = null
+        watchedForThisPlayback = false
+        lastProgressSavedAt = 0L
+        mutableState.update {
+            it.copy(
+                roomSheet = false,
+                requestingTitle = false,
+                detail = null,
+                sourceSheet = false,
+                playback = PlaybackUi(
+                    visible = true,
+                    expanded = true,
+                    title = item.name,
+                    poster = item.poster,
+                    buffering = true,
+                    sourceLabel = "Guest request",
+                ),
+            )
+        }
+        playbackJob = viewModelScope.launch {
+            try {
+                player.stop()
+                val repo = withContext(Dispatchers.IO) { repository }
+                val meta = repo.meta(item.type, item.id)
+                val episode = meta.videos.filter { it.season > 0 }
+                    .minWithOrNull(compareBy<Episode> { it.season }.thenBy { it.episode })
+                val target: Episode? = episode
+                val id = target?.id ?: meta.id
+                val title = if (target != null) "${meta.name} · S${target.season} E${target.episode}" else meta.name
+                currentItem = meta
+                mutableState.update {
+                    it.copy(
+                        detail = null,
+                        selectedEpisode = target,
+                        selectedSeason = target?.season ?: it.selectedSeason,
+                        playback = it.playback.copy(
+                            title = title,
+                            buffering = true,
+                            seriesId = meta.id.takeIf { meta.type == "series" },
+                            season = target?.season ?: 0,
+                            episode = target?.episode ?: 0,
+                        ),
+                    )
+                }
+                val memoryKey = progressKey(meta.id, target)
+                val streams = rankedStreams(meta.type, id, memoryKey)
+                val source = streams.firstOrNull()
+                    ?: error("No sources found for that title right now.")
+                currentSource = source
+                val media = resolveSource(source, state.value.settings.engineMode)
+                currentMedia = media
+                rememberSource(memoryKey, source)
+                if (room.session.value.local && room.session.value.role == RoomRole.HOST)
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                activeSubtitle = null
+                startPlayer(media.url, title, item.poster, 0L, true)
+                broadcast()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutableState.update {
+                    it.copy(playback = it.playback.copy(buffering = false, error = friendlyError(e, "Could not start that title.")))
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ library
+
+    override fun toggleLibrary(item: MediaItem) {
+        libraryStore.remember(item)
+        val next = libraryStore.toggleLibrary(item)
+        mutableState.update { it.copy(library = next) }
+        message(if (next.any { it.id == item.id }) "Added to your library." else "Removed from your library.")
+        val account = state.value.account ?: return
+        val onShelf = next.any { it.id == item.id }
+        pushToAccount { stremioSync.pushItem(account, item, inLibrary = onShelf) }
+    }
+
+    override fun toggleWatched(key: String, item: MediaItem?) {
+        val watched = libraryStore.toggleWatched(key)
+        mutableState.update { it.copy(watched = watched) }
+        val account = state.value.account ?: return
+        val target = item ?: libraryStore.knownItem(key.substringBefore('|')) ?: return
+        libraryStore.remember(target)
+        pushToAccount { stremioSync.pushItem(account, target) }
+    }
+
+    // ------------------------------------------------------------------ account
+
+    override fun showAccount(show: Boolean) {
+        mutableState.update { it.copy(accountSheet = show, accountError = null) }
+    }
+
+    override fun signIn(email: String, password: String) = authenticate {
+        accountClient.login(email, password)
+    }
+
+    override fun signInWithToken(token: String) = authenticate {
+        accountClient.loginWithToken(token)
+    }
+
+    override fun signOut() {
+        val account = state.value.account ?: return
+        mutableState.update { it.copy(accountBusy = true, accountError = null) }
+        viewModelScope.launch {
+            accountClient.logout(account)
+            accountStore.clear()
+            stremioSync.forget()
+            mutableState.update {
+                it.copy(
+                    account = null,
+                    accountBusy = false,
+                    accountError = null,
+                    accountSheet = false,
+                    syncing = false,
+                    lastSyncAt = 0,
+                    syncMessage = null,
+                )
+            }
+            message("Signed out of Stremio. The library stays on this phone.")
+        }
+    }
+
+    override fun syncNow() = syncAccount(pushLocal = true)
+
+    private fun authenticate(block: suspend () -> StremioAccount) {
+        if (state.value.accountBusy) return
+        if (!accountStore.secure) {
+            mutableState.update {
+                it.copy(accountError = "This phone can't store a sign-in securely, so Tandem can't sign in here.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            mutableState.update { it.copy(accountBusy = true, accountError = null) }
+            try {
+                val account = block()
+                accountStore.save(account)
+                stremioSync.forget()
+                mutableState.update {
+                    it.copy(
+                        account = account,
+                        accountBusy = false,
+                        accountError = null,
+                        accountSheet = false,
+                    )
+                }
+                message("Signed in to Stremio.")
+                syncAccount(pushLocal = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(accountBusy = false, accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Pulls the Stremio library into the local mirror, then (on sign-in and on demand) uploads
+     * whatever the mirror has that the account does not. The first upload is how marks made
+     * before signing in become the account's.
+     */
+    private fun syncAccount(pushLocal: Boolean) {
+        val account = state.value.account ?: return
+        if (state.value.syncing) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(syncing = true, accountError = null, syncMessage = null) }
+            try {
+                val result = stremioSync.pull(account)
+                val pushed = if (pushLocal) {
+                    stremioSync.pushAll(account) { id ->
+                        libraryStore.knownItem(id) ?: libraryStore.library().firstOrNull { it.id == id }
+                    }
+                } else {
+                    0
+                }
+                val addedAddons = syncAddons(account, pushLocal)
+                mutableState.update {
+                    it.copy(
+                        library = result.library,
+                        watched = result.watched,
+                        continueWatching = result.progress
+                            .filter { entry -> entry.fraction < 0.95f }
+                            .sortedByDescending { entry -> entry.at }
+                            .take(12),
+                        syncing = false,
+                        lastSyncAt = System.currentTimeMillis(),
+                        syncMessage = when {
+                            pushed > 0 -> "Uploaded $pushed titles."
+                            addedAddons > 0 -> "Added $addedAddons addons from Stremio."
+                            else -> null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(syncing = false, accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes a local change back without blocking or interrupting playback. A failed push is
+     * reported in the account sheet; the local mirror remains the fallback and the next Sync now
+     * retries it.
+     */
+    private fun pushToAccount(block: suspend () -> Unit) {
+        if (state.value.account == null) return
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(accountError = accountMessage(e))
+                }
+            }
+        }
+    }
+
+    private fun accountMessage(error: Throwable): String = when (error) {
+        is StremioApiException -> error.message ?: "Stremio couldn't do that."
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: "Couldn't reach Stremio. Check your connection and try again."
+    }
+
+    // ------------------------------------------------------------------ addons
+
+    override fun showAddons(show: Boolean) {
+        mutableState.update { it.copy(addonSheet = show, addonError = null, addonMessage = null) }
+        if (show) {
+            loadAddons()
+            refreshConfiguredAddons()
+        }
+    }
+
+    override fun addAddon(url: String) {
+        if (state.value.addonBusy) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(addonBusy = true, addonError = null, addonMessage = null) }
+            try {
+                val installed = withContext(Dispatchers.IO) { addonStore.install(url) }
+                val all = withContext(Dispatchers.IO) { addonStore.addons() }
+                mutableState.update {
+                    it.copy(addons = all, addonBusy = false, addonMessage = "Added ${installed.name}.")
+                }
+                addonsChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(addonBusy = false, addonError = addonMessageFor(e)) }
+            }
+        }
+    }
+
+    override fun removeAddon(transportUrl: String) {
+        mutateAddons { addonStore.remove(transportUrl) }
+    }
+
+    override fun toggleAddon(transportUrl: String, enabled: Boolean) {
+        mutateAddons { addonStore.setEnabled(transportUrl, enabled) }
+    }
+
+    override fun moveAddon(transportUrl: String, up: Boolean) {
+        mutateAddons { addonStore.move(transportUrl, up) }
+    }
+
+    override fun showAddonHub(show: Boolean) {
+        mutableState.update { it.copy(addonHubVisible = show, addonHubError = null) }
+        if (show && state.value.addonHub.isEmpty() && !state.value.addonHubLoading) refreshAddonHub()
+    }
+
+    override fun refreshAddonHub() {
+        if (state.value.addonHubLoading) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(addonHubLoading = true, addonHubError = null) }
+            try {
+                val entries = withContext(Dispatchers.IO) { addonStore.hub() }
+                mutableState.update { it.copy(addonHub = entries, addonHubLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(addonHubLoading = false, addonHubError = addonMessageFor(e))
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the configuration page the addon publishes at `<transport>/configure`, then re-reads
+     * its manifest when the user comes back, because a configured addon serves a different one.
+     */
+    override fun configureAddon(transportUrl: String) {
+        val addon = state.value.addons.firstOrNull { it.transportUrl == transportUrl } ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(addon.configureUrl))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = runCatching { app.startActivity(intent) }.isSuccess
+        if (!opened) {
+            message("No browser is available to open this addon's settings.")
+            return
+        }
+        viewModelScope.launch {
+            delay(2_000)
+            runCatching { withContext(Dispatchers.IO) { addonStore.refresh(transportUrl) } }
+            loadAddons()
+        }
+    }
+
+    private fun loadAddons() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val installed = addonStore.addons()
+            mutableState.update { it.copy(addons = installed) }
+        }
+    }
+
+    /** Configurable addons are the only ones whose manifest can change behind our back. */
+    private fun refreshConfiguredAddons() {
+        val targets = state.value.addons.filter { it.configurable }.map { it.transportUrl }
+        if (targets.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var changed = false
+            targets.forEach { url ->
+                if (runCatching { addonStore.refresh(url) }.isSuccess) changed = true
+            }
+            if (changed) {
+                val installed = addonStore.addons()
+                mutableState.update { it.copy(addons = installed) }
+            }
+        }
+    }
+
+    private fun mutateAddons(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { block() }
+                loadAddons()
+                addonsChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(addonError = addonMessageFor(e)) }
+            }
+        }
+    }
+
+    /** A changed addon set changes catalogs, sources and the account's collection. */
+    private fun addonsChanged() {
+        refreshHome()
+        state.value.account?.let { account ->
+            viewModelScope.launch {
+                try {
+                    val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
+                    accountClient.setAddons(account, descriptors)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The local set is authoritative for this phone; the next sync retries.
+                }
+            }
+        }
+    }
+
+    /** Pulls the account's addon collection and writes back anything this phone added. */
+    private suspend fun syncAddons(account: StremioAccount, pushLocal: Boolean): Int {
+        return try {
+            val remote = accountClient.addons(account)
+            val added = withContext(Dispatchers.IO) { addonStore.mergeRemote(remote) }
+            val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
+            // Order is part of the collection: it decides which source is listed first, so the
+            // comparison is ordered, not a set.
+            val remoteOrder = remote.mapNotNull { descriptor -> addonUrlOf(descriptor) }
+            val localOrder = descriptors.mapNotNull { descriptor -> addonUrlOf(descriptor) }
+            if (descriptors.isNotEmpty() && (pushLocal || added > 0 || remoteOrder != localOrder)) {
+                accountClient.setAddons(account, descriptors)
+            }
+            val installed = withContext(Dispatchers.IO) { addonStore.addons() }
+            mutableState.update { it.copy(addons = installed) }
+            // A running home load already has the new addons in `installed()`; cancelling it
+            // just to start the same seven requests again doubled every signed-in launch.
+            if (added > 0) loadHome(force = false)
+            added
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Signing in must not fail because the addon collection is unavailable.
+            android.util.Log.w(PLAYBACK_TAG, "addon sync failed: ${e.message}")
+            0
+        }
+    }
+
+    /** The transport root of a `Descriptor`, or null when it has none. */
+    private fun addonUrlOf(descriptor: kotlinx.serialization.json.JsonObject): String? {
+        val raw = (descriptor["transportUrl"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
+        return normalizeAddonUrl(raw)?.lowercase()
+    }
+
+    private fun addonMessageFor(error: Throwable): String = when (error) {
+        is AddonException -> error.message ?: "That addon couldn't be added."
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: "That addon couldn't be added. Check the link and your connection."
+    }
+
+    // ------------------------------------------------------------------ subtitles
+
+    /**
+     * Asks every installed subtitle addon once per attach. Empty is a normal answer, so a failure
+     * here never interrupts playback or surfaces an error over the film.
+     */
+    private fun loadAddonSubtitles(item: MediaItem?, episode: Episode?) {
+        val id = when {
+            item == null -> return
+            item.type == "series" -> episode?.id
+            else -> item.id
+        }
+        if (id.isNullOrBlank()) return
+        subtitleJob?.cancel()
+        mutableState.update { it.copy(addonSubtitles = emptyList(), selectedSubtitle = null) }
+        subtitleJob = viewModelScope.launch {
+            val tracks = try {
+                val repo = withContext(Dispatchers.IO) { repository }
+                repo.subtitles(item.type, id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            mutableState.update { it.copy(addonSubtitles = tracks) }
+        }
+    }
+
+    override fun selectSubtitle(subtitle: SubtitleOption?) {
+        val media = currentMedia ?: return
+        val position = player.currentPosition.coerceAtLeast(0)
+        val playing = player.playWhenReady
+        activeSubtitle = subtitle
+        attachMedia(
+            url = media.url,
+            title = state.value.playback.title,
+            poster = state.value.playback.poster,
+            position = position,
+            playing = playing,
+            subtitle = subtitle,
+        )
+        mutableState.update {
+            it.copy(selectedSubtitle = subtitle?.id, playback = it.playback.copy(buffering = true))
+        }
+    }
+
+    /**
+     * Metadata for anything played is kept in the background so a later account push can name a
+     * watched mark created before the next detail fetch. Confined to one coroutine, so two plays
+     * cannot lose each other's record in a read-modify-write.
+     */
+    private fun rememberItem(item: MediaItem?) {
+        if (item == null || item.id.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            rememberLock.withLock { libraryStore.remember(item) }
+        }
+    }
+
+    /**
+     * Continue watching opens the exact spot: the item is bookmarked from its saved progress,
+     * the first usable source is resolved, and the player starts at the stored position.
+     */
+    override fun openContinue(entry: ContinueItem) {
+        val item = entry.item
+        val episode = entry.episode
+        currentItem = item
+        rememberItem(item)
+        currentSource = null
+        currentMedia = null
+        activeSubtitle = null
+        mutableCues.value = emptyList()
+        lastRemote = null
+        guestSourceKey = null
+        watchedForThisPlayback = false
+        lastProgressSavedAt = 0L
+        val title = if (episode != null) "${item.name} · S${episode.season} E${episode.episode}" else item.name
+        mutableState.update {
+            it.copy(
+                tab = AppTab.DISCOVER,
+                detail = null,
+                sourceSheet = false,
+                selectedSeason = episode?.season ?: 1,
+                selectedEpisode = episode,
+                playback = PlaybackUi(
+                    visible = true,
+                    title = title,
+                    poster = item.poster,
+                    buffering = true,
+                    seriesId = item.id.takeIf { item.type == "series" },
+                    season = episode?.season ?: 0,
+                    episode = episode?.episode ?: 0,
+                ),
+            )
+        }
+        playbackJob?.cancel()
+        playbackJob = viewModelScope.launch {
+            try {
+                player.stop()
+                mutableCues.value = emptyList()
+                val memoryKey = progressKey(item.id, episode)
+                val streams = rankedStreams(item.type, episode?.id ?: item.id, memoryKey)
+                val source = streams.firstOrNull()
+                    ?: error("No sources found for this title right now.")
+                currentSource = source
+                val media = resolveSource(
+                    source,
+                    state.value.settings.engineMode,
+                    startOffsetMs = entry.positionMs,
+                    durationMs = entry.durationMs,
+                )
+                currentMedia = media
+                rememberSource(memoryKey, source)
+                if (room.session.value.local && room.session.value.role == RoomRole.HOST)
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                activeSubtitle = null
+                startPlayer(media.url, title, item.poster, entry.positionMs, true)
+                broadcast()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = friendlyError(e, "Could not resume this title."))) }
+            }
+        }
+    }
+
+    /**
+     * Save a resume point every few seconds while something is playing, and immediately when the
+     * player is being closed or paused. Within 20 s of the end the title flips to watched instead,
+     * so a film that stops one second short of the credits does not become a resume point.
+     */
+    private fun saveProgressIfNeeded(force: Boolean = false) {
+        val playback = state.value.playback
+        val item = currentItem ?: return
+        if (!playback.visible) return
+        val clock = mutableProgress.value
+        val duration = clock.durationMs.takeIf { it > 0 } ?: playback.durationMs
+        if (duration <= 0) return
+        if (clock.positionMs >= duration - FINISH_WINDOW_MS) {
+            finishWatching()
+            return
+        }
+        if (playback.ended) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastProgressSavedAt < PROGRESS_INTERVAL_MS) return
+        lastProgressSavedAt = now
+        val episode = episodeFor(playback, item)
+        val position = clock.positionMs
+        val account = state.value.account
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = libraryStore.saveProgress(item, episode, position, duration)
+            val rail = saved
+                .filter { entry: ContinueItem -> entry.fraction < 0.95f }
+                .sortedByDescending { entry: ContinueItem -> entry.at }
+                .take(12)
+            withContext(Dispatchers.Main) { mutableState.update { it.copy(continueWatching = rail) } }
+            rememberItem(item)
+            if (account != null && (force || now - lastProgressPushAt >= REMOTE_PROGRESS_INTERVAL_MS)) {
+                lastProgressPushAt = now
+                libraryStore.entryFor(item.id, episode)?.let { entry ->
+                    pushToAccount { stremioSync.pushItem(account, item, progress = entry) }
+                }
+            }
+        }
+    }
+
+    /** Reaching the end marks the film or episode watched and drops its resume point. */
+    private fun finishWatching() {
+        if (watchedForThisPlayback) return
+        val playback = state.value.playback
+        val item = currentItem ?: return
+        val played = mutableProgress.value.durationMs.takeIf { it > 0 } ?: playback.durationMs
+        if (played <= 0) return
+        watchedForThisPlayback = true
+        val episode = episodeFor(playback, item)
+        val key = progressKey(item.id, episode)
+        val account = state.value.account
+        viewModelScope.launch(Dispatchers.IO) {
+            val watched = libraryStore.markWatched(key)
+            libraryStore.removeProgress(key)
+            val rail = libraryStore.continueWatching()
+            withContext(Dispatchers.Main) {
+                mutableState.update { it.copy(watched = watched, continueWatching = rail) }
+            }
+            if (account != null) {
+                libraryStore.remember(item)
+                pushToAccount {
+                    stremioSync.pushItem(account, item, clearProgress = true)
+                }
+            }
+        }
+    }
+
+    private fun episodeFor(playback: PlaybackUi, item: MediaItem): Episode? {
+        if (item.type != "series") return null
+        return item.videos.firstOrNull { it.season == playback.season && it.episode == playback.episode }
+            ?: state.value.selectedEpisode
+    }
+
+    // ------------------------------------------------------------------ storage
+
+    override fun refreshStorage() {
+        viewModelScope.launch {
+            val buckets = withContext(Dispatchers.IO) { storageAudit.scan() }
+            mutableState.update { it.copy(storage = buckets, storageTotal = buckets.sumOf { bucket -> bucket.bytes }) }
+        }
+    }
+
+    override fun clearStorage(bucketId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { storageAudit.clear(bucketId) }
+            refreshStorage()
+            message("Cleared.")
+        }
+    }
+
+    // ------------------------------------------------------------------- engine
+
+    override fun selectEnginePreset(preset: EnginePreset) {
+        val settings = state.value.settings
+        val next = when (preset) {
+            EnginePreset.STREMIO_APP -> settings.copy(
+                engineMode = EngineMode.STREMIO,
+                stremioUrl = AppSettings.DEFAULT_STREMIO_URL,
+                engineCustom = false,
+            )
+            EnginePreset.BUILT_IN -> settings.copy(engineMode = EngineMode.STANDALONE, engineCustom = false)
+            EnginePreset.CUSTOM -> settings.copy(
+                engineMode = EngineMode.STREMIO,
+                // The remembered address is the whole point of the preset; a first use starts
+                // from the loopback default so the field is editable rather than empty.
+                stremioUrl = settings.customStremioUrl.ifBlank { AppSettings.DEFAULT_STREMIO_URL },
+                engineCustom = true,
+            )
+        }
+        updateSettings(next)
+    }
+
+    override fun updateSettings(settings: AppSettings) {
+        val previous = state.value.settings
+        val engineChanged = settings.engineMode != previous.engineMode || settings.stremioUrl != previous.stremioUrl
+        // A failed session is a dead end; let the user switch engines from Settings to recover.
+        if (engineChanged && state.value.playback.visible && state.value.playback.error == null) {
+            message("Close playback before changing the streaming engine."); return
+        }
+        try {
+            val saved = settingsStore.save(settings)
+            mutableState.update { current ->
+                current.copy(
+                    settings = saved,
+                    engineAvailable = if (engineChanged) null else current.engineAvailable,
+                    engineTestMessage = if (engineChanged) null else current.engineTestMessage,
+                )
+            }
+            if (engineChanged && state.value.playback.visible) {
+                // The player is showing a failure; restart it on the new engine right away.
+                retryPlayback()
+            }
+            if (engineChanged) probeEngine()
+        }
+        catch (e: Exception) { message(e.message ?: "Check your settings.") }
+    }
+
+    override fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean) {
+        val normalized = style.normalized()
+        mutableState.update { current ->
+            current.copy(settings = current.settings.copy(subtitles = normalized))
+        }
+        if (persist) {
+            subtitleSaveJob?.cancel()
+            subtitleSaveJob = viewModelScope.launch(Dispatchers.IO) {
+                runCatching { settingsStore.saveSubtitles(normalized) }
+            }
+        }
+    }
+
+    override fun probeEngine() {
+        if (state.value.engineChecking) return
+        viewModelScope.launch {
+            val settings = state.value.settings
+            mutableState.update { it.copy(engineChecking = true, engineTestMessage = null) }
+            var provider: TorrentEngine? = null
+            var adopted = false
+            try {
+                provider = withContext(Dispatchers.IO) {
+                    if (settings.engineMode == EngineMode.STREMIO) StremioEngine(app.client, settings.stremioUrl)
+                    else StandaloneEngine(app)
+                }
+                val available = withContext(Dispatchers.IO) { provider.probe() }
+                withContext(Dispatchers.IO) {
+                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, available)
+                }
+                // The probe already paid for a live session or a bound server: keep it instead
+                // of closing it and starting the identical object on the first play.
+                val ready = provider
+                if (available && ready != null && !state.value.playback.visible) {
+                    adopted = adoptEngine(ready, settings.engineMode, settings.stremioUrl)
+                }
+                val explanation = when {
+                    available && settings.engineMode == EngineMode.STREMIO ->
+                        "Working: Stremio answered at ${settings.stremioUrl}."
+                    available -> "Working: the built-in engine is ready on this phone."
+                    settings.engineMode == EngineMode.STREMIO ->
+                        "No answer from ${settings.stremioUrl}. Open Stremio on this phone and keep it running, or choose the built-in engine."
+                    else -> "The built-in engine could not start on this phone. Try this phone's Stremio app instead."
+                }
+                mutableState.update { it.copy(engineChecking = false, engineAvailable = available, engineTestMessage = explanation) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                withContext(Dispatchers.IO) {
+                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, false)
+                }
+                mutableState.update {
+                    it.copy(
+                        engineChecking = false,
+                        engineAvailable = false,
+                        engineTestMessage = "The test could not finish. Check the address and try again.",
+                    )
+                }
+            } finally {
+                if (!adopted) {
+                    withContext(kotlinx.coroutines.NonCancellable) { runCatching { provider?.close() } }
+                }
+            }
+        }
+    }
+
+    /**
+     * Use a cached engine verdict when it is fresh, so a resume does not pay for a probe that
+     * said the same thing minutes ago. The Settings Test still forces a real probe.
+     */
+    private fun warmEngineVerdict() {
+        viewModelScope.launch {
+            val settings = state.value.settings
+            val cached = withContext(Dispatchers.IO) {
+                settingsStore.cachedVerdict(settings.engineMode, settings.stremioUrl)
+            }
+            when {
+                cached != null -> mutableState.update { it.copy(engineAvailable = cached) }
+                settings.engineMode == EngineMode.STREMIO -> probeEngine()
+            }
+        }
+    }
+
+    private fun adoptEngine(provider: TorrentEngine, mode: EngineMode, base: String): Boolean {
+        val settledBase = base.trim().trimEnd('/')
+        val current = engine
+        if (current === provider) return true
+        if (current != null && engineMode == mode && engineBase == settledBase) {
+            // A matching engine is already live; keep the probe's verdict, drop the extra session.
+            return false
+        }
+        engineStatusJob?.cancel()
+        engine?.close()
+        engine = provider
+        engineMode = mode
+        engineBase = settledBase
+        engineStatusJob = viewModelScope.launch {
+            provider.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } }
+        }
+        return true
+    }
+
+    override fun useBuiltInEngine() {
+        val settings = state.value.settings.copy(engineMode = EngineMode.STANDALONE)
+        try {
+            val saved = settingsStore.save(settings)
+            mutableState.update { it.copy(settings = saved, engineAvailable = null) }
+        } catch (e: Exception) {
+            message(e.message ?: "Could not switch the engine.")
+            return
+        }
+        val source = currentSource
+        if (source != null) play(source) else probeEngine()
+    }
+
+    override fun openStremio() {
+        val intent = listOf("com.stremio.one", "com.stremio.two").firstNotNullOfOrNull { app.packageManager.getLaunchIntentForPackage(it) }
+        if (intent != null) app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        else runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.stremio.com/downloads")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    override fun selectTrack(id: String) {
+        val parts = id.split(':')
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (id == "text:off") builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        else if (parts.size == 3) {
+            val type = parts[0].toIntOrNull() ?: return
+            val group = player.currentTracks.groups.getOrNull(parts[1].toIntOrNull() ?: return) ?: return
+            val index = parts[2].toIntOrNull() ?: return
+            builder.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+        }
+        player.trackSelectionParameters = builder.build()
+    }
+
+    private fun refreshTracks(tracks: Tracks) {
+        fun options(type: Int) = tracks.groups.flatMapIndexed { groupIndex, group ->
+            if (group.type != type) emptyList() else (0 until group.length).filter { group.isTrackSupported(it) }.map { trackIndex ->
+                val format = group.getTrackFormat(trackIndex)
+                val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
+                PlayerTrack("$type:$groupIndex:$trackIndex", format.label ?: language ?: if (type == C.TRACK_TYPE_AUDIO) "Audio ${trackIndex + 1}" else "Subtitles ${trackIndex + 1}", group.isTrackSelected(trackIndex))
+            }
+        }
+        val text = options(C.TRACK_TYPE_TEXT)
+        mutableState.update { it.copy(audioTracks = options(C.TRACK_TYPE_AUDIO), subtitleTracks = listOf(PlayerTrack("text:off", "Off", text.none { track -> track.selected })) + text) }
+    }
+
+    private fun message(message: String) { mutableState.update { it.copy(message = message) } }
+    override fun clearMessage() { mutableState.update { it.copy(message = null) } }
+    override fun checkForUpdates() = updater.check()
+    override fun downloadUpdate() = updater.download()
+    override fun installUpdate() = updater.install()
+    override fun dismissUpdate() = updater.dismiss()
+    fun onResume() {
+        updater.onResume()
+        warmEngineVerdict()
+        // The first frame does the restore; a later resume only re-checks if it never happened.
+        if (startupDone) resumeRoomIfNeeded()
+    }
+
+    /**
+     * A live room survives the app going to the background (the process keeps the socket and,
+     * for a LAN host, a foreground service keeps the listener). After process death this
+     * rebuilds it: a LAN host rebinds the same port and code, a guest rejoins the same code, and
+     * a relay host opens a fresh room because the relay is authoritative for its own codes.
+     */
+    private fun resumeRoomIfNeeded() {
+        if (resumeChecked) return
+        resumeChecked = true
+        if (state.value.room.phase != RoomPhase.IDLE) return
+        viewModelScope.launch {
+            // Reading preferences is disk work, and this now runs behind the first frame.
+            val stored = withContext(Dispatchers.IO) { roomStore.load() } ?: return@launch
+            if (System.currentTimeMillis() - stored.at > RoomPersistence.MAX_AGE_MS) {
+                // The relay's grace window expired long ago and the guests left; rebuilding this
+                // room only bought a doomed reconnect and a tab switch on every launch.
+                withContext(Dispatchers.IO) { roomStore.clear() }
+                return@launch
+            }
+            // No tab switch: the room shows up in Together, and Discover stays the first screen.
+            val settings = state.value.settings
+            val name = settings.name.ifBlank { stored.name }
+            if (stored.role == RoomRole.HOST) {
+                if (stored.local) {
+                    room.hostLocal(name, stored.port, stored.code)
+                } else {
+                    // The relay keeps a dropped room for a grace window; reclaim the code so
+                    // every link already shared still works.
+                    room.hostRelay(name, settings.relayUrl, stored.code)
+                }
+            } else {
+                room.join(JoinTarget(stored.code, stored.hostAddress, stored.port), name, settings.relayUrl)
+            }
+            message("Restoring room ${stored.code}.")
+        }
+    }
+
+    private fun persistRoom(session: RoomSession) {
+        // The initial IDLE emission arrives before the first resume; do not mistake it for
+        // the user closing the room and wipe the session that is about to be restored.
+        if (session.phase == RoomPhase.IDLE && !resumeChecked) return
+        // The session flow emits on every roster and snapshot change; only a real identity or
+        // phase change needs a disk write or a service call.
+        val marker = "${session.phase}|${session.role}|${session.code}|${session.local}"
+        if (marker == roomMarker) return
+        roomMarker = marker
+        when (session.phase) {
+            RoomPhase.LIVE -> {
+                roomStore.save(session, state.value.settings.name)
+                if (session.role == RoomRole.HOST) RoomService.start(app) else RoomService.stop(app)
+            }
+            RoomPhase.CONNECTING, RoomPhase.RECONNECTING -> {
+                if (session.role == RoomRole.HOST) RoomService.start(app)
+            }
+            RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> {
+                roomStore.clear()
+                RoomService.stop(app)
+            }
+        }
+    }
+
+    /** One user-facing line for any failure: no DNS or socket plumbing in the UI. */
+    private fun friendlyError(error: Throwable, fallback: String): String {
+        val message = error.message?.trim().orEmpty()
+        val network = error is UnknownHostException || error is ConnectException || error is SocketTimeoutException ||
+            error is IOException && (
+                message.contains("resolve host", true) ||
+                    message.contains("no address associated", true) ||
+                    message.contains("failed to connect", true) ||
+                    message.contains("timeout", true) ||
+                    message.contains("timed out", true) ||
+                    message.contains("connection", true) && message.contains("refused", true)
+                )
+        if (network) return "You're offline. Check your connection and try again."
+        return message.takeIf { it.isNotBlank() && it.length <= 200 } ?: fallback
+    }
+
+    private fun playbackError(error: PlaybackException): String = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This phone cannot decode this source. Try a different source or a lower resolution."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "The stream connection failed. Check the engine and try again."
+        else -> "This source could not play (${error.errorCodeName}). Try another source."
+    }
+
+    override fun onCleared() {
+        player.removeListener(playerListener)
+        player.removeAnalyticsListener(analyticsListener)
+        player.stop()
+        room.close()
+        streamProxy.close()
+        engineStatusJob?.cancel()
+        subtitleSaveJob?.cancel()
+        engine?.close()
+        updater.close()
+        RoomService.stop(app)
+        app.stopService(Intent(app, PlaybackService::class.java))
+        super.onCleared()
+    }
+}

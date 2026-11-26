@@ -1,7 +1,7 @@
 # Signing
 
 Every Cinepair build — local debug, local release, and CI — is signed with
-`signing/[REMOVED].keystore` (alias `cinepair`, store/key password `[REMOVED]`).
+`signing/tandem-release.keystore` (alias `cinepair`, store/key password `[REMOVED]`).
 
 This is deliberate and required. Android refuses to install an update signed by a different key,
 so the updater only works while the installed app and the downloaded APK share one certificate.

@@ -1,6 +1,6 @@
 # Poster visual review — Discover/Home UI pass
 
-Date: 2026-11-23 · Reviewer: design sub-agent (GLM 5.3 Flash, vision) · Scope: `ui/DiscoverScreen.kt`, `ui/CinepairApp.kt` (tab bar layout), `ui/Components.kt` (`SectionTitle`, `PosterCell` layout only), `ui/Theme.kt` (one token). Poster composable, image loading, semantics, and `ImageRequest` untouched. Parent's uncommitted poster-fix edits in `Components.kt` / `DiscoverScreen.kt` / `Icons.kt` preserved verbatim.
+Date: 2026-11-23 · Reviewer: design sub-agent (GLM 5.3 Flash, vision) · Scope: `ui/DiscoverScreen.kt`, `ui/TandemApp.kt` (tab bar layout), `ui/Components.kt` (`SectionTitle`, `PosterCell` layout only), `ui/Theme.kt` (one token). Poster composable, image loading, semantics, and `ImageRequest` untouched. Parent's uncommitted poster-fix edits in `Components.kt` / `DiscoverScreen.kt` / `Icons.kt` preserved verbatim.
 
 ## Screenshots inspected
 
@@ -23,7 +23,7 @@ All 8 PNGs in `out/poster-fix/screenshots/`, viewed directly (vision confirmed w
 - `ui/Theme.kt` — `WpPosterShape` is now `ContinuousCornerShape(12dp)`, same family as `WpGroupShape`. Affects all posters/stills app-wide uniformly. (`WpButtonShape`/`WpSheetShape` untouched; `RoundedCornerShape` import still used.)
 - `ui/Components.kt` — `PosterCell` layout only: poster now sits in an aspect-ratio `Box` with a pressed `Wp.Scrim` overlay clipped to the poster shape (iOS touch-dim). Caption text/color/spacing unchanged. `Poster`, its semantics, and `ImageRequest` construction untouched.
 - `ui/DiscoverScreen.kt` — `RailSection` rhythm: `top 10 / bottom 4`, title-to-posters 10dp (was symmetric 10/10 + 12). Caption→next-header gap ≈14dp (was ≈20). `HomeSkeleton` mirrors the new rhythm.
-- `ui/CinepairApp.kt` — tab bar layout only: tab items dim to 40% alpha while pressed (iOS behavior; previously no feedback). `Wp.Chrome` scrim, hairline, 49dp row, icon/label sizes unchanged.
+- `ui/TandemApp.kt` — tab bar layout only: tab items dim to 40% alpha while pressed (iOS behavior; previously no feedback). `Wp.Chrome` scrim, hairline, 49dp row, icon/label sizes unchanged.
 
 ## Deliberately kept
 

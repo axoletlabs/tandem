@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.Cinepair" parent="Theme.Cinepair.Base">
+    <style name="Theme.Tandem" parent="Theme.Tandem.Base">
         <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>
