@@ -46,15 +46,14 @@ android {
         // a secret: it only keeps the key from being mistaken for an unencrypted blob.
         create("release") {
             storeFile = rootProject.file(
-                // The signing key keeps its historical internal alias and password ("cinepair");
-                // only the file moved. Changing either would need a keystore rewrite for no gain.
-                System.getenv("TANDEM_KEYSTORE_PATH") ?: "signing/tandem-release.keystore",
+                // Provided by the environment: the keystore is not committed (see signing/README.md).
+                System.getenv("TANDEM_KEYSTORE_PATH") ?: throw IllegalArgumentException("Set TANDEM_KEYSTORE_PATH to your local copy of the release keystore"),
             )
             storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: "[REMOVED]"
-            keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "cinepair"
+            keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "tandem"
             keyPassword = System.getenv("TANDEM_KEY_PASSWORD")
                 ?: System.getenv("TANDEM_KEYSTORE_PASSWORD")
-                ?: "[REMOVED]"
+                ?: ""
         }
     }
     buildTypes {

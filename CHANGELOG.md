@@ -1,3 +1,7 @@
+Tandem 0.1.11
+
+- The release signing key moved out of the repository and into CI secrets. Builds from this one on are signed with the new key, which Android treats as a different publisher: update the app one last time by hand from tandem.axolet.com, and everything after that updates normally again.
+
 Tandem 0.1.10
 
 - A new launcher icon: two play marks, interlocked - a tandem of two. It ships as a full adaptive icon with a themed-icon layer, and the playback notification carries the mark's silhouette.
