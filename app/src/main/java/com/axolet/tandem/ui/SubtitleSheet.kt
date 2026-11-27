@@ -175,7 +175,10 @@ private fun SubtitleCustomizerContent(
     val isLandscape = widthDp > heightDp && heightDp < 540.dp
     val maxPreviewHeight = (heightDp * 0.22f).coerceIn(118.dp, 196.dp)
     val landscapePreviewHeight = (heightDp * 0.44f).coerceIn(112.dp, 196.dp)
-    val sectionTrack = if (LocalRaisedSurface.current) Wp.Pressed else Wp.Group
+    // The tab track sits on the sheet background, which is the same color as Wp.Pressed, so it
+    // needs one step up to read as a track at all. Inside the player sheet the backdrop is darker
+    // and Wp.Group is the step.
+    val sectionTrack = if (LocalRaisedSurface.current) Wp.PressedRaised else Wp.Group
 
     if (isLandscape) {
         Row(modifier.fillMaxWidth()) {
