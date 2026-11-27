@@ -140,8 +140,9 @@ class UpdateManager(
                     if (!partial.renameTo(target)) throw IOException("Could not save the verified update.")
                 }
                 readyFile = target
+                // READY is a resting state: the popup shows Install and the user chooses when
+                // the system installer takes over, instead of it appearing behind their back.
                 mutableState.value = state.value.copy(phase = UpdatePhase.READY, progress = 1f)
-                install()
             } catch (e: CancellationException) {
                 partial.delete()
                 throw e
