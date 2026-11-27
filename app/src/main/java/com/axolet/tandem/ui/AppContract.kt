@@ -157,6 +157,8 @@ data class UiState(
     val roomSheet: Boolean = false,
     /** First-run Together setup: name, then a one-screen explainer. */
     val profilePrompt: Boolean = false,
+    /** The name step was closed for now; Together stays usable and offers it again on demand. */
+    val profileDismissed: Boolean = false,
     val online: Boolean = true,
     val message: String? = null,
     val audioTracks: List<PlayerTrack> = emptyList(),
@@ -250,6 +252,7 @@ interface TandemModel {
     fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean = true)
     fun selectEnginePreset(preset: EnginePreset)
     fun saveProfileName(name: String)
+    fun openProfilePrompt()
     fun dismissProfilePrompt()
     fun probeEngine()
     fun openStremio()

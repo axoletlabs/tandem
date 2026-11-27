@@ -166,6 +166,14 @@ fun TandemApp(model: TandemModel) {
 
         if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
 
+        // One quiet line on Home that a newer build exists. It never blocks, leaves on its own,
+        // and a tap goes to Settings, which is where updates are actually handled.
+        if (!inPip) UpdateNotice(
+            state = state,
+            onOpen = { model.selectTab(AppTab.SETTINGS) },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
         // Back behavior: sheet first, then detail/library/subtitles. Player handles its own back (minimize).
         BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
         BackHandler(enabled = subtitleVisible && !state.sourceSheet) { model.showSubtitleSettings(false) }
@@ -430,6 +438,70 @@ private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modi
                 .padding(horizontal = 16.dp, vertical = 11.dp),
         ) {
             WpText(shown, WpType.Sub, Wp.Label, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/**
+ * A newer build exists. This is a notification, not a card: one line, no buttons, gone after a
+ * few seconds. It shows once per build per launch, and only on Home. The full story, with notes,
+ * progress and the install step, lives in Settings.
+ */
+@Composable
+private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val manifest = state.update.available
+    var shownCode by remember { mutableStateOf(0) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(manifest?.versionCode, state.tab) {
+        if (manifest == null || state.update.dismissed) return@LaunchedEffect
+        if (state.tab != AppTab.DISCOVER) return@LaunchedEffect
+        if (shownCode == manifest.versionCode) return@LaunchedEffect
+        shownCode = manifest.versionCode
+        visible = true
+        delay(6_000)
+        visible = false
+    }
+    AnimatedVisibility(
+        visible = visible && manifest != null && state.tab == AppTab.DISCOVER,
+        modifier = modifier
+            .zIndex(2f)
+            .statusBarsPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+        enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it },
+    ) {
+        Row(
+            Modifier
+                .clip(WpGroupShape)
+                .background(Wp.Raised)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    visible = false
+                    onOpen()
+                }
+                .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Wp.Accent),
+            )
+            Spacer(Modifier.width(10.dp))
+            WpText(
+                "Tandem ${manifest?.versionName.orEmpty()} is available",
+                WpType.Sub,
+                Wp.Label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                WpIcons.ChevronRight,
+                contentDescription = null,
+                tint = Wp.SecondaryLabel,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }

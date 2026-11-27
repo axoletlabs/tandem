@@ -50,8 +50,6 @@ import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.CatalogRail
 import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.MediaItem
-import com.axolet.tandem.update.UpdatePhase
-import com.axolet.tandem.update.UpdateState
 
 @Composable
 fun DiscoverScreen(
@@ -85,13 +83,6 @@ fun DiscoverScreen(
 @Composable
 private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.compose.foundation.lazy.LazyListState) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
-        val update = state.update
-        if (update.available != null && !update.dismissed) {
-            item(key = "update-card") {
-                UpdateCard(model, update)
-                Spacer(Modifier.height(14.dp))
-            }
-        }
         if (state.continueWatching.isNotEmpty()) {
             item(key = "continue-watching") {
                 ContinueRail(state.continueWatching, onOpen = model::openContinue)
@@ -293,140 +284,5 @@ private fun HomeSkeleton() {
                 }
             }
         }
-    }
-}
-
-/**
- * Update notice, shown only when a build is actually available and hasn't been dismissed.
- * Failures stay on the card with their reason and a retry, so the flow never dead-ends.
- */
-@Composable
-private fun UpdateCard(model: TandemModel, update: UpdateState) {
-    val manifest = update.available ?: return
-    val notes = updateNotes(manifest.versionName, manifest.changelog)
-    Column(
-        Modifier
-            .padding(horizontal = WpMetrics.ScreenMargin)
-            .clip(WpGroupShape)
-            .background(Wp.Group)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                WpText("Tandem ${manifest.versionName}", WpType.SubMedium, Wp.Label)
-            }
-            if (update.phase != UpdatePhase.DOWNLOADING &&
-                update.phase != UpdatePhase.VERIFYING &&
-                update.phase != UpdatePhase.INSTALLING
-            ) {
-                Icon(
-                    WpIcons.Xmark,
-                    contentDescription = "Dismiss update notice",
-                    tint = Wp.SecondaryLabel,
-                    modifier = Modifier
-                        .size(WpMetrics.MinTouch)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = model::dismissUpdate,
-                        )
-                        .padding(6.dp),
-                )
-            }
-        }
-        if (notes.isNotBlank()) {
-            var expanded by remember(manifest.versionCode) { mutableStateOf(false) }
-            WpText(
-                notes,
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                Modifier
-                    .padding(top = 6.dp)
-                    .fillMaxWidth()
-                    .clickableNoRipple { expanded = !expanded },
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            WpText(
-                if (expanded) "Less" else "More",
-                WpType.Micro,
-                Wp.Accent,
-                Modifier
-                    .padding(top = 4.dp)
-                    .heightIn(min = 28.dp)
-                    .clickableNoRipple { expanded = !expanded },
-            )
-        }
-        if (update.phase == UpdatePhase.ERROR) {
-            Spacer(Modifier.height(10.dp))
-            WpText(
-                update.error ?: "The update could not be installed.",
-                WpType.Sub,
-                Wp.Red,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        when (update.phase) {
-            UpdatePhase.DOWNLOADING -> {
-                UpdateProgressBar(update.progress)
-                WpText(
-                    "Downloading ${"%.0f".format(update.progress * 100)}%",
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 6.dp),
-                )
-            }
-            UpdatePhase.VERIFYING -> {
-                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Spinner(size = 16.dp)
-                    Spacer(Modifier.width(8.dp))
-                    WpText("Verifying the download…", WpType.Micro, Wp.SecondaryLabel)
-                }
-            }
-            UpdatePhase.INSTALLING -> WpText(
-                "Finish in the Android installer.",
-                WpType.Micro,
-                Wp.SecondaryLabel,
-                Modifier.padding(top = 2.dp),
-            )
-            UpdatePhase.READY -> PrimaryButton(
-                text = "Install update",
-                onClick = model::installUpdate,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            UpdatePhase.AVAILABLE -> PrimaryButton(
-                text = "Download update",
-                onClick = model::downloadUpdate,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            UpdatePhase.ERROR -> PrimaryButton(
-                text = "Try again",
-                onClick = model::downloadUpdate,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            else -> Unit
-        }
-    }
-}
-
-/** Thin accent bar for download progress. */
-@Composable
-private fun UpdateProgressBar(progress: Float) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(3.dp)
-            .clip(WpGroupShape)
-            .background(Wp.Tertiary),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                .height(3.dp)
-                .clip(WpGroupShape)
-                .background(Wp.Accent),
-        )
     }
 }

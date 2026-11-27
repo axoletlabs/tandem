@@ -74,17 +74,28 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
 }
 
 /**
- * First visit to Together: ask what to call you, then explain how rooms reach the guest.
- * The name is required; there is no skip or back path until it is saved.
+ * The name step, opened the first time Together is used and whenever a room is started without
+ * one. It covers the Together feature only, and it can be closed: rooms need the name, but the
+ * tab and the rest of the app do not. Saving continues into the room that asked for it.
  */
 @Composable
 private fun ProfileOnboarding(model: TandemModel) {
     var step by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf("") }
     val canContinue = name.isNotBlank()
-    WpSheet(onDismiss = {}, dismissible = false) {
+    WpSheet(onDismiss = model::dismissProfilePrompt) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                IconButtonPlain(
+                    icon = WpIcons.Xmark,
+                    contentDescription = "Close",
+                    tint = Wp.SecondaryLabel,
+                    onClick = model::dismissProfilePrompt,
+                    size = 40.dp,
+                    glyph = 17.dp,
+                )
+            }
             when (step) {
                 0 -> {
                     WpText("What should we call you?", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
@@ -123,6 +134,7 @@ private fun ProfileOnboarding(model: TandemModel) {
                         Spacer(Modifier.height(6.dp))
                         WpText("Enter a name to continue.", WpType.Micro, Wp.SecondaryLabel)
                     }
+                    QuietSheetAction("Not now", model::dismissProfilePrompt)
                 }
                 else -> {
                     WpText("How rooms connect", WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
@@ -141,10 +153,29 @@ private fun ProfileOnboarding(model: TandemModel) {
                         onClick = { model.saveProfileName(name) },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    QuietSheetAction("Use a different name") { step = 0 }
                 }
             }
             Spacer(Modifier.navigationBarsPadding().height(14.dp))
         }
+    }
+}
+
+/** Quiet text action under a sheet's primary button. Keeps the sheet from dead-ending. */
+@Composable
+private fun QuietSheetAction(label: String, onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        Modifier
+            .padding(top = 6.dp)
+            .heightIn(min = WpMetrics.MinTouch)
+            .clickableNoRipple {
+                haptics.tap()
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        WpText(label, WpType.SubMedium, Wp.SecondaryLabel)
     }
 }
 
@@ -205,6 +236,39 @@ private fun IdleContent(model: TandemModel, state: UiState) {
             Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 4.dp),
         )
         Spacer(Modifier.height(14.dp))
+        // The name step was closed for now. The tab still works, and this row is the way back to
+        // it; starting a room asks again on its own.
+        if (!state.settings.namePrompted || state.settings.name.isBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WpMetrics.ScreenMargin)
+                    .clip(WpGroupShape)
+                    .background(Wp.Group)
+                    .clickableNoRipple { model.openProfilePrompt() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).background(Wp.Accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(WpIcons.Person, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    WpText("Set your name", WpType.SubMedium, Wp.Label)
+                    WpText(
+                        "Rooms show this name to everyone in them.",
+                        WpType.Micro,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 1.dp),
+                    )
+                }
+                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         InsetGroup(header = "Rooms", footer = room.message?.takeIf { it.isNotBlank() }) {
             GroupRow(onClick = model::hostRoom) {
                 Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))

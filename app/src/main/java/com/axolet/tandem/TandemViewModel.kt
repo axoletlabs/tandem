@@ -142,6 +142,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var lastResultRid: String? = null
     private var lastBroadcastAt = 0L
     private var lastJoinTarget: JoinTarget? = null
+    /** Set while the name step is open because a room was started, so saving goes on to host. */
+    private var pendingHost = false
     private var resumeChecked = false
     private var playerStartedAt = 0L
     private var toastRequestId: String? = null
@@ -387,9 +389,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             loadingDetail = false,
             sourceSheet = false,
             subtitleSheet = false,
+            // A tab tap leaves the library page; it belongs to the tab it was opened from.
+            libraryOpen = false,
             // Leaving Search abandons a pending "request a title" pick.
             requestingTitle = if (tab == AppTab.SEARCH) it.requestingTitle else false,
-            profilePrompt = if (tab == AppTab.PARTY && !it.settings.namePrompted) true else it.profilePrompt,
+            // The name step belongs to Together alone, and closing it is remembered: the tab keeps
+            // working and asks again when a room is actually started.
+            profilePrompt = tab == AppTab.PARTY && !it.settings.namePrompted && !it.profileDismissed,
         ) }
     }
 
@@ -400,8 +406,16 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             return
         }
         updateSettings(state.value.settings.copy(name = trimmed, namePrompted = true))
-        mutableState.update { it.copy(profilePrompt = false) }
-        // Arriving through a share link prefills the code; once a name exists, finish the join.
+        mutableState.update { it.copy(profilePrompt = false, profileDismissed = false) }
+        // The gate is opened on the way into a room, so saving continues into that room: the host
+        // ask, or the share link whose code is already in the join field.
+        val hosting = pendingHost
+        pendingHost = false
+        if (hosting) {
+            lastJoinTarget = null
+            hostRoom()
+            return
+        }
         val pending = state.value.joinDraft
         if (lastJoinTarget != null && pending.isNotBlank()) {
             lastJoinTarget = null
@@ -409,11 +423,16 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    override fun openProfilePrompt() {
+        mutableState.update { it.copy(profilePrompt = true, profileDismissed = false) }
+    }
+
     override fun dismissProfilePrompt() {
-        // The name step is mandatory: without a name a room cannot show who anybody is.
-        if (state.value.settings.name.isBlank()) return
-        updateSettings(state.value.settings.copy(namePrompted = true))
-        mutableState.update { it.copy(profilePrompt = false) }
+        // Not now is a real answer. The name is only needed once a room is started, so the gate
+        // steps aside instead of holding the screen; the room ask brings it back.
+        pendingHost = false
+        lastJoinTarget = null
+        mutableState.update { it.copy(profilePrompt = false, profileDismissed = true) }
     }
 
     override fun focusSearch() {
@@ -1103,8 +1122,31 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    /**
+     * A room shows the host's or guest's name on the roster, so it cannot start without one.
+     * A missing name opens the dismissible name step and remembers what was attempted, so saving
+     * the name carries on into that room instead of dropping the user back at the list.
+     */
+    private fun roomNameReady(hosting: Boolean = false, join: JoinTarget? = null): Boolean {
+        val settings = state.value.settings
+        if (settings.name.isNotBlank() && settings.namePrompted) return true
+        pendingHost = hosting
+        if (join != null) lastJoinTarget = join
+        mutableState.update {
+            it.copy(
+                tab = AppTab.PARTY,
+                roomSheet = false,
+                profilePrompt = true,
+                profileDismissed = false,
+                joinDraft = join?.code ?: it.joinDraft,
+            )
+        }
+        return false
+    }
+
     override fun hostRoom() {
         if (room.session.value.phase in listOf(RoomPhase.LIVE, RoomPhase.CONNECTING, RoomPhase.RECONNECTING)) { showRoom(true); return }
+        if (!roomNameReady(hosting = true)) return
         mutableState.update { it.copy(roomSheet = true) }
         viewModelScope.launch {
             try {
@@ -1140,6 +1182,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             message(if (live.role == RoomRole.HOST) "You are hosting room ${target.code}." else "You are already in room ${target.code}.")
             return
         }
+        if (!roomNameReady(join = target)) return
         lastJoinTarget = target
         playbackJob?.cancel()
         player.stop()
@@ -1157,8 +1200,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /**
      * A tap on https://tandem.axolet.com/j/CODE. With a name already set the join starts
-     * immediately; otherwise the Together screen opens with the code prefilled and the
-     * mandatory name step in front of it.
+     * immediately; otherwise the Together screen opens with the code filled in and the
+     * dismissible name step over it. Closing the step keeps the code, so joining is one tap.
      */
     override fun handleJoinLink(raw: String) {
         val target = JoinLinks.parse(raw) ?: return
@@ -1178,6 +1221,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 subtitleSheet = false,
                 joinDraft = target.code,
                 profilePrompt = true,
+                profileDismissed = false,
             )
         }
     }
@@ -1875,6 +1919,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 try {
                     val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
                     accountClient.setAddons(account, descriptors)
+                    withContext(Dispatchers.IO) { addonStore.markUploaded() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1888,21 +1933,25 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private suspend fun syncAddons(account: StremioAccount, pushLocal: Boolean): Int {
         return try {
             val remote = accountClient.addons(account)
-            val added = withContext(Dispatchers.IO) { addonStore.mergeRemote(remote) }
+            val merge = withContext(Dispatchers.IO) { addonStore.mergeRemote(remote) }
             val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
             // Order is part of the collection: it decides which source is listed first, so the
             // comparison is ordered, not a set.
             val remoteOrder = remote.mapNotNull { descriptor -> addonUrlOf(descriptor) }
             val localOrder = descriptors.mapNotNull { descriptor -> addonUrlOf(descriptor) }
-            if (descriptors.isNotEmpty() && (pushLocal || added > 0 || remoteOrder != localOrder)) {
+            if (descriptors.isNotEmpty() &&
+                (pushLocal || merge.added > 0 || merge.removed > 0 || remoteOrder != localOrder)
+            ) {
                 accountClient.setAddons(account, descriptors)
+                withContext(Dispatchers.IO) { addonStore.markUploaded() }
             }
             val installed = withContext(Dispatchers.IO) { addonStore.addons() }
             mutableState.update { it.copy(addons = installed) }
             // A running home load already has the new addons in `installed()`; cancelling it
             // just to start the same seven requests again doubled every signed-in launch.
-            if (added > 0) loadHome(force = false)
-            added
+            // A removal changes the rails too, so it refreshes the same way.
+            if (merge.added > 0 || merge.removed > 0) loadHome(force = false)
+            merge.added
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -37,6 +37,13 @@ link or a bare host. The set is ordered: sources and Discover rails follow that 
 order is part of the Stremio collection, so `mergeRemote` preserves remote order and the
 comparison in `syncAddons` is ordered.
 
+Removal mirrors in both directions. An add-on removed here is tombstoned in `tandem.addons` so the
+next pull cannot bring it back, and an add-on removed in another Stremio app is deleted here too:
+the keys the account was known to hold (`tandem.addons` `uploaded`, written after every pull and
+every successful push) separate it from an add-on installed here that has not been uploaded yet.
+That last one survives the pull and goes up with the push. `AddonMirrorTest` covers both cases,
+the remote order and the tombstone.
+
 Cinemeta and Torrentio are the shipped baseline (`isCoreAddon`); removing either asks for a second
 confirmation, because Discover or Sources loses its only worker for that job.
 
@@ -46,5 +53,6 @@ declare `movie`, `series` or `all`, cached for ten minutes in memory, and refres
 ## Verification
 
 `LibrarySourceTest` covers the source policy, the watched-key rules and the sync copy. Add-ons are
-covered by `AddonInstallTest` (URL shapes, core add-ons, hub parsing) and `AddonRepositoryTest`.
+covered by `AddonInstallTest` (URL shapes, core add-ons, hub parsing), `AddonMirrorTest` (account
+removal, fresh local installs, order) and `AddonRepositoryTest`.
 There is no local Gradle build on this box: CI builds, lints and runs the unit tests on every push.

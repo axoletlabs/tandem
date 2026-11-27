@@ -36,6 +36,7 @@ import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.data.StorageBucket
 import com.axolet.tandem.images.ImageDiagnostics
 import com.axolet.tandem.update.UpdatePhase
+import com.axolet.tandem.update.UpdateState
 
 @Composable
 fun SettingsScreen(model: TandemModel, state: UiState) {
@@ -49,6 +50,9 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
     var storageOpen by remember { mutableStateOf(false) }
     // Sizes are on disk: measure them off the main thread whenever this screen opens.
     LaunchedEffect(Unit) { model.refreshStorage() }
+    // The update check lives here now: opening Settings is the automatic check, and its result
+    // is right below. Home only gets a one-line notice.
+    LaunchedEffect(Unit) { model.checkForUpdates() }
 
     LazyColumn(
         Modifier
@@ -290,8 +294,6 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
 
         item {
             InsetGroup(header = "Updates") {
-                ArtworkRow()
-                GroupDivider()
                 GroupRow(onClick = null) {
                     WpText("Version", WpType.Body, Wp.Label, Modifier.weight(1f))
                     WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
@@ -299,6 +301,11 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
                 GroupDivider()
                 UpdateRows(model, state)
             }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            InsetGroup(header = "Artwork") { ArtworkRow() }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -308,26 +315,45 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
     if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
 }
 
-/** Update controls: progress while it runs, the reason and a retry when it stops. */
+/**
+ * Update controls. Checking happens by opening this screen, so the row states the answer rather
+ * than asking for a tap; the row is still tappable for a manual re-check. Progress, the reason a
+ * failure stopped, and the install step stay in the same group, in iOS wording.
+ */
 @Composable
 private fun UpdateRows(model: TandemModel, state: UiState) {
     val update = state.update
     GroupRow(onClick = model::checkForUpdates) {
-        WpText("Check for updates", WpType.Body, Wp.Accent, Modifier.weight(1f))
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            WpText(
+                when (update.phase) {
+                    UpdatePhase.AVAILABLE -> "Update available"
+                    UpdatePhase.READY -> "Ready to install"
+                    UpdatePhase.UP_TO_DATE -> "Up to date"
+                    UpdatePhase.ERROR -> "Couldn't check"
+                    else -> "Check for updates"
+                },
+                WpType.Body,
+                Wp.Accent,
+            )
+            WpText(
+                updateStatus(update),
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 1.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         when (update.phase) {
-            UpdatePhase.CHECKING -> Spinner(size = 18.dp)
+            UpdatePhase.CHECKING, UpdatePhase.VERIFYING -> Spinner(size = 18.dp)
             UpdatePhase.DOWNLOADING -> WpText(
-                "Downloading ${(update.progress * 100).toInt()}%",
+                "${(update.progress * 100).toInt()}%",
                 WpType.Sub,
                 Wp.SecondaryLabel,
             )
-            UpdatePhase.VERIFYING -> WpText("Verifying…", WpType.Sub, Wp.SecondaryLabel)
             UpdatePhase.INSTALLING -> WpText("Installing…", WpType.Sub, Wp.SecondaryLabel)
-            UpdatePhase.UP_TO_DATE -> WpText("Up to date", WpType.Sub, Wp.SecondaryLabel)
-            UpdatePhase.READY -> WpText("Ready to install", WpType.Sub, Wp.Accent)
-            UpdatePhase.AVAILABLE -> WpText("Available", WpType.Sub, Wp.Accent)
-            UpdatePhase.ERROR -> WpText("Failed", WpType.Sub, Wp.Red)
-            UpdatePhase.IDLE -> Unit
+            else -> Unit
         }
     }
     if (update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING) {
@@ -346,70 +372,59 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
     }
     update.error?.takeIf { update.phase == UpdatePhase.ERROR }?.let { error ->
         GroupDivider()
-        GroupRow(onClick = null) {
+        GroupRow(onClick = if (update.available != null) model::downloadUpdate else model::checkForUpdates) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                WpText(error, WpType.Sub, Wp.Red, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                WpText(
-                    "Try again",
-                    WpType.SubMedium,
-                    Wp.Accent,
-                    Modifier
-                        .padding(top = 6.dp)
-                        .heightIn(min = 32.dp)
-                        .clickableNoRipple(model::downloadUpdate),
-                )
+                WpText(error, WpType.Sub, Wp.Red, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                WpText("Try again", WpType.SubMedium, Wp.Accent, Modifier.padding(top = 4.dp))
             }
         }
     }
-    update.available?.let { manifest ->
-        if (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY ||
+    val manifest = update.available
+    if (manifest != null && (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY ||
             update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING ||
-            update.phase == UpdatePhase.INSTALLING
-        ) {
-            GroupDivider()
-            GroupRow(onClick = null) {
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    WpText("What's new in ${manifest.versionName}", WpType.Body, Wp.Label)
-                    val notes = updateNotes(manifest.versionName, manifest.changelog)
-                    if (notes.isNotBlank()) {
-                        WpText(
-                            notes,
-                            WpType.Sub,
-                            Wp.SecondaryLabel,
-                            Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    when (update.phase) {
-                        UpdatePhase.AVAILABLE -> WpText(
-                            "Download update",
-                            WpType.SubMedium,
-                            Wp.Accent,
-                            Modifier
-                                .padding(top = 8.dp)
-                                .heightIn(min = 32.dp)
-                                .clickableNoRipple(model::downloadUpdate),
-                        )
-                        UpdatePhase.READY -> WpText(
-                            "Install update",
-                            WpType.SubMedium,
-                            Wp.Accent,
-                            Modifier
-                                .padding(top = 8.dp)
-                                .heightIn(min = 32.dp)
-                                .clickableNoRipple(model::installUpdate),
-                        )
-                        UpdatePhase.INSTALLING -> WpText(
-                            "Finish in the Android installer.",
-                            WpType.Micro,
-                            Wp.SecondaryLabel,
-                            Modifier.padding(top = 6.dp),
-                        )
-                        else -> Unit
-                    }
+            update.phase == UpdatePhase.INSTALLING)
+    ) {
+        GroupDivider()
+        GroupRow(onClick = null) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                WpText("What's new in ${manifest.versionName}", WpType.Body, Wp.Label)
+                val notes = updateNotes(manifest.versionName, manifest.changelog)
+                if (notes.isNotBlank()) {
+                    WpText(
+                        notes,
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }
+        if (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY) {
+            GroupDivider()
+            GroupRow(onClick = if (update.phase == UpdatePhase.READY) model::installUpdate else model::downloadUpdate) {
+                WpText(
+                    if (update.phase == UpdatePhase.READY) "Install update" else "Download update",
+                    WpType.Body,
+                    Wp.Accent,
+                    Modifier.weight(1f),
+                )
+                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+            }
+        }
     }
+}
+
+/** One line under the update row: where the check stands, in plain words. */
+private fun updateStatus(update: UpdateState): String = when (update.phase) {
+    UpdatePhase.IDLE -> "Tandem checks when this screen opens."
+    UpdatePhase.CHECKING -> "Contacting tandem.axolet.com…"
+    UpdatePhase.UP_TO_DATE -> "Tandem ${BuildConfig.VERSION_NAME} is the newest build."
+    UpdatePhase.AVAILABLE -> "Tandem ${update.available?.versionName.orEmpty()} is ready to download."
+    UpdatePhase.READY -> "Tandem ${update.available?.versionName.orEmpty()} is downloaded."
+    UpdatePhase.DOWNLOADING -> "Downloading the new build."
+    UpdatePhase.VERIFYING -> "Checking the download…"
+    UpdatePhase.INSTALLING -> "Finish in the Android installer."
+    UpdatePhase.ERROR -> "Tap to try again."
 }
 
 /** Every cache the app owns. Sizes share one column. Clear keeps its own slot. */

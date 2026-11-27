@@ -1,3 +1,10 @@
+Tandem 0.1.14
+
+- The library page is its own screen again. It used to be drawn straight over the tab behind it, so the title, the filter row and the shelf landed on top of each other; now it has an opaque background, the grid owns the only scroll, and leaving the tab closes it.
+- Updates live in Settings. Opening Settings checks on its own and the group says where things stand: up to date, what's new, download progress, and the install step. Home shows one quiet line when a build is ready, and it leaves after a few seconds; a tap takes you to Settings.
+- Add-ons mirror the account in both directions. An add-on removed in any Stremio app now leaves this phone at the next sync, while one installed here and not yet uploaded stays put.
+- The name step in Together can be closed. It covers Together alone, comes back when you actually start a room, and a join link keeps its code so joining is still one tap.
+
 Tandem 0.1.13
 
 - The library has a home of its own: keep it on this phone, or use the Stremio account you are signed in to. Switching to the account merges what this phone recorded and then keeps every Stremio app in step; switching back stops syncing and leaves the copy in place.

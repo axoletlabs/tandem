@@ -77,6 +77,9 @@ data class AddonHubEntry(
     val installed: Boolean,
 )
 
+/** What a pull from the account changed locally: new addons in, deleted ones out. */
+internal data class AddonMerge(val added: Int, val removed: Int)
+
 /**
  * The installed addon set, persisted on the phone and shared with the Stremio account.
  *
@@ -231,50 +234,36 @@ internal class AddonStore(
     fun descriptors(): List<JsonObject> = addonDescriptors(addons())
 
     /**
-     * Adds the account's addons that this phone does not have yet, and follows the account's
-     * order for the ones both have. Order is meaningful (it decides which source is offered
-     * first), and a reorder on another device should land here instead of being re-pushed over.
-     * Addons that only exist on this phone keep their place at the end until the next upload.
+     * Follows the account's set: adds what this phone is missing, takes the account's order for
+     * the ones both have, and drops the ones the account no longer has. Order is meaningful (it
+     * decides which source is offered first), so a reorder on another device lands here instead
+     * of being pushed back over it.
+     *
+     * A local addon the account has never seen is kept and uploaded by the caller. One that was
+     * uploaded before and is gone now was deleted on another device, so it is deleted here too.
      */
-    suspend fun mergeRemote(remote: List<JsonObject>): Int = mutex.withLock {
+    suspend fun mergeRemote(remote: List<JsonObject>): AddonMerge = mutex.withLock {
         val current = addons()
-        val gone = removed()
-        val byUrl = current.associateBy { it.transportUrl.lowercase() }
-        val ordered = ArrayList<InstalledAddon>(current.size + remote.size)
-        val seen = HashSet<String>()
-        var added = 0
-        for (descriptor in remote) {
-            val raw = descriptor["transportUrl"]?.jsonPrimitive?.contentOrNull ?: continue
-            val base = normalize(raw) ?: continue
-            val key = base.lowercase()
-            if (key in gone || key in seen) continue
-            seen += key
-            val existing = byUrl[key]
-            if (existing != null) {
-                ordered += existing
-                continue
-            }
-            val manifest = descriptor["manifest"] as? JsonObject ?: continue
-            val body = manifest.toString()
-            val parsed = runCatching { AddonProtocol.parseManifest(base, body) }.getOrNull() ?: continue
-            if (parsed.resources.isEmpty()) continue
-            ordered += InstalledAddon(
-                transportUrl = base,
-                manifestJson = body,
-                enabled = true,
-                addedAt = clock(),
-                resources = parsed.resources.map { it.name },
-            )
-            added++
-        }
-        // Anything local-only (a fresh install that has not been uploaded yet) stays installed.
-        current.forEach { addon ->
-            if (addon.transportUrl.lowercase() !in seen) ordered += addon
-        }
-        val changed = ordered != current
-        if (changed) write(ordered)
-        added
+        val result = mergeAddonLists(current, remote, removed(), uploaded(), clock())
+        if (result.addons != current) write(result.addons)
+        // The pull just read the account, so the account's keys are the truth from here on.
+        preferences.edit().putStringSet(KEY_UPLOADED, result.onAccount).apply()
+        AddonMerge(added = result.added, removed = result.removed)
     }
+
+    /**
+     * Records that the account now holds exactly the local set. A later pull can then tell a
+     * brand-new local addon from one the account deliberately deleted.
+     */
+    suspend fun markUploaded() = mutex.withLock {
+        preferences.edit()
+            .putStringSet(KEY_UPLOADED, addons().map { it.transportUrl.lowercase() }.toSet())
+            .apply()
+    }
+
+    /** The set the account is known to hold, from the last pull or the last successful push. */
+    private fun uploaded(): Set<String> =
+        preferences.getStringSet(KEY_UPLOADED, emptySet()).orEmpty().map { it.lowercase() }.toSet()
 
     /** The community list, cached for a few minutes so reopening the sheet is instant. */
     suspend fun hub(force: Boolean = false): List<AddonHubEntry> = withContext(Dispatchers.IO) {
@@ -356,6 +345,7 @@ internal class AddonStore(
         const val KEY_ADDONS = "installed"
         const val KEY_SEEDED = "seeded"
         const val KEY_REMOVED = "removed"
+        const val KEY_UPLOADED = "uploaded"
         const val INSTALL_TIMEOUT_MS = 20_000L
         const val HUB_TIMEOUT_MS = 25_000L
         const val HUB_TTL_MS = 10 * 60 * 1000L
@@ -367,6 +357,67 @@ internal class AddonStore(
  * Accepts a bare host, a manifest URL, a `stremio://` link and a `/configure` URL, because that
  * is what addon sites and the Stremio apps actually hand people. Returns the transport root.
  */
+/** The outcome of one pull: the new local set, what changed, and what the account holds. */
+internal data class AddonMergeResult(
+    val addons: List<InstalledAddon>,
+    val added: Int,
+    val removed: Int,
+    val onAccount: Set<String>,
+)
+
+/**
+ * The pure half of [AddonStore.mergeRemote]: what the local set becomes after reading the
+ * account's collection. Kept apart from storage so the mirroring rules stay testable.
+ */
+internal fun mergeAddonLists(
+    current: List<InstalledAddon>,
+    remote: List<JsonObject>,
+    gone: Set<String>,
+    uploaded: Set<String>,
+    now: Long,
+): AddonMergeResult {
+    val byUrl = current.associateBy { it.transportUrl.lowercase() }
+    val ordered = ArrayList<InstalledAddon>(current.size + remote.size)
+    val seen = HashSet<String>()
+    var added = 0
+    for (descriptor in remote) {
+        val raw = descriptor["transportUrl"]?.jsonPrimitive?.contentOrNull ?: continue
+        val base = normalizeAddonUrl(raw) ?: continue
+        val key = base.lowercase()
+        if (key in gone || key in seen) continue
+        seen += key
+        val existing = byUrl[key]
+        if (existing != null) {
+            ordered += existing
+            continue
+        }
+        val manifest = descriptor["manifest"] as? JsonObject ?: continue
+        val body = manifest.toString()
+        val parsed = runCatching { AddonProtocol.parseManifest(base, body) }.getOrNull() ?: continue
+        if (parsed.resources.isEmpty()) continue
+        ordered += InstalledAddon(
+            transportUrl = base,
+            manifestJson = body,
+            enabled = true,
+            addedAt = now,
+            resources = parsed.resources.map { it.name },
+        )
+        added++
+    }
+    var removed = 0
+    current.forEach { addon ->
+        val key = addon.transportUrl.lowercase()
+        if (key in seen) return@forEach
+        if (key in uploaded) {
+            removed++
+        } else {
+            // A fresh install that has not reached the account yet.
+            ordered += addon
+        }
+    }
+    return AddonMergeResult(ordered, added, removed, seen.toSet())
+}
+
 internal fun normalizeAddonUrl(raw: String): String? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null

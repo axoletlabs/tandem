@@ -71,7 +71,9 @@ fun LibraryScreen(model: TandemModel, state: UiState) {
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    // The page is an opaque full-screen surface, like Detail and Subtitles: the tab behind it
+    // must never show through, and the grid owns the only vertical scroll.
+    Column(Modifier.fillMaxSize().background(Wp.Canvas).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(46.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -172,7 +174,7 @@ fun LibraryScreen(model: TandemModel, state: UiState) {
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 104.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(
                     start = WpMetrics.ScreenMargin,
                     end = WpMetrics.ScreenMargin,
