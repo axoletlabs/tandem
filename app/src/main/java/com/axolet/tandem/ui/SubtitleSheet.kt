@@ -296,16 +296,33 @@ private fun ScrollableControls(
             // Clear of the gesture bar so the last row never sits on the system bar.
             Spacer(Modifier.navigationBarsPadding().height(26.dp))
         }
+        // A fade on whichever edge still has content behind it: the list never looks chopped,
+        // and the sheet says "there is more" without a scrollbar.
+        if (scrollState.canScrollBackward) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Wp.Raised,
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
         if (scrollState.canScrollForward) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(28.dp)
+                    .height(40.dp)
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            1f to Wp.Raised.copy(alpha = 0.96f),
+                            0.45f to Wp.Raised.copy(alpha = 0.88f),
+                            1f to Wp.Raised,
                         ),
                     ),
             )
