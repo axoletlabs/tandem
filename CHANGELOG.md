@@ -1,3 +1,11 @@
+Tandem 0.1.16
+
+- Subtitle appearance is a real sheet now: it stops well short of the top of the screen, the preview holds still while only the controls scroll under it, the rows fade at both edges instead of cutting, and the last row clears the gesture bar.
+- One selection style across the whole sheet. The Text, Background and Position tabs, the font, weight, edge, anchor and alignment rows, and the presets all select in the same blue with a white label, on the same track height and corners.
+- The preview is a scene, not a swatch: a dusk sky, a soft moon and two ridges behind the dialogue, and it answers the tab you are on. Position draws the margin line, Background draws the box you would get.
+- Presets follow what players do. Text stays fully opaque and readability comes from the edge: Default is white with a soft shadow, Cinema is serif ivory at full strength, High contrast is bold white with a thick black outline, Minimal is regular white with a faint shadow, and Theater bar keeps its strip.
+- Colors are seven even swatches with a selection ring that reads on every one of them, yellow included.
+
 Tandem 0.1.15
 
 - The popup language is back. The library and subtitle customization are bottom sheets again, with the handle, the rounded top corners and the scrim the account and add-on sheets use, over whatever screen you opened them from.
