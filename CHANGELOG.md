@@ -1,3 +1,9 @@
+Tandem 0.1.17
+
+- Subtitle appearance is one list again. The Text, Background and Position tabs are gone; the preview holds still at the top and everything you can change scrolls beneath it in the order you tune it: templates, size, typeface, weight, color, opacity, edge, box, placement and the override.
+- The sheet sits at the height 0.1.15 had, about 86% of the screen, handle and scrim intact, and the last row clears the gesture bar.
+- Four templates and only four: Default, Cinema, High contrast and Minimal, all on one line, sized so no label is cut and the row never scrolls sideways. Bar stays where it belongs, as a box style.
+
 Tandem 0.1.16
 
 - Subtitle appearance is a real sheet now: it stops well short of the top of the screen, the preview holds still while only the controls scroll under it, the rows fade at both edges instead of cutting, and the last row clears the gesture bar.
