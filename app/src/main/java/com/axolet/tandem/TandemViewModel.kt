@@ -370,6 +370,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             detail = null,
             loadingDetail = false,
             sourceSheet = false,
+            subtitleSheet = false,
             // Leaving Search abandons a pending "request a title" pick.
             requestingTitle = if (tab == AppTab.SEARCH) it.requestingTitle else false,
             profilePrompt = if (tab == AppTab.PARTY && !it.settings.namePrompted) true else it.profilePrompt,
@@ -408,6 +409,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 detail = null,
                 loadingDetail = false,
                 sourceSheet = false,
+                subtitleSheet = false,
                 searchFocus = it.searchFocus + 1,
             )
         }
@@ -1129,7 +1131,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         currentSource = null
         lastRemote = null
         guestSourceKey = null
-        mutableState.update { it.copy(tab = AppTab.PARTY, roomSheet = true, joinDraft = target.code, playback = PlaybackUi()) }
+        mutableState.update { it.copy(tab = AppTab.PARTY, roomSheet = true, subtitleSheet = false, joinDraft = target.code, playback = PlaybackUi()) }
         room.join(target, state.value.settings.name, state.value.settings.relayUrl)
     }
 
@@ -1153,6 +1155,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 roomSheet = false,
                 detail = null,
                 sourceSheet = false,
+                subtitleSheet = false,
                 joinDraft = target.code,
                 profilePrompt = true,
             )
@@ -2067,6 +2070,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             if (engineChanged) probeEngine()
         }
         catch (e: Exception) { message(e.message ?: "Check your settings.") }
+    }
+
+    override fun showSubtitleSettings(show: Boolean) {
+        mutableState.update { it.copy(subtitleSheet = show) }
     }
 
     override fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean) {

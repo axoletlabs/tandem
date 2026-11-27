@@ -99,6 +99,7 @@ fun TandemApp(model: TandemModel) {
 
         val playerFullscreen = state.playback.visible
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
+        val subtitleVisible = state.subtitleSheet && !playerFullscreen && !detailVisible
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
         key(state.tab) { AnimatedVisibility(
@@ -110,6 +111,20 @@ fun TandemApp(model: TandemModel) {
         ) {
             DetailScreen(model, state, state.detail ?: lastDetail)
         } }
+
+        AnimatedVisibility(
+            visible = subtitleVisible,
+            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
+                fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
+                fadeOut(tween(180)),
+        ) {
+            SubtitleAppearanceScreen(
+                style = state.settings.subtitles,
+                onChange = model::updateSubtitleStyle,
+                onBack = { model.showSubtitleSettings(false) },
+            )
+        }
 
         AnimatedVisibility(
             visible = playerFullscreen,
@@ -127,8 +142,8 @@ fun TandemApp(model: TandemModel) {
         }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
-            // The detail push covers the tab bar.
-            if (!detailVisible) {
+            // The detail and subtitle pages cover the tab bar.
+            if (!detailVisible && !subtitleVisible) {
                 TabBar(model, state.tab)
             }
         }
@@ -141,8 +156,9 @@ fun TandemApp(model: TandemModel) {
 
         if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
 
-        // Back behavior: sheet first, then detail. Player handles its own back (minimize).
+        // Back behavior: sheet first, then detail/subtitles. Player handles its own back (minimize).
         BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
+        BackHandler(enabled = subtitleVisible && !state.sourceSheet) { model.showSubtitleSettings(false) }
         BackHandler(enabled = detailVisible && !state.sourceSheet) { model.closeDetail() }
         BackHandler(enabled = state.roomSheet && !state.sourceSheet && !detailVisible && !state.playback.visible) {
             model.showRoom(false)

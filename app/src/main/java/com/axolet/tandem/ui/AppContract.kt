@@ -153,6 +153,7 @@ data class UiState(
     val addonHubVisible: Boolean = false,
     val addonHubLoading: Boolean = false,
     val addonHubError: String? = null,
+    val subtitleSheet: Boolean = false,
     /** Subtitle tracks the installed addons offer for the title currently playing. */
     val addonSubtitles: List<SubtitleOption> = emptyList(),
     val selectedSubtitle: String? = null,
@@ -204,6 +205,7 @@ interface TandemModel {
     fun kick(id: String)
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
+    fun showSubtitleSettings(show: Boolean)
     fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean = true)
     fun selectEnginePreset(preset: EnginePreset)
     fun saveProfileName(name: String)

@@ -14,6 +14,30 @@ class SubtitleModelsTest {
     }
 
     @Test
+    fun everyPresetMatchesImmediatelyAfterApply() {
+        val customBase = SubtitleStyle(
+            scale = 1.35f,
+            placement = SubtitlePlacement.TOP,
+            marginFraction = 0.14f,
+            align = SubtitleAlign.RIGHT,
+            overrideEmbedded = false,
+        )
+        SubtitlePreset.All.forEach { preset ->
+            val applied = preset.applyTo(customBase)
+            assertEquals(
+                "Preset '${preset.label}' must match after applyTo()",
+                preset.id,
+                applied.matchingPreset()?.id,
+            )
+            assertEquals(1.35f, applied.scale, 0.001f)
+            assertEquals(SubtitlePlacement.TOP, applied.placement)
+            assertEquals(0.14f, applied.marginFraction, 0.001f)
+            assertEquals(SubtitleAlign.RIGHT, applied.align)
+            assertFalse(applied.overrideEmbedded)
+        }
+    }
+
+    @Test
     fun normalizedClampsOutOfRangeValuesAndSnapsSteps() {
         val extreme = SubtitleStyle(
             scale = 5.0f,
@@ -38,7 +62,7 @@ class SubtitleModelsTest {
     }
 
     @Test
-    fun presetsUpdateLookWithoutOverwritingSizingOrPlacement() {
+    fun highContrastPresetUsesRoundedBoxAndMatches() {
         val customizedPlacement = SubtitleStyle(
             scale = 1.45f,
             placement = SubtitlePlacement.TOP,
@@ -46,19 +70,14 @@ class SubtitleModelsTest {
             align = SubtitleAlign.LEFT,
             overrideEmbedded = false,
         )
-        val boxed = SubtitlePreset.All.first { it.id == "boxed" }
-        val applied = boxed.applyTo(customizedPlacement)
+        val highContrast = SubtitlePreset.All.first { it.id == "high_contrast" }
+        val applied = highContrast.applyTo(customizedPlacement)
 
-        assertEquals(1.45f, applied.scale, 0.001f)
-        assertEquals(SubtitlePlacement.TOP, applied.placement)
-        assertEquals(0.16f, applied.marginFraction, 0.001f)
-        assertEquals(SubtitleAlign.LEFT, applied.align)
-        assertFalse(applied.overrideEmbedded)
         assertEquals(SubtitleBackground.ROUNDED, applied.background)
         assertEquals(SubtitleWeight.BOLD, applied.weight)
         assertEquals(SubtitleEdge.NONE, applied.edge)
-        assertEquals("boxed", applied.matchingPreset()?.id)
-        assertEquals("Boxed · 145% · Top", applied.summary())
+        assertEquals("high_contrast", applied.matchingPreset()?.id)
+        assertEquals("High contrast · 145% · Top", applied.summary())
     }
 
     @Test

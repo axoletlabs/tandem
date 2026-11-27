@@ -491,7 +491,7 @@ fun CupertinoSlider(
     var lastEmitted by remember { mutableFloatStateOf(value) }
     if (!dragging) lastEmitted = value
 
-    val padPx = with(density) { 13.dp.toPx() }
+    val padPx = with(density) { 12.dp.toPx() }
 
     fun emitAt(x: Float) {
         val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
@@ -511,7 +511,7 @@ fun CupertinoSlider(
         }
     }
 
-    val thumbRadius by animateDpAsState(if (dragging) 13.dp else 11.dp, label = "slider-thumb")
+    val thumbRadius by animateDpAsState(if (dragging) 12.dp else 10.dp, label = "slider-thumb")
     val dragState = rememberDraggableState { delta ->
         dragX = (dragX + delta).coerceIn(0f, widthPx)
         emitAt(dragX)
@@ -520,7 +520,7 @@ fun CupertinoSlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(36.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(valueRange, step) {
                 detectTapGestures { offset ->
@@ -543,7 +543,7 @@ fun CupertinoSlider(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
             val radiusPx = thumbRadius.toPx()
             val trackStart = padPx
             val trackEnd = (size.width - padPx).coerceAtLeast(trackStart + 1f)

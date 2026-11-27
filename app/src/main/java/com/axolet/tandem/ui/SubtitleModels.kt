@@ -62,17 +62,21 @@ data class SubtitleColorOption(
 object SubtitleColors {
     val Text = listOf(
         SubtitleColorOption("White", 0xFFFFFFFFL),
-        SubtitleColorOption("Cream", 0xFFF5EFE0L),
+        SubtitleColorOption("Ivory", 0xFFF5EFE0L),
+        SubtitleColorOption("Silver", 0xFFC7C7CCL),
         SubtitleColorOption("Yellow", 0xFFFFD60AL),
+        SubtitleColorOption("Amber", 0xFFFF9F0AL),
         SubtitleColorOption("Cyan", 0xFF64D2FFL),
-        SubtitleColorOption("Green", 0xFF30D158L),
+        SubtitleColorOption("Mint", 0xFF30D158L),
     )
 
     val Background = listOf(
         SubtitleColorOption("Black", 0xFF000000L),
         SubtitleColorOption("Graphite", 0xFF1C1C1EL),
+        SubtitleColorOption("Slate", 0xFF2B2D36L),
         SubtitleColorOption("Navy", 0xFF0B1D36L),
-        SubtitleColorOption("Warm", 0xFF1F1A14L),
+        SubtitleColorOption("Forest", 0xFF0F2419L),
+        SubtitleColorOption("Warm", 0xFF241B12L),
     )
 
     fun labelFor(argb: Long, options: List<SubtitleColorOption>): String {
@@ -82,8 +86,8 @@ object SubtitleColors {
 }
 
 /**
- * Curated visual presets. Presets govern look (font, weight, color, edge, background) without
- * clobbering the user's preferred sizing or screen placement.
+ * Curated visual templates. Templates govern look (font, weight, color, opacity, edge,
+ * background) without clobbering the user's preferred sizing or screen placement.
  */
 @Immutable
 data class SubtitlePreset(
@@ -112,7 +116,7 @@ data class SubtitlePreset(
     fun matches(style: SubtitleStyle): Boolean {
         val clean = style.normalized()
         if (clean.font != font || clean.weight != weight || clean.textColor != textColor ||
-            !approxEqual(clean.textOpacity, textOpacity) || clean.edge != edge ||
+            !approxEqual(clean.textOpacity, snap(textOpacity, 0.05f)) || clean.edge != edge ||
             clean.background != background
         ) {
             return false
@@ -120,7 +124,8 @@ data class SubtitlePreset(
         return if (background == SubtitleBackground.NONE) {
             true
         } else {
-            clean.backgroundColor == backgroundColor && approxEqual(clean.backgroundOpacity, backgroundOpacity)
+            clean.backgroundColor == backgroundColor &&
+                approxEqual(clean.backgroundOpacity, snap(backgroundOpacity, 0.05f))
         }
     }
 
@@ -141,18 +146,18 @@ data class SubtitlePreset(
             SubtitlePreset(
                 id = "cinema",
                 label = "Cinema",
-                font = SubtitleFont.SANS,
+                font = SubtitleFont.SERIF,
                 weight = SubtitleWeight.MEDIUM,
                 textColor = 0xFFF5EFE0L,
-                textOpacity = 0.92f,
+                textOpacity = 0.95f,
                 edge = SubtitleEdge.SHADOW,
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
                 backgroundOpacity = 0.65f,
             ),
             SubtitlePreset(
-                id = "boxed",
-                label = "Boxed",
+                id = "high_contrast",
+                label = "High contrast",
                 font = SubtitleFont.SANS,
                 weight = SubtitleWeight.BOLD,
                 textColor = 0xFFFFFFFFL,
@@ -160,19 +165,31 @@ data class SubtitlePreset(
                 edge = SubtitleEdge.NONE,
                 background = SubtitleBackground.ROUNDED,
                 backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.75f,
+                backgroundOpacity = 0.80f,
             ),
             SubtitlePreset(
-                id = "yellow",
-                label = "Yellow",
+                id = "minimal",
+                label = "Minimal",
                 font = SubtitleFont.SANS,
-                weight = SubtitleWeight.MEDIUM,
-                textColor = 0xFFFFD60AL,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.OUTLINE,
+                weight = SubtitleWeight.REGULAR,
+                textColor = 0xFFFFFFFFL,
+                textOpacity = 0.90f,
+                edge = SubtitleEdge.SHADOW,
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
                 backgroundOpacity = 0.65f,
+            ),
+            SubtitlePreset(
+                id = "theater_bar",
+                label = "Theater bar",
+                font = SubtitleFont.SANS,
+                weight = SubtitleWeight.MEDIUM,
+                textColor = 0xFFFFFFFFL,
+                textOpacity = 1.0f,
+                edge = SubtitleEdge.SHADOW,
+                background = SubtitleBackground.BAR,
+                backgroundColor = 0xFF000000L,
+                backgroundOpacity = 0.70f,
             ),
         )
     }
@@ -245,4 +262,4 @@ object SubtitleStyleCodec {
 private fun snap(value: Float, step: Float): Float =
     ((value / step).roundToInt() * step).let { (it * 100f).roundToInt() / 100f }
 
-private fun approxEqual(a: Float, b: Float): Boolean = kotlin.math.abs(a - b) < 0.015f
+private fun approxEqual(a: Float, b: Float): Boolean = kotlin.math.abs(a - b) < 0.02f
