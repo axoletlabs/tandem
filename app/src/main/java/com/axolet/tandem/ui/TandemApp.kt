@@ -99,9 +99,19 @@ fun TandemApp(model: TandemModel) {
 
         val playerFullscreen = state.playback.visible
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
+        val libraryVisible = state.libraryOpen && !playerFullscreen
         val subtitleVisible = state.subtitleSheet && !playerFullscreen && !detailVisible
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
+        AnimatedVisibility(
+            visible = state.libraryOpen && !playerFullscreen,
+            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
+                fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
+                fadeOut(tween(180)),
+        ) {
+            LibraryScreen(model, state)
+        }
         key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
@@ -142,8 +152,8 @@ fun TandemApp(model: TandemModel) {
         }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
-            // The detail and subtitle pages cover the tab bar.
-            if (!detailVisible && !subtitleVisible) {
+            // The detail, library and subtitle pages cover the tab bar.
+            if (!detailVisible && !subtitleVisible && !libraryVisible) {
                 TabBar(model, state.tab)
             }
         }
@@ -156,10 +166,11 @@ fun TandemApp(model: TandemModel) {
 
         if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
 
-        // Back behavior: sheet first, then detail/subtitles. Player handles its own back (minimize).
+        // Back behavior: sheet first, then detail/library/subtitles. Player handles its own back (minimize).
         BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
         BackHandler(enabled = subtitleVisible && !state.sourceSheet) { model.showSubtitleSettings(false) }
         BackHandler(enabled = detailVisible && !state.sourceSheet) { model.closeDetail() }
+        BackHandler(enabled = libraryVisible && !detailVisible && !state.sourceSheet) { model.closeLibrary() }
         BackHandler(enabled = state.roomSheet && !state.sourceSheet && !detailVisible && !state.playback.visible) {
             model.showRoom(false)
         }

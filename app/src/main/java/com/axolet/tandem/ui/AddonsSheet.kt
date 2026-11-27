@@ -1,12 +1,16 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.axolet.tandem.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,26 +21,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.axolet.tandem.data.AddonHubEntry
 import com.axolet.tandem.data.InstalledAddon
+import com.axolet.tandem.data.isCoreAddon
 
 /**
  * The addon manager: install from a link, browse the community list, enable, reorder, configure
@@ -50,13 +64,15 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.56f
 
     // One sheet with three bodies. Two stacked modal sheets fight over the window and can
-    // dismiss the wrong one, so the per-addon actions and the community list replace the list
+    // dismiss the wrong one, so the per-addon detail and the community list replace the list
     // in place, with the back chevron returning to it.
-    val editing = actionsFor?.let { target -> state.addons.firstOrNull { it.transportUrl == target } }
+    val detail = actionsFor?.let { target -> state.addons.firstOrNull { it.transportUrl == target } }
     WpSheet(onDismiss = onDismiss) {
-        if (editing != null) {
-            AddonActionBody(
-                addon = editing,
+        if (detail != null) {
+            AddonDetailBody(
+                addon = detail,
+                index = state.addons.indexOfFirst { it.transportUrl == detail.transportUrl },
+                total = state.addons.size,
                 model = model,
                 onBack = { actionsFor = null },
                 onDismiss = onDismiss,
@@ -70,105 +86,164 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
             HubBody(model, state, maxListHeight)
         } else {
             SheetTitleRow("Addons", onDismiss = onDismiss)
-            Column(Modifier.fillMaxWidth().imePadding()) {
-                InsetGroup {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PlainTextField(
-                            value = url,
-                            onValueChange = { url = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = "Paste an addon link",
-                            style = WpType.Body,
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (url.isNotBlank()) model.addAddon(url)
-                            }),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        val enabled = url.isNotBlank() && !state.addonBusy
-                        Box(
-                            Modifier
-                                .heightIn(min = WpMetrics.MinTouch)
-                                .clip(RoundedCornerShape(10.dp))
-                                .then(if (enabled) Modifier.clickableNoRipple {
-                                    model.addAddon(url)
-                                    url = ""
-                                } else Modifier)
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+            // One list for the whole body: the install field, the installed rows and the way to
+            // the community list all scroll together, so nothing is pushed off a short sheet.
+            LazyColumn(Modifier.fillMaxWidth().imePadding()) {
+                item(key = "install") {
+                    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        InsetGroup {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PlainTextField(
+                                    value = url,
+                                    onValueChange = { url = it },
+                                    modifier = Modifier.weight(1f),
+                                    placeholder = "Paste an addon link",
+                                    style = WpType.Body,
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done,
+                                    keyboardActions = KeyboardActions(onDone = {
+                                        if (url.isNotBlank()) model.addAddon(url)
+                                    }),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                val enabled = url.isNotBlank() && !state.addonBusy
+                                Box(
+                                    Modifier
+                                        .heightIn(min = WpMetrics.MinTouch)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .then(if (enabled) Modifier.clickableNoRipple {
+                                            model.addAddon(url)
+                                            url = ""
+                                        } else Modifier)
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    WpText(
+                                        if (state.addonBusy) "Adding…" else "Add",
+                                        WpType.SubMedium,
+                                        if (enabled) Wp.Accent else Wp.Tertiary,
+                                    )
+                                }
+                            }
+                        }
+                        if (state.addonError != null) {
+                            ErrorNote(state.addonError)
+                        } else if (state.addonMessage != null) {
                             WpText(
-                                if (state.addonBusy) "Adding…" else "Add",
-                                WpType.SubMedium,
-                                if (enabled) Wp.Accent else Wp.Tertiary,
+                                state.addonMessage,
+                                WpType.Micro,
+                                Wp.Accent,
+                                Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
                             )
                         }
                     }
-                }
-                if (state.addonError != null) {
-                    ErrorNote(state.addonError)
-                } else if (state.addonMessage != null) {
-                    WpText(
-                        state.addonMessage,
-                        WpType.Micro,
-                        Wp.Accent,
-                        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
-                    )
                 }
 
                 if (state.addons.isEmpty()) {
-                    StateMessage(
-                        message = "No addons installed yet.",
-                        actionLabel = "Community list",
-                        onAction = { model.showAddonHub(true) },
-                    )
+                    item(key = "empty") {
+                        StateMessage(
+                            message = "No addons installed yet. Tandem ships with Cinemeta and Torrentio, " +
+                                "so this list is usually not empty.",
+                            actionLabel = "Community list",
+                            onAction = { model.showAddonHub(true) },
+                        )
+                    }
                 } else {
-                    Spacer(Modifier.height(14.dp))
-                    WpText(
-                        "Installed",
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(start = WpMetrics.GroupTextInset, bottom = 7.dp),
-                    )
-                    LazyColumn(Modifier.heightIn(max = maxListHeight)) {
-                        items(state.addons, key = { it.transportUrl }) { addon ->
-                            AddonRow(
-                                addon = addon,
-                                first = addon == state.addons.firstOrNull(),
-                                last = addon == state.addons.lastOrNull(),
-                                onToggle = { model.toggleAddon(addon.transportUrl, it) },
-                                onTap = { actionsFor = addon.transportUrl },
+                    item(key = "installed-header") {
+                        Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                            InstalledHeader(
+                                editing = state.addonEditing,
+                                canEdit = state.addons.size > 1,
+                                onToggleEdit = { model.setAddonEditing(!state.addonEditing) },
                             )
                         }
                     }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                InsetGroup {
-                    GroupRow(onClick = { model.showAddonHub(true) }) {
-                        Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        WpText("Browse community addons", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                        Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                    itemsIndexed(
+                        state.addons,
+                        key = { _, addon -> addon.transportUrl },
+                    ) { index, addon ->
+                        AddonRow(
+                            addon = addon,
+                            first = index == 0,
+                            last = index == state.addons.lastIndex,
+                            editing = state.addonEditing,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < state.addons.lastIndex,
+                            onToggle = { model.toggleAddon(addon.transportUrl, it) },
+                            onTap = { actionsFor = addon.transportUrl },
+                            onMove = { up -> model.moveAddon(addon.transportUrl, up) },
+                        )
+                    }
+                    item(key = "installed-note") {
+                        WpText(
+                            if (state.addonEditing) {
+                                "Use the arrows to set the order. Sources and Discover rails follow it."
+                            } else {
+                                "Tap an addon for details, reorder, configure or remove."
+                            },
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+                        )
                     }
                 }
-                WpText(
-                    if (state.account != null) {
-                        "Changes sync to your Stremio account."
-                    } else {
-                        "Tap an addon to reorder, configure or remove it."
-                    },
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
-                )
+
+                item(key = "hub") {
+                    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                        InsetGroup {
+                            GroupRow(onClick = { model.showAddonHub(true) }) {
+                                Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                WpText("Browse community addons", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                                if (state.addonHub.isNotEmpty()) {
+                                    WpText("${state.addonHub.size}", WpType.Body, Wp.SecondaryLabel)
+                                }
+                                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+                item(key = "sync-note") {
+                    WpText(
+                        if (state.account != null && state.settings.librarySource == LibrarySource.STREMIO) {
+                            "Addon changes sync to your Stremio account."
+                        } else {
+                            "Addon changes stay on this phone."
+                        },
+                        WpType.Micro,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+                    )
+                }
             }
         }
         Spacer(Modifier.navigationBarsPadding().height(10.dp))
+    }
+}
+
+@Composable
+private fun InstalledHeader(editing: Boolean, canEdit: Boolean, onToggleEdit: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = WpMetrics.GroupTextInset)
+            .padding(bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WpText("Installed", WpType.Sub, Wp.SecondaryLabel, Modifier.weight(1f))
+        if (canEdit) {
+            Box(
+                Modifier
+                    .heightIn(min = 30.dp)
+                    .clickableNoRipple(onToggleEdit),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText(if (editing) "Done" else "Reorder", WpType.SubMedium, Wp.Accent)
+            }
+        }
     }
 }
 
@@ -177,8 +252,12 @@ private fun AddonRow(
     addon: InstalledAddon,
     first: Boolean,
     last: Boolean,
+    editing: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onToggle: (Boolean) -> Unit,
     onTap: () -> Unit,
+    onMove: (Boolean) -> Unit,
 ) {
     // The same 20dp corner the inset groups use; 12dp here read as a different card family.
     val shape = when {
@@ -190,7 +269,9 @@ private fun AddonRow(
     Column(Modifier.padding(horizontal = WpMetrics.ScreenMargin).clip(shape).background(Wp.Group)) {
         if (!first) GroupDivider()
         GroupRow(onClick = onTap) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            AddonBadge(addon.name, addon.logo, size = 38.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     WpText(
                         addon.name,
@@ -202,10 +283,13 @@ private fun AddonRow(
                     if (addon.configurationRequired) {
                         Spacer(Modifier.width(6.dp))
                         WpText("Setup needed", WpType.Micro, Wp.Red)
+                    } else if (isCoreAddon(addon.transportUrl)) {
+                        Spacer(Modifier.width(6.dp))
+                        WpText("Built in", WpType.Micro, Wp.Tertiary)
                     }
                 }
                 val subtitle = buildList {
-                    addon.capabilities.take(3).joinToString(" · ").takeIf { it.isNotBlank() }?.let(::add)
+                    addon.capabilities.joinToString(" · ").takeIf { it.isNotBlank() }?.let(::add)
                     addon.types.joinToString(", ").takeIf { it.isNotBlank() }?.let(::add)
                 }.joinToString(" — ")
                 WpText(
@@ -218,80 +302,264 @@ private fun AddonRow(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            CupertinoSwitch(checked = addon.enabled, onChange = onToggle)
+            if (editing) {
+                MoveButton(WpIcons.ChevronUp, "Move up", enabled = canMoveUp) { onMove(true) }
+                MoveButton(WpIcons.ChevronDown, "Move down", enabled = canMoveDown) { onMove(false) }
+            } else {
+                CupertinoSwitch(checked = addon.enabled, onChange = onToggle)
+            }
         }
     }
 }
 
-/** Per-addon actions, as a body of the same sheet so no second window opens. */
 @Composable
-private fun AddonActionBody(
+private fun MoveButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(width = 40.dp, height = WpMetrics.MinTouch)
+            .then(if (enabled) Modifier.clickableNoRipple(onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = if (enabled) Wp.Accent else Wp.Tertiary,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+/** Per-addon detail, as a body of the same sheet so no second window opens. */
+@Composable
+private fun AddonDetailBody(
     addon: InstalledAddon,
+    index: Int,
+    total: Int,
     model: TandemModel,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var confirmRemove by remember(addon.transportUrl) { mutableStateOf(false) }
+    val core = isCoreAddon(addon.transportUrl)
+    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+
     SheetTitleRow(addon.name, onDismiss = onDismiss, onBack = onBack)
-    Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
-        WpText(
-            listOfNotNull(
-                addon.version.takeIf { it.isNotBlank() }?.let { "v$it" },
-                addon.types.joinToString(", ").takeIf { it.isNotBlank() },
-            ).joinToString(" · ").ifBlank { addon.transportUrl },
-            WpType.Micro,
-            Wp.SecondaryLabel,
-        )
-    }
-    InsetGroup {
-        if (addon.configurable || addon.configurationRequired) {
-            GroupRow(onClick = {
-                onDismiss()
-                model.configureAddon(addon.transportUrl)
-            }) {
-                Icon(WpIcons.Settings, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                WpText("Configure in browser", WpType.Body, Wp.Accent, Modifier.weight(1f))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxListHeight)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
+            Row(verticalAlignment = Alignment.Top) {
+                AddonBadge(addon.name, addon.logo, size = 56.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                    WpText(addon.name, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(
+                        addon.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                        addon.catalogs.takeIf { it > 0 }?.let { "$it catalogs" },
+                        addon.types.takeIf { it.isNotEmpty() }
+                            ?.joinToString(", ") { type -> type.replaceFirstChar { it.uppercase() } },
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        WpText(meta, WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 2.dp))
+                    }
+                    if (addon.description.isNotBlank()) {
+                        WpText(
+                            addon.description,
+                            WpType.Sub,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 8.dp),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (addon.capabilities.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    addon.capabilities.forEach { Chip(it, accent = true) }
+                }
+            }
+            if (core) {
+                WpText(
+                    "Tandem ships this addon. Sources or Discover rely on it: keep it enabled unless you " +
+                        "have another addon for the same job.",
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 10.dp),
+                )
+            }
+            if (addon.configurationRequired) {
+                WpText(
+                    "This addon still needs its settings before it returns results.",
+                    WpType.Micro,
+                    Wp.Red,
+                    Modifier.padding(top = 10.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+
+        InsetGroup {
+            GroupRow(onClick = null) {
+                WpText("Enabled", WpType.Body, Wp.Label, Modifier.weight(1f))
+                CupertinoSwitch(checked = addon.enabled, onChange = { model.toggleAddon(addon.transportUrl, it) })
+            }
+            if (addon.configurable || addon.configurationRequired) {
+                GroupDivider()
+                GroupRow(onClick = {
+                    onDismiss()
+                    model.configureAddon(addon.transportUrl)
+                }) {
+                    Icon(WpIcons.Settings, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    WpText("Configure", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                    Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(15.dp))
+                }
             }
             GroupDivider()
+            GroupRow(onClick = if (index > 0) {
+                { model.moveAddon(addon.transportUrl, up = true) }
+            } else {
+                null
+            }) {
+                Icon(
+                    WpIcons.ChevronUp,
+                    contentDescription = null,
+                    tint = if (index > 0) Wp.Label else Wp.Tertiary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                WpText("Move up", WpType.Body, if (index > 0) Wp.Label else Wp.Tertiary, Modifier.weight(1f))
+            }
+            GroupDivider()
+            GroupRow(onClick = if (index in 0 until total - 1) {
+                { model.moveAddon(addon.transportUrl, up = false) }
+            } else {
+                null
+            }) {
+                Icon(
+                    WpIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = if (index in 0 until total - 1) Wp.Label else Wp.Tertiary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                WpText(
+                    "Move down",
+                    WpType.Body,
+                    if (index in 0 until total - 1) Wp.Label else Wp.Tertiary,
+                    Modifier.weight(1f),
+                )
+            }
         }
-        GroupRow(onClick = {
-            onBack()
-            model.moveAddon(addon.transportUrl, up = true)
-        }) {
-            Icon(WpIcons.ChevronUp, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            WpText("Move up", WpType.Body, Wp.Label, Modifier.weight(1f))
+
+        Spacer(Modifier.height(14.dp))
+        if (confirmRemove) {
+            InsetGroup(header = "Remove addon") {
+                WpText(
+                    if (core) {
+                        "Cinemeta and Torrentio are the app's baseline. Removing this one leaves a gap " +
+                            "until another addon covers it."
+                    } else {
+                        "The addon stops answering right away. You can add it again from its install link."
+                    },
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+                )
+                GroupRow(onClick = {
+                    confirmRemove = false
+                    onBack()
+                    model.removeAddon(addon.transportUrl)
+                }) {
+                    Icon(WpIcons.Trash, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    WpText("Remove anyway", WpType.Body, Wp.Red, Modifier.weight(1f))
+                }
+                GroupDivider()
+                GroupRow(onClick = { confirmRemove = false }) {
+                    WpText("Keep addon", WpType.Body, Wp.Label, Modifier.weight(1f))
+                }
+            }
+        } else {
+            InsetGroup {
+                GroupRow(onClick = {
+                    if (core) {
+                        confirmRemove = true
+                    } else {
+                        onBack()
+                        model.removeAddon(addon.transportUrl)
+                    }
+                }) {
+                    Icon(WpIcons.Trash, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    WpText("Remove addon", WpType.Body, Wp.Red, Modifier.weight(1f))
+                }
+            }
         }
-        GroupDivider()
-        GroupRow(onClick = {
-            onBack()
-            model.moveAddon(addon.transportUrl, up = false)
-        }) {
-            Icon(WpIcons.ChevronDown, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            WpText("Move down", WpType.Body, Wp.Label, Modifier.weight(1f))
-        }
-        GroupDivider()
-        GroupRow(onClick = {
-            onBack()
-            model.removeAddon(addon.transportUrl)
-        }) {
-            Icon(WpIcons.Xmark, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            WpText("Remove addon", WpType.Body, Wp.Red, Modifier.weight(1f))
+        WpText(
+            addon.transportUrl,
+            WpType.Micro,
+            Wp.Tertiary,
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.navigationBarsPadding().height(14.dp))
+    }
+}
+
+@Composable
+private fun Chip(text: String, accent: Boolean = false) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (accent) Wp.PressedRaised else Wp.Raised)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        WpText(text, WpType.Micro, if (accent) Wp.Accent else Wp.SecondaryLabel, maxLines = 1)
+    }
+}
+
+/** Logo tile with a letter fallback, shared by installed rows and the community list. */
+@Composable
+private fun AddonBadge(name: String, logo: String?, size: Dp) {
+    val context = LocalContext.current
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.24f))
+            .background(Wp.Tertiary),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!logo.isNullOrBlank()) {
+            val request = remember(logo) { ImageRequest.Builder(context).data(logo).build() }
+            AsyncImage(
+                model = request,
+                imageLoader = SingletonImageLoader.get(context),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            WpText(
+                name.firstOrNull()?.uppercase() ?: "A",
+                WpType.Title,
+                Wp.Label,
+            )
         }
     }
-    Spacer(Modifier.height(10.dp))
-    InsetGroup {
-        GroupRow(onClick = onBack) {
-            WpText("Back to addons", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
-        }
-    }
-    Spacer(Modifier.navigationBarsPadding().height(14.dp))
 }
 
 @Composable
 private fun HubBody(model: TandemModel, state: UiState, maxListHeight: Dp) {
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableIntStateOf(0) }
+
     when {
         state.addonHubLoading && state.addonHub.isEmpty() -> {
             Row(
@@ -319,18 +587,88 @@ private fun HubBody(model: TandemModel, state: UiState, maxListHeight: Dp) {
             )
         }
         else -> {
-            LazyColumn(
-                Modifier.heightIn(max = maxListHeight),
-                contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin, vertical = 4.dp),
-            ) {
-                items(state.addonHub, key = { it.transportUrl }) { entry ->
-                    HubRow(
-                        entry = entry,
-                        installed = state.addons.any { it.transportUrl == entry.transportUrl },
-                        busy = state.addonBusy,
-                        onInstall = { model.addAddon(entry.transportUrl) },
+            val needle = query.trim()
+            val shown = state.addonHub.filter { entry ->
+                val typeMatch = when (filter) {
+                    1 -> entry.types.any { it.equals("movie", true) }
+                    2 -> entry.types.any { it.equals("series", true) }
+                    else -> true
+                }
+                val textMatch = needle.isEmpty() ||
+                    entry.name.contains(needle, true) ||
+                    entry.description.contains(needle, true)
+                typeMatch && textMatch
+            }
+            Column(Modifier.fillMaxWidth().imePadding()) {
+                SearchField(
+                    value = query,
+                    onValueChange = { query = it.take(60) },
+                    modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                    placeholder = "Search addons",
+                )
+                Spacer(Modifier.height(10.dp))
+                Segmented(
+                    options = listOf("All", "Movies", "Series"),
+                    selected = filter,
+                    onSelect = { filter = it },
+                    modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = WpMetrics.GroupTextInset)
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WpText(
+                        if (shown.size == state.addonHub.size) {
+                            "${shown.size} addons"
+                        } else {
+                            "${shown.size} of ${state.addonHub.size}"
+                        },
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .heightIn(min = 30.dp)
+                            .clickableNoRipple(model::refreshAddonHub),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.addonHubLoading) {
+                            Spinner(size = 16.dp)
+                        } else {
+                            WpText("Refresh", WpType.SubMedium, Wp.Accent)
+                        }
+                    }
+                }
+                if (shown.isEmpty()) {
+                    StateMessage(
+                        message = "No addons match that search.",
+                        actionLabel = "Clear",
+                        onAction = {
+                            query = ""
+                            filter = 0
+                        },
+                    )
+                } else {
+                    LazyColumn(
+                        Modifier.heightIn(max = maxListHeight),
+                        contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin, vertical = 4.dp),
+                    ) {
+                        items(shown, key = { it.transportUrl }) { entry ->
+                            Column {
+                                HubRow(
+                                    entry = entry,
+                                    installed = state.addons.any { it.transportUrl == entry.transportUrl },
+                                    busy = state.addonBusy,
+                                    onInstall = { model.addAddon(entry.transportUrl) },
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -347,6 +685,8 @@ private fun HubRow(entry: AddonHubEntry, installed: Boolean, busy: Boolean, onIn
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AddonBadge(entry.name, entry.logo, size = 40.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             WpText(entry.name, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (entry.description.isNotBlank()) {
@@ -361,7 +701,7 @@ private fun HubRow(entry: AddonHubEntry, installed: Boolean, busy: Boolean, onIn
             }
             if (entry.types.isNotEmpty()) {
                 WpText(
-                    entry.types.joinToString(", "),
+                    entry.types.joinToString(", ") { it.replaceFirstChar { c -> c.uppercase() } },
                     WpType.Micro,
                     Wp.Tertiary,
                     Modifier.padding(top = 2.dp),
@@ -371,7 +711,11 @@ private fun HubRow(entry: AddonHubEntry, installed: Boolean, busy: Boolean, onIn
         }
         Spacer(Modifier.width(10.dp))
         if (installed) {
-            WpText("Added", WpType.SubMedium, Wp.SecondaryLabel)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(WpIcons.Check, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                WpText("Added", WpType.SubMedium, Wp.Accent)
+            }
         } else {
             Box(
                 Modifier

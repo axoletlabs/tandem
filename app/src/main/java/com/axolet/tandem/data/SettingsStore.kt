@@ -4,6 +4,7 @@ import android.content.Context
 import com.axolet.tandem.engine.EngineMode
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.EnginePreset
+import com.axolet.tandem.ui.LibrarySource
 import com.axolet.tandem.ui.SubtitleStyle
 import com.axolet.tandem.ui.SubtitleStyleCodec
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -27,6 +28,9 @@ class SettingsStore(context: Context) {
                 ?.trim()?.trimEnd('/') != "http://127.0.0.1:11470",
         ),
         subtitles = SubtitleStyleCodec.decode(preferences.getString("subtitles", null)),
+        librarySource = runCatching {
+            LibrarySource.valueOf(preferences.getString("librarySource", "LOCAL")!!)
+        }.getOrDefault(LibrarySource.LOCAL),
     )
 
     fun save(settings: AppSettings): AppSettings {
@@ -43,7 +47,8 @@ class SettingsStore(context: Context) {
             .putString("customStremioUrl", custom)
             .putBoolean("engineCustom", settled.enginePreset == EnginePreset.CUSTOM)
             .putBoolean("namePrompted", settled.namePrompted)
-            .putString("subtitles", SubtitleStyleCodec.encode(subtitles)).apply()
+            .putString("subtitles", SubtitleStyleCodec.encode(subtitles))
+            .putString("librarySource", settled.librarySource.name).apply()
         return settled.copy(customStremioUrl = custom)
     }
 
@@ -51,6 +56,11 @@ class SettingsStore(context: Context) {
         val normalized = style.normalized()
         preferences.edit().putString("subtitles", SubtitleStyleCodec.encode(normalized)).apply()
         return normalized
+    }
+
+    /** The shelf switch writes one key, so flipping it never disturbs the engine settings. */
+    fun saveLibrarySource(source: LibrarySource) {
+        preferences.edit().putString("librarySource", source.name).apply()
     }
 
     /**

@@ -136,7 +136,9 @@ internal class AddonStore(
      */
     suspend fun install(rawUrl: String): InstalledAddon = mutex.withLock {
         val base = normalize(rawUrl)
-            ?: throw AddonException("Paste the addon's install link, like https://addon.example/manifest.json.")
+            ?: throw AddonException(
+                "Paste the addon's install link, starting with https://, like https://addon.example/manifest.json.",
+            )
         val manifestJson = withContext(Dispatchers.IO) {
             try {
                 transport.execute("GET", "$base/manifest.json", timeoutMs = INSTALL_TIMEOUT_MS).body
@@ -229,46 +231,71 @@ internal class AddonStore(
     fun descriptors(): List<JsonObject> = addonDescriptors(addons())
 
     /**
-     * Adds the account's addons that this phone does not have yet. Returning the count lets the
-     * account sheet say what changed instead of claiming a silent success.
+     * Adds the account's addons that this phone does not have yet, and follows the account's
+     * order for the ones both have. Order is meaningful (it decides which source is offered
+     * first), and a reorder on another device should land here instead of being re-pushed over.
+     * Addons that only exist on this phone keep their place at the end until the next upload.
      */
     suspend fun mergeRemote(remote: List<JsonObject>): Int = mutex.withLock {
-        val current = addons().toMutableList()
-        var added = 0
+        val current = addons()
         val gone = removed()
+        val byUrl = current.associateBy { it.transportUrl.lowercase() }
+        val ordered = ArrayList<InstalledAddon>(current.size + remote.size)
+        val seen = HashSet<String>()
+        var added = 0
         for (descriptor in remote) {
             val raw = descriptor["transportUrl"]?.jsonPrimitive?.contentOrNull ?: continue
             val base = normalize(raw) ?: continue
-            if (base.lowercase() in gone) continue
-            if (current.any { it.transportUrl.equals(base, ignoreCase = true) }) continue
+            val key = base.lowercase()
+            if (key in gone || key in seen) continue
+            seen += key
+            val existing = byUrl[key]
+            if (existing != null) {
+                ordered += existing
+                continue
+            }
             val manifest = descriptor["manifest"] as? JsonObject ?: continue
             val body = manifest.toString()
             val parsed = runCatching { AddonProtocol.parseManifest(base, body) }.getOrNull() ?: continue
             if (parsed.resources.isEmpty()) continue
-            current.add(
-                InstalledAddon(
-                    transportUrl = base,
-                    manifestJson = body,
-                    enabled = true,
-                    addedAt = clock(),
-                    resources = parsed.resources.map { it.name },
-                ),
+            ordered += InstalledAddon(
+                transportUrl = base,
+                manifestJson = body,
+                enabled = true,
+                addedAt = clock(),
+                resources = parsed.resources.map { it.name },
             )
             added++
         }
-        if (added > 0) write(current)
+        // Anything local-only (a fresh install that has not been uploaded yet) stays installed.
+        current.forEach { addon ->
+            if (addon.transportUrl.lowercase() !in seen) ordered += addon
+        }
+        val changed = ordered != current
+        if (changed) write(ordered)
         added
     }
 
-    /** The community list the Stremio clients show under Addons → Community. */
-    suspend fun hub(): List<AddonHubEntry> = withContext(Dispatchers.IO) {
+    /** The community list, cached for a few minutes so reopening the sheet is instant. */
+    suspend fun hub(force: Boolean = false): List<AddonHubEntry> = withContext(Dispatchers.IO) {
+        val cachedAt = hubCacheAt
+        if (!force && hubCache != null && clock() - cachedAt < HUB_TTL_MS) return@withContext hubCache!!
         val body = try {
             transport.execute("GET", HUB_URL, timeoutMs = HUB_TIMEOUT_MS).body
         } catch (e: IOException) {
             throw AddonException("Couldn't reach the addon list. Check your connection.", e)
         }
-        parseAddonHub(body, addons().map { it.transportUrl }.toSet())
+        parseAddonHub(body, addons().map { it.transportUrl }.toSet()).also {
+            hubCache = it
+            hubCacheAt = clock()
+        }
     }
+
+    @Volatile
+    private var hubCache: List<AddonHubEntry>? = null
+
+    @Volatile
+    private var hubCacheAt = 0L
 
     /**
      * Accepts a bare host, a manifest URL, a `stremio://` link and a `/configure` URL, because
@@ -313,10 +340,10 @@ internal class AddonStore(
         val now = clock()
         return listOfNotNull(
             cinemeta?.let {
-                InstalledAddon(CINEMETA_URL, it, enabled = true, addedAt = now, resources = listOf("catalog", "meta"))
+                InstalledAddon(CINEMETA_ADDON_URL, it, enabled = true, addedAt = now, resources = listOf("catalog", "meta"))
             },
             torrentio?.let {
-                InstalledAddon(TORRENTIO_URL, it, enabled = true, addedAt = now, resources = listOf("stream"))
+                InstalledAddon(TORRENTIO_ADDON_URL, it, enabled = true, addedAt = now, resources = listOf("stream"))
             },
         )
     }
@@ -331,8 +358,7 @@ internal class AddonStore(
         const val KEY_REMOVED = "removed"
         const val INSTALL_TIMEOUT_MS = 20_000L
         const val HUB_TIMEOUT_MS = 25_000L
-        const val CINEMETA_URL = "https://v3-cinemeta.strem.io"
-        const val TORRENTIO_URL = "https://torrentio.strem.fun"
+        const val HUB_TTL_MS = 10 * 60 * 1000L
         const val HUB_URL = "https://api.strem.io/addonscollection.json"
     }
 }
@@ -349,6 +375,9 @@ internal fun normalizeAddonUrl(raw: String): String? {
             "https://" + trimmed.substringAfter("://")
         trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        // A host users copy from an addon site ("torrentio.strem.fun") is a link too.
+        trimmed.contains('.') && !trimmed.contains(' ') && !trimmed.contains("://") ->
+            "https://$trimmed"
         else -> return null
     }
     var base = withScheme.substringBefore('?').substringBefore('#').trimEnd('/')
@@ -360,6 +389,14 @@ internal fun normalizeAddonUrl(raw: String): String? {
     if (base.length <= "https://".length) return null
     return base
 }
+
+/** The two addons the app ships with: Cinemeta for catalogs and Torrentio for sources. */
+internal const val CINEMETA_ADDON_URL = "https://v3-cinemeta.strem.io"
+internal const val TORRENTIO_ADDON_URL = "https://torrentio.strem.fun"
+
+internal fun isCoreAddon(transportUrl: String): Boolean =
+    transportUrl.equals(CINEMETA_ADDON_URL, ignoreCase = true) ||
+        transportUrl.equals(TORRENTIO_ADDON_URL, ignoreCase = true)
 
 /**
  * The addon collection in Stremio's own `Descriptor` shape. The manifest is passed through as the

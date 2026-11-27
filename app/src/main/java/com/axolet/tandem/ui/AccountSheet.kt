@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,8 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,14 +40,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.axolet.tandem.data.StremioAccount
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * The Stremio account sheet. Signing in is the whole point: the library, watched marks and resume
- * points it shows are the ones the Stremio apps already have, not a Tandem copy. Signing out
- * leaves the last pulled mirror on the phone.
+ * The Stremio account sheet. Signing in is the whole point: with the source set to the account,
+ * the library, watched marks and resume points it shows are the ones the Stremio apps already
+ * have, not a Tandem copy. With the source set to this phone, the account is just a backup you
+ * can switch to. Signing out leaves the last mirrored copy where it is.
  */
 @Composable
 fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
@@ -103,8 +112,16 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                 SignedInBody(
                     model = model,
                     state = state,
-                    email = account.email,
+                    account = account,
                     onSignOut = { confirmSignOut = true },
+                    onOpenLibrary = {
+                        onDismiss()
+                        model.openLibrary()
+                    },
+                    onOpenAddons = {
+                        onDismiss()
+                        model.showAddons(true)
+                    },
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -165,7 +182,8 @@ private fun SignInBody(
     }
 
     WpText(
-        "Your library, watched marks and resume points are the ones your Stremio account already has.",
+        "Sign in and your library, watched marks and resume points are the ones your Stremio " +
+            "account already has. You can keep the library on this phone instead at any time.",
         WpType.Sub,
         Wp.SecondaryLabel,
         Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
@@ -190,7 +208,7 @@ private fun SignInBody(
                     placeholder = "you@example.com",
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next,
-                    contentType = ContentType.EmailAddress + ContentType.Username,
+                    contentType = ContentType.EmailAddress,
                     keyboardActions = KeyboardActions(onNext = { onNextField() }),
                 )
             }
@@ -276,9 +294,123 @@ private fun SignInBody(
 private fun SignedInBody(
     model: TandemModel,
     state: UiState,
-    email: String,
+    account: StremioAccount,
     onSignOut: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenAddons: () -> Unit,
 ) {
+    AccountHeader(account, syncing = state.sync.busy)
+
+    val onAccount = state.settings.librarySource == LibrarySource.STREMIO
+    InsetGroup(header = "Library source") {
+        SourceRow(
+            title = "Stremio account",
+            subtitle = if (onAccount) "Synced to every Stremio app" else "Switch to sync everywhere",
+            icon = WpIcons.Cloud,
+            selected = onAccount,
+            onClick = { model.setLibrarySource(LibrarySource.STREMIO) },
+        )
+        GroupDivider()
+        SourceRow(
+            title = "This phone",
+            subtitle = if (onAccount) "Switch to keep it here only" else "Only on this device",
+            icon = WpIcons.Bookmark,
+            selected = !onAccount,
+            onClick = { model.setLibrarySource(LibrarySource.LOCAL) },
+        )
+    }
+    WpText(
+        if (onAccount) {
+            "Changes here reach your account. Switching to this phone stops syncing and keeps the copy."
+        } else {
+            "Nothing is uploaded. Switching to the account merges what this phone has."
+        },
+        WpType.Micro,
+        Wp.SecondaryLabel,
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+    )
+
+    InsetGroup {
+        GroupRow(onClick = onOpenLibrary) {
+            WpText("Library", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText(libraryCount(state), WpType.Body, Wp.SecondaryLabel)
+            Spacer(Modifier.width(5.dp))
+            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(14.dp))
+        }
+        GroupDivider()
+        GroupRow(onClick = null) {
+            WpText("Watched", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText(watchedCount(state), WpType.Body, Wp.SecondaryLabel)
+        }
+        GroupDivider()
+        GroupRow(onClick = onOpenAddons) {
+            WpText("Addons", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText(addonCount(state), WpType.Body, Wp.SecondaryLabel)
+            Spacer(Modifier.width(5.dp))
+            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(14.dp))
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+    InsetGroup(header = "Sync") {
+        GroupRow(onClick = if (onAccount) model::syncNow else null) {
+            WpText(
+                if (onAccount) "Sync now" else "Sync paused",
+                WpType.Body,
+                if (onAccount) Wp.Accent else Wp.SecondaryLabel,
+                Modifier.weight(1f),
+            )
+            if (state.sync.busy) {
+                Spinner(size = 18.dp)
+            } else {
+                WpText(syncPhase(state), WpType.Body, Wp.SecondaryLabel)
+            }
+        }
+        GroupDivider()
+        GroupRow(onClick = null) {
+            WpText("Last sync", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText(
+                if (state.sync.at > 0) relativeTime(state.sync.at) else "Never",
+                WpType.Body,
+                Wp.SecondaryLabel,
+            )
+        }
+        if (state.sync.phase == SyncPhase.DONE && state.sync.at > 0) {
+            GroupDivider()
+            GroupRow(onClick = null) {
+                WpText(syncSummary(state), WpType.Sub, Wp.SecondaryLabel, Modifier.weight(1f))
+            }
+        }
+    }
+    val error = state.sync.error ?: state.accountError
+    if (error != null) {
+        WpText(
+            error,
+            WpType.Sub,
+            Wp.Red,
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+        )
+    }
+
+    Spacer(Modifier.height(14.dp))
+    InsetGroup {
+        GroupRow(onClick = onSignOut) {
+            WpText("Sign out", WpType.Body, Wp.Red, Modifier.weight(1f))
+        }
+    }
+    WpText(
+        "Signing out stops syncing but keeps the last library copy on this phone.",
+        WpType.Micro,
+        Wp.SecondaryLabel,
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+    )
+    Spacer(Modifier.navigationBarsPadding().height(4.dp))
+}
+
+/** Avatar, name and the account state, with the sync spinner where the eye expects it. */
+@Composable
+private fun AccountHeader(account: StremioAccount, syncing: Boolean) {
+    val context = LocalContext.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -288,72 +420,80 @@ private fun SignedInBody(
     ) {
         Box(
             Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(Wp.Accent),
             contentAlignment = Alignment.Center,
         ) {
-            WpText(
-                email.firstOrNull()?.uppercase() ?: "S",
-                WpType.Title,
-                Wp.Canvas,
-            )
+            if (account.avatar != null) {
+                val request = remember(account.avatar) {
+                    ImageRequest.Builder(context).data(account.avatar).build()
+                }
+                AsyncImage(
+                    model = request,
+                    imageLoader = SingletonImageLoader.get(context),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                WpText(account.initials, WpType.Title, Wp.Label)
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             WpText(
-                email.ifBlank { "Stremio account" },
+                account.displayName,
                 WpType.Body,
                 Wp.Label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            WpText(syncSubtitle(state), WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
+            WpText(
+                account.email.ifBlank { "Signed in to Stremio" },
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 1.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        if (state.syncing) Spinner(size = 18.dp)
+        if (syncing) Spinner(size = 18.dp)
     }
+}
 
-    InsetGroup {
-        GroupRow(onClick = model::syncNow) {
-            // The row title is the action; the trailing slot carries only what it produced, so
-            // the same text never appears twice on one card.
-            WpText("Sync now", WpType.Body, Wp.Accent, Modifier.weight(1f))
-            if (state.syncing) {
-                Spinner(size = 18.dp)
-            } else if (state.syncMessage != null) {
-                WpText(
-                    state.syncMessage.orEmpty(),
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        GroupDivider()
-        GroupRow(onClick = null) {
-            WpText("In your library", WpType.Body, Wp.Label, Modifier.weight(1f))
-            WpText(libraryCount(state), WpType.Body, Wp.SecondaryLabel)
-        }
-        GroupDivider()
-        GroupRow(onClick = onSignOut) {
-            WpText("Sign out", WpType.Body, Wp.Red, Modifier.weight(1f))
-        }
-    }
-    if (state.accountError != null) {
-        WpText(
-            state.accountError,
-            WpType.Sub,
-            Wp.Red,
-            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+/** One row of the source switch: icon, title, one-line consequence, check when selected. */
+@Composable
+private fun SourceRow(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    GroupRow(onClick = onClick) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (selected) Wp.Accent else Wp.SecondaryLabel,
+            modifier = Modifier.size(22.dp),
         )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+            WpText(title, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            WpText(
+                subtitle,
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 1.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Icon(WpIcons.Check, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(18.dp))
+        }
     }
-    WpText(
-        "Signing out stops syncing but keeps the last pulled library on this phone.",
-        WpType.Micro,
-        Wp.SecondaryLabel,
-        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
-    )
 }
 
 @Composable
@@ -370,12 +510,36 @@ private fun FieldRow(label: String, content: @Composable () -> Unit) {
 private fun libraryCount(state: UiState): String =
     if (state.library.isEmpty()) "Empty" else "${state.library.size} titles"
 
-// The last-sync line under the email. The sync result itself lives on the Sync row, so the
-// same message never shows twice in the sheet.
-private fun syncSubtitle(state: UiState): String = when {
-    state.syncing -> "Syncing…"
-    state.lastSyncAt > 0 -> "Synced ${relativeTime(state.lastSyncAt)}"
-    else -> "Signed in."
+private fun watchedCount(state: UiState): String {
+    val titles = state.watched.mapTo(HashSet()) { it.substringBefore('|') }.size
+    return if (titles == 0) "None" else "$titles"
+}
+
+private fun addonCount(state: UiState): String =
+    if (state.addons.isEmpty()) "None" else "${state.addons.count { it.enabled }} on"
+
+/** What the sync row says while it is doing the work, and once it is done. */
+internal fun syncPhase(state: UiState): String = when (state.sync.phase) {
+    SyncPhase.PULLING, SyncPhase.APPLYING -> "Pulling…"
+    SyncPhase.UPLOADING -> "Uploading…"
+    SyncPhase.ADDONS -> "Addons…"
+    SyncPhase.DONE -> "Up to date"
+    SyncPhase.FAILED -> "Try again"
+    SyncPhase.IDLE -> if (state.sync.at > 0) "Up to date" else "Ready"
+}
+
+/** One line of what the last sync actually did, only shown after a completed sync. */
+internal fun syncSummary(state: UiState): String {
+    val sync = state.sync
+    val parts = buildList {
+        if (sync.pulled > 0) add("${sync.pulled} in the library")
+        if (sync.pushed > 0) add("${sync.pushed} uploaded")
+        if (sync.addons > 0) add("${sync.addons} ${if (sync.addons == 1) "addon" else "addons"} added")
+    }
+    return when {
+        parts.isEmpty() -> "Everything already matched."
+        else -> parts.joinToString(", ") + "."
+    }
 }
 
 /**

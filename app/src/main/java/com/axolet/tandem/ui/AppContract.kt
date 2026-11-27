@@ -24,6 +24,31 @@ enum class AppTab { DISCOVER, SEARCH, PARTY, SETTINGS }
 /** The three shapes the one "Server" setting can take. */
 enum class EnginePreset { STREMIO_APP, BUILT_IN, CUSTOM }
 
+/**
+ * Where the shelf lives. [STREMIO] mirrors the signed-in account in both directions; [LOCAL]
+ * keeps every change on this phone and leaves the account untouched.
+ */
+enum class LibrarySource { LOCAL, STREMIO }
+
+/** The steps a Stremio sync moves through, so the sheet can say what is actually happening. */
+enum class SyncPhase { IDLE, PULLING, APPLYING, UPLOADING, ADDONS, DONE, FAILED }
+
+data class SyncStatus(
+    val phase: SyncPhase = SyncPhase.IDLE,
+    /** Titles currently in the shelf after the last pull. */
+    val pulled: Int = 0,
+    /** Local records the last sync wrote back to the account. */
+    val pushed: Int = 0,
+    /** Addons the account had that this phone did not. */
+    val addons: Int = 0,
+    val at: Long = 0,
+    val error: String? = null,
+) {
+    val busy: Boolean
+        get() = phase == SyncPhase.PULLING || phase == SyncPhase.APPLYING ||
+            phase == SyncPhase.UPLOADING || phase == SyncPhase.ADDONS
+}
+
 data class AppSettings(
     val name: String = "",
     val engineMode: EngineMode = EngineMode.STREMIO,
@@ -41,6 +66,8 @@ data class AppSettings(
      */
     val engineCustom: Boolean = false,
     val subtitles: SubtitleStyle = SubtitleStyle(),
+    /** The shelf source. Signing in turns this to [LibrarySource.STREMIO]. */
+    val librarySource: LibrarySource = LibrarySource.LOCAL,
 ) {
     /**
      * The presets are a view over the real engine fields, so a build that already stored a
@@ -57,6 +84,13 @@ data class AppSettings(
         const val DEFAULT_STREMIO_URL = "http://127.0.0.1:11470"
     }
 }
+
+/**
+ * True when a local change should be written to the account. Signing in is not enough: the shelf
+ * source decides it, so a signed-in phone set to its own library never uploads a mark.
+ */
+fun AppSettings.syncsWithAccount(signedIn: Boolean): Boolean =
+    signedIn && librarySource == LibrarySource.STREMIO
 
 data class PlaybackUi(
     val visible: Boolean = false,
@@ -140,19 +174,26 @@ data class UiState(
     val accountSheet: Boolean = false,
     val accountBusy: Boolean = false,
     val accountError: String? = null,
-    val syncing: Boolean = false,
-    val lastSyncAt: Long = 0,
-    val syncMessage: String? = null,
+    /** Progress and outcome of the last account sync. */
+    val sync: SyncStatus = SyncStatus(),
     /** The installed addon set, in the order that decides sources and Discover rails. */
     val addons: List<InstalledAddon> = emptyList(),
     val addonSheet: Boolean = false,
     val addonBusy: Boolean = false,
+    /** The transport URL currently being installed, so only that row shows progress. */
+    val addonInstalling: String? = null,
     val addonError: String? = null,
     val addonMessage: String? = null,
     val addonHub: List<AddonHubEntry> = emptyList(),
     val addonHubVisible: Boolean = false,
     val addonHubLoading: Boolean = false,
     val addonHubError: String? = null,
+    /** True while the addon list is in reorder mode. */
+    val addonEditing: Boolean = false,
+    /** The full library page is open over the tabs. */
+    val libraryOpen: Boolean = false,
+    /** Long-pressed library row whose actions are showing. */
+    val libraryActionsFor: String? = null,
     val subtitleSheet: Boolean = false,
     /** Subtitle tracks the installed addons offer for the title currently playing. */
     val addonSubtitles: List<SubtitleOption> = emptyList(),
@@ -227,11 +268,17 @@ interface TandemModel {
     fun signInWithToken(token: String)
     fun signOut()
     fun syncNow()
+    fun setLibrarySource(source: LibrarySource)
+    fun openLibrary()
+    fun closeLibrary()
+    fun showLibraryActions(id: String?)
+    fun removeFromLibrary(item: MediaItem)
     fun showAddons(show: Boolean)
     fun addAddon(url: String)
     fun removeAddon(transportUrl: String)
     fun toggleAddon(transportUrl: String, enabled: Boolean)
     fun moveAddon(transportUrl: String, up: Boolean)
+    fun setAddonEditing(editing: Boolean)
     fun configureAddon(transportUrl: String)
     fun showAddonHub(show: Boolean)
     fun refreshAddonHub()

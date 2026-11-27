@@ -32,9 +32,10 @@ fun progressKey(mediaId: String, episode: Episode?): String =
 /**
  * Local library, watched marks and resume points, stored as JSON in SharedPreferences.
  *
- * Phase A keeps this on the phone only; Phase B mirrors it through the Stremio account. The store
- * is deliberately small and synchronous (a few kilobytes) so the UI can ask for a rail without a
- * spinner, while the actual write happens on the caller's IO coroutine.
+ * The shelf is the on-device source of truth: a signed-in account mirrors it through
+ * [StremioSync], and a phone-only library simply never syncs. The store is deliberately small
+ * and synchronous (a few kilobytes) so the UI can ask for a rail without a spinner, while the
+ * actual write happens on the caller's IO coroutine.
  */
 class LibraryStore(context: Context) {
     private val preferences = context.getSharedPreferences("tandem.library", Context.MODE_PRIVATE)
@@ -53,6 +54,42 @@ class LibraryStore(context: Context) {
         }
         writeList(KEY_LIBRARY, next)
         return next
+    }
+
+    /** Drops a library row while leaving watched marks alone. */
+    fun removeFromLibrary(id: String): List<MediaItem> {
+        val next = library().filterNot { it.id == id }
+        writeList(KEY_LIBRARY, next)
+        return next
+    }
+
+    /**
+     * The full ordered episode id list for a series the user has opened. Stremio stores watched
+     * episodes as a bitfield whose bits line up with this list, so a push built from a one-episode
+     * library copy would be meaningless. Persisting ids (not episodes) keeps the cost tiny.
+     */
+    fun rememberEpisodes(id: String, videos: List<Episode>) {
+        val ids = videos.map { it.id }.filter { it.isNotBlank() }
+        if (id.isBlank() || ids.size < 2) return
+        val current = episodeIds()
+        if (current[id] == ids) return
+        val next = (current.toMutableMap().apply { this[id] = ids }).entries
+            .toList()
+            .takeLast(MAX_EPISODE_SERIES)
+            .associate { it.key to it.value }
+        writeJson(KEY_EPISODES, next)
+    }
+
+    fun episodeIdsFor(id: String): List<String> = episodeIds()[id].orEmpty()
+
+    /** Every remembered episode list, read once when a full sync needs them all. */
+    fun allEpisodeIds(): Map<String, List<String>> = episodeIds()
+
+    private fun episodeIds(): Map<String, List<String>> {
+        val raw = preferences.getString(KEY_EPISODES, null) ?: return emptyMap()
+        return runCatching {
+            json.decodeFromString<Map<String, List<String>>>(raw)
+        }.getOrDefault(emptyMap())
     }
 
     fun watched(): Set<String> = readList<String>(KEY_WATCHED, emptyList()).toSet()
@@ -74,13 +111,6 @@ class LibraryStore(context: Context) {
         writeList(KEY_LIBRARY, library.distinctBy { it.id }.take(MAX_LIBRARY))
         writeList(KEY_WATCHED, watched.take(MAX_WATCHED).toList())
         writeList(KEY_PROGRESS, progress.take(MAX_CONTINUE))
-    }
-
-    /** Drops a library row (a remote tombstone) while leaving watched marks alone. */
-    fun removeFromLibrary(id: String): List<MediaItem> {
-        val next = library().filterNot { it.id == id }
-        writeList(KEY_LIBRARY, next)
-        return next
     }
 
     /**
@@ -121,7 +151,6 @@ class LibraryStore(context: Context) {
         writeList(KEY_WATCHED, current.toList().take(MAX_WATCHED))
         return current
     }
-
     fun progress(): List<ContinueItem> = readList(KEY_PROGRESS, emptyList())
 
     fun entryFor(mediaId: String, episode: Episode?): ContinueItem? {
@@ -201,18 +230,31 @@ class LibraryStore(context: Context) {
         }
     }
 
+    private inline fun <reified T> writeJson(key: String, value: T) {
+        runCatching {
+            preferences.edit().putString(key, json.encodeToString(value)).apply()
+        }
+    }
+
     private companion object {
         const val KEY_LIBRARY = "library"
         const val KEY_WATCHED = "watched"
         const val KEY_PROGRESS = "progress"
         const val KEY_KNOWN = "known"
         const val KEY_SOURCES = "sources"
-        const val MAX_LIBRARY = 120
-        const val MAX_WATCHED = 4000
-        const val MAX_CONTINUE = 40
+        const val KEY_EPISODES = "episodes"
+
+        /**
+         * A Stremio shelf can hold thousands of titles, and silently cutting it at a small number
+         * made the account look shorter than it is. A thousand keeps the whole realistic library.
+         */
+        const val MAX_LIBRARY = 1000
+        const val MAX_WATCHED = 6000
+        const val MAX_CONTINUE = 60
         const val MAX_RAIL = 12
-        const val MAX_KNOWN = 400
+        const val MAX_KNOWN = 600
         const val MAX_SOURCE_MEMORY = 200
+        const val MAX_EPISODE_SERIES = 60
 
         /** Below this a "resume" would just replay the opening titles. */
         const val MIN_RESUME_MS = 15_000L

@@ -39,7 +39,30 @@ data class StremioAccount(
     val authKey: String,
     val email: String = "",
     val userId: String = "",
-)
+    /** Display name and picture the Stremio account publishes, when it has them. */
+    val fullname: String = "",
+    val avatar: String? = null,
+    /** When this phone signed in, for the account header. 0 on an older stored session. */
+    val signedInAt: Long = 0,
+) {
+    /** The best short name to show: the account name, else the email local part, else Stremio. */
+    val displayName: String
+        get() = fullname.trim().ifBlank {
+            email.substringBefore('@').trim().ifBlank { "Stremio account" }
+        }
+
+    /** One or two letters for the monogram when no avatar is set. */
+    val initials: String
+        get() {
+            val name = displayName
+            val words = name.split(' ', '.').filter { it.isNotBlank() }
+            return when {
+                words.size >= 2 -> (words[0].first().uppercase() + words[1].first().uppercase())
+                name.isNotBlank() -> name.first().uppercase().toString()
+                else -> "S"
+            }
+        }
+}
 
 /**
  * Stores the Stremio session in EncryptedSharedPreferences: the auth key is a password-equivalent
@@ -114,7 +137,9 @@ internal class StremioAccountClient(
 
     suspend fun loginWithToken(raw: String): StremioAccount {
         val token = extractToken(raw)
-            ?: throw StremioApiException("That doesn't look like a Stremio sign-in token.")
+            ?: throw StremioApiException(
+                "Paste the whole sign-in token, or the JSON that contains it.",
+            )
         val body = buildJsonObject {
             put("type", "LoginWithToken")
             put("token", token)
@@ -219,6 +244,9 @@ internal class StremioAccountClient(
             authKey = key,
             email = user?.get("email")?.jsonPrimitive?.contentOrNull.orEmpty(),
             userId = user?.get("_id")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            fullname = user?.get("fullname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatar = user?.get("avatar")?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") },
+            signedInAt = System.currentTimeMillis(),
         )
     }
 
@@ -260,12 +288,17 @@ internal class StremioAccountClient(
         return when {
             code == 3L || lower.contains("passphrase") || lower.contains("password") ->
                 "That email and password don't match a Stremio account."
-            lower.contains("session does not exist") || lower.contains("session expired") ->
+            lower.contains("not verified") || lower.contains("verify your email") ->
+                "Stremio needs you to verify your email before signing in."
+            lower.contains("session does not exist") || lower.contains("session expired") ||
+                lower.contains("invalid token") || lower.contains("bad token") ->
                 "That Stremio sign-in has expired. Sign in again."
             lower.contains("sync disabled") ->
                 "Sync is turned off for this Stremio account."
             lower.contains("user does not exist") || lower.contains("not found") ->
                 "That Stremio account was not found."
+            lower.contains("rate limit") || lower.contains("too many") ->
+                "Stremio is asking to slow down. Try again in a minute."
             code != null -> "Stremio couldn't do that (error $code)."
             else -> message.takeIf { it.isNotBlank() } ?: "Stremio couldn't do that."
         }
@@ -274,6 +307,7 @@ internal class StremioAccountClient(
     private fun httpMessage(code: Int): String = when (code) {
         in 500..599 -> "Stremio is having trouble. Try again in a moment."
         401, 403 -> "Stremio refused that sign-in."
+        429 -> "Stremio is asking to slow down. Try again in a minute."
         else -> "Stremio answered with an error ($code)."
     }
 

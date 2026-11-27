@@ -61,10 +61,14 @@ import com.axolet.tandem.sync.RoomSession
 import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.AppTab
+import com.axolet.tandem.ui.LibrarySource
 import com.axolet.tandem.ui.PlaybackUi
 import com.axolet.tandem.ui.PlayerProgress
 import com.axolet.tandem.ui.PlayerTrack
+import com.axolet.tandem.ui.SyncPhase
+import com.axolet.tandem.ui.SyncStatus
 import com.axolet.tandem.ui.UiState
+import com.axolet.tandem.ui.syncsWithAccount
 import com.axolet.tandem.ui.TandemModel
 import com.axolet.tandem.ui.EnginePreset
 import com.axolet.tandem.ui.SubtitleStyle
@@ -146,6 +150,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var lastProgressSavedAt = 0L
     private var lastProgressPushAt = 0L
     private val rememberLock = Mutex()
+
+    /** Addon configuration happens in a browser; the manifest is re-read on the way back. */
+    private var pendingConfiguredUrl: String? = null
+
+    /** The running account sync, so switching the shelf back to this phone can stop it. */
+    private var syncJob: Job? = null
+
+    /** Routine pulls are throttled so switching apps does not hit the account every minute. */
+    private var lastAutoSyncAt = 0L
 
     /** Tap timestamp for honest tap→attached→first-frame lines in logcat. */
     private var tapStartedAt = 0L
@@ -249,9 +262,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { accountStore.load() }
+            settingsLoaded.await()
             if (saved != null && mutableState.value.account == null) {
                 mutableState.update { it.copy(account = saved) }
-                syncAccount(pushLocal = false)
+                if (mutableState.value.settings.librarySource == LibrarySource.STREMIO) {
+                    syncAccount(pushLocal = false)
+                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -602,13 +618,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             try {
                 val repo = withContext(Dispatchers.IO) { repository }
                 val meta = repo.meta(item.type, item.id)
-                val remoteWatched = if (meta.type == "series") {
+                val remoteWatched = if (meta.type == "series" && activeAccount() != null) {
                     stremioSync.watchedFromRemote(meta)
                 } else {
                     emptySet()
                 }
                 val mergedWatched = withContext(Dispatchers.IO) {
                     libraryStore.remember(meta)
+                    libraryStore.rememberEpisodes(meta.id, meta.videos)
                     if (remoteWatched.isNotEmpty()) libraryStore.addWatched(remoteWatched) else null
                 }
                 val first = meta.videos.filter { it.season > 0 }.minWithOrNull(compareBy<Episode> { it.season }.thenBy { it.episode })
@@ -909,6 +926,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
          * with no benefit: the Stremio apps treat the offset as a hint.
          */
         const val REMOTE_PROGRESS_INTERVAL_MS = 60_000L
+
+        /** A foreground catch-up pull at most this often; every app switch would be wasteful. */
+        const val AUTO_SYNC_INTERVAL_MS = 3 * 60_000L
     }
 
     private fun getEngine(mode: EngineMode): TorrentEngine {
@@ -1470,12 +1490,16 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     // ------------------------------------------------------------------ library
 
+    /** The account that should receive writes: signed in *and* the shelf set to Stremio. */
+    private fun activeAccount(): StremioAccount? = state.value.account
+        ?.takeIf { state.value.settings.syncsWithAccount(signedIn = true) }
+
     override fun toggleLibrary(item: MediaItem) {
-        libraryStore.remember(item)
         val next = libraryStore.toggleLibrary(item)
         mutableState.update { it.copy(library = next) }
         message(if (next.any { it.id == item.id }) "Added to your library." else "Removed from your library.")
-        val account = state.value.account ?: return
+        val account = activeAccount() ?: return
+        libraryStore.remember(item)
         val onShelf = next.any { it.id == item.id }
         pushToAccount { stremioSync.pushItem(account, item, inLibrary = onShelf) }
     }
@@ -1483,10 +1507,30 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun toggleWatched(key: String, item: MediaItem?) {
         val watched = libraryStore.toggleWatched(key)
         mutableState.update { it.copy(watched = watched) }
-        val account = state.value.account ?: return
+        val account = activeAccount() ?: return
         val target = item ?: libraryStore.knownItem(key.substringBefore('|')) ?: return
         libraryStore.remember(target)
         pushToAccount { stremioSync.pushItem(account, target) }
+    }
+
+    override fun openLibrary() {
+        mutableState.update { it.copy(libraryOpen = true, libraryActionsFor = null) }
+    }
+
+    override fun closeLibrary() {
+        mutableState.update { it.copy(libraryOpen = false, libraryActionsFor = null) }
+    }
+
+    override fun showLibraryActions(id: String?) {
+        mutableState.update { it.copy(libraryActionsFor = id) }
+    }
+
+    override fun removeFromLibrary(item: MediaItem) {
+        val next = libraryStore.removeFromLibrary(item.id)
+        mutableState.update { it.copy(library = next, libraryActionsFor = null) }
+        message("Removed ${item.name} from your library.")
+        val account = activeAccount() ?: return
+        pushToAccount { stremioSync.pushItem(account, item, inLibrary = false) }
     }
 
     // ------------------------------------------------------------------ account
@@ -1505,27 +1549,69 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun signOut() {
         val account = state.value.account ?: return
+        syncJob?.cancel()
+        syncJob = null
         mutableState.update { it.copy(accountBusy = true, accountError = null) }
         viewModelScope.launch {
-            accountClient.logout(account)
-            accountStore.clear()
-            stremioSync.forget()
+            // Detach first: a slow logout must not leave the sheet pointing at a session that is
+            // already going away, and the shelf falls back to this phone.
             mutableState.update {
                 it.copy(
                     account = null,
                     accountBusy = false,
                     accountError = null,
                     accountSheet = false,
-                    syncing = false,
-                    lastSyncAt = 0,
-                    syncMessage = null,
+                    sync = SyncStatus(),
+                    settings = it.settings.copy(librarySource = LibrarySource.LOCAL),
                 )
             }
+            withContext(Dispatchers.IO) {
+                settingsStore.saveLibrarySource(LibrarySource.LOCAL)
+                accountStore.clear()
+            }
+            stremioSync.forget()
+            runCatching { accountClient.logout(account) }
             message("Signed out of Stremio. The library stays on this phone.")
         }
     }
 
     override fun syncNow() = syncAccount(pushLocal = true)
+
+    /**
+     * The shelf switch. Moving to the account keeps everything this phone recorded while signed
+     * out (the merge upload runs right after the pull); moving back stops all sync and leaves the
+     * last mirrored copy in place, never a blank grid.
+     */
+    override fun setLibrarySource(source: LibrarySource) {
+        val current = state.value.settings.librarySource
+        if (source == current) return
+        if (source == LibrarySource.STREMIO && state.value.account == null) {
+            message("Sign in to Stremio before using its library.")
+            return
+        }
+        if (source == LibrarySource.LOCAL) {
+            // Nothing about the phone-only shelf needs the network: stop a pull that is already
+            // running instead of letting it land after the switch.
+            syncJob?.cancel()
+            syncJob = null
+        }
+        mutableState.update {
+            it.copy(
+                settings = it.settings.copy(librarySource = source),
+                sync = if (source == LibrarySource.LOCAL) SyncStatus() else it.sync,
+            )
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { settingsStore.saveLibrarySource(source) }
+        }
+        when (source) {
+            LibrarySource.STREMIO -> {
+                message("Using your Stremio library.")
+                syncAccount(pushLocal = true)
+            }
+            LibrarySource.LOCAL -> message("Using the library on this phone. Nothing syncs now.")
+        }
+    }
 
     private fun authenticate(block: suspend () -> StremioAccount) {
         if (state.value.accountBusy) return
@@ -1541,14 +1627,18 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 val account = block()
                 accountStore.save(account)
                 stremioSync.forget()
+                // Signing in makes the account the shelf; the merge on that first sync carries
+                // over anything this phone recorded while signed out.
                 mutableState.update {
                     it.copy(
                         account = account,
                         accountBusy = false,
                         accountError = null,
                         accountSheet = false,
+                        settings = it.settings.copy(librarySource = LibrarySource.STREMIO),
                     )
                 }
+                withContext(Dispatchers.IO) { settingsStore.saveLibrarySource(LibrarySource.STREMIO) }
                 message("Signed in to Stremio.")
                 syncAccount(pushLocal = true)
             } catch (e: CancellationException) {
@@ -1562,17 +1652,31 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /**
-     * Pulls the Stremio library into the local mirror, then (on sign-in and on demand) uploads
-     * whatever the mirror has that the account does not. The first upload is how marks made
-     * before signing in become the account's.
+     * Pulls the account library into the local mirror, then (on sign-in, on a source switch and
+     * on demand) uploads whatever the mirror has that the account does not. Every phase lands in
+     * [SyncStatus] so the sheet can say what is actually happening instead of "Syncing…".
      */
     private fun syncAccount(pushLocal: Boolean) {
         val account = state.value.account ?: return
-        if (state.value.syncing) return
-        viewModelScope.launch {
-            mutableState.update { it.copy(syncing = true, accountError = null, syncMessage = null) }
+        if (state.value.settings.librarySource != LibrarySource.STREMIO) return
+        if (state.value.sync.busy) return
+        syncJob = viewModelScope.launch {
+            mutableState.update {
+                it.copy(sync = SyncStatus(phase = SyncPhase.PULLING), accountError = null)
+            }
             try {
-                val result = stremioSync.pull(account)
+                val result = stremioSync.pull(account, keepLocal = pushLocal)
+                mutableState.update {
+                    it.copy(
+                        sync = it.sync.copy(phase = SyncPhase.APPLYING, pulled = result.titles),
+                        library = result.library,
+                        watched = result.watched,
+                        continueWatching = result.progress
+                            .filter { entry -> entry.fraction < 0.95f }
+                            .sortedByDescending { entry -> entry.at }
+                            .take(12),
+                    )
+                }
                 val pushed = if (pushLocal) {
                     stremioSync.pushAll(account) { id ->
                         libraryStore.knownItem(id) ?: libraryStore.library().firstOrNull { it.id == id }
@@ -1580,29 +1684,31 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 } else {
                     0
                 }
+                mutableState.update {
+                    it.copy(sync = it.sync.copy(phase = SyncPhase.ADDONS, pushed = pushed))
+                }
                 val addedAddons = syncAddons(account, pushLocal)
+                lastAutoSyncAt = System.currentTimeMillis()
                 mutableState.update {
                     it.copy(
-                        library = result.library,
-                        watched = result.watched,
-                        continueWatching = result.progress
-                            .filter { entry -> entry.fraction < 0.95f }
-                            .sortedByDescending { entry -> entry.at }
-                            .take(12),
-                        syncing = false,
-                        lastSyncAt = System.currentTimeMillis(),
-                        syncMessage = when {
-                            pushed > 0 -> "Uploaded $pushed titles."
-                            addedAddons > 0 -> "Added $addedAddons addons from Stremio."
-                            else -> null
-                        },
+                        sync = SyncStatus(
+                            phase = SyncPhase.DONE,
+                            pulled = result.titles,
+                            pushed = pushed,
+                            addons = addedAddons,
+                            at = System.currentTimeMillis(),
+                        ),
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val text = accountMessage(e)
                 mutableState.update {
-                    it.copy(syncing = false, accountError = accountMessage(e))
+                    it.copy(
+                        sync = it.sync.copy(phase = SyncPhase.FAILED, error = text),
+                        accountError = text,
+                    )
                 }
             }
         }
@@ -1614,7 +1720,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
      * retries it.
      */
     private fun pushToAccount(block: suspend () -> Unit) {
-        if (state.value.account == null) return
+        if (activeAccount() == null) return
         viewModelScope.launch {
             try {
                 block()
@@ -1637,7 +1743,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     // ------------------------------------------------------------------ addons
 
     override fun showAddons(show: Boolean) {
-        mutableState.update { it.copy(addonSheet = show, addonError = null, addonMessage = null) }
+        mutableState.update {
+            it.copy(addonSheet = show, addonError = null, addonMessage = null, addonEditing = false)
+        }
         if (show) {
             loadAddons()
             refreshConfiguredAddons()
@@ -1675,6 +1783,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         mutateAddons { addonStore.move(transportUrl, up) }
     }
 
+    override fun setAddonEditing(editing: Boolean) {
+        mutableState.update { it.copy(addonEditing = editing) }
+    }
+
     override fun showAddonHub(show: Boolean) {
         mutableState.update { it.copy(addonHubVisible = show, addonHubError = null) }
         if (show && state.value.addonHub.isEmpty() && !state.value.addonHubLoading) refreshAddonHub()
@@ -1710,6 +1822,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             message("No browser is available to open this addon's settings.")
             return
         }
+        pendingConfiguredUrl = transportUrl
         viewModelScope.launch {
             delay(2_000)
             runCatching { withContext(Dispatchers.IO) { addonStore.refresh(transportUrl) } }
@@ -1754,10 +1867,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    /** A changed addon set changes catalogs, sources and the account's collection. */
+    /** A changed addon set changes catalogs, sources and, when the account owns the shelf, its collection. */
     private fun addonsChanged() {
         refreshHome()
-        state.value.account?.let { account ->
+        activeAccount()?.let { account ->
             viewModelScope.launch {
                 try {
                     val descriptors = withContext(Dispatchers.IO) { addonStore.descriptors() }
@@ -1957,7 +2070,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         lastProgressSavedAt = now
         val episode = episodeFor(playback, item)
         val position = clock.positionMs
-        val account = state.value.account
+        val account = activeAccount()
         viewModelScope.launch(Dispatchers.IO) {
             val saved = libraryStore.saveProgress(item, episode, position, duration)
             val rail = saved
@@ -1985,7 +2098,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         watchedForThisPlayback = true
         val episode = episodeFor(playback, item)
         val key = progressKey(item.id, episode)
-        val account = state.value.account
+        val account = activeAccount()
         viewModelScope.launch(Dispatchers.IO) {
             val watched = libraryStore.markWatched(key)
             libraryStore.removeProgress(key)
@@ -2230,8 +2343,56 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     fun onResume() {
         updater.onResume()
         warmEngineVerdict()
+        resyncConfiguredAddon()
+        autoSyncAccount()
         // The first frame does the restore; a later resume only re-checks if it never happened.
         if (startupDone) resumeRoomIfNeeded()
+    }
+
+    /**
+     * An addon is configured in a browser. Coming back is the one reliable moment to re-read its
+     * manifest, so the row stops saying "Setup needed" without the person reopening the sheet.
+     */
+    private fun resyncConfiguredAddon() {
+        val target = pendingConfiguredUrl ?: return
+        pendingConfiguredUrl = null
+        viewModelScope.launch(Dispatchers.IO) {
+            if (runCatching { addonStore.refresh(target) }.isFailure) return@launch
+            mutableState.update { it.copy(addons = addonStore.addons()) }
+            addonsChanged()
+        }
+    }
+
+    /**
+     * A quiet catch-up pull when the foreground returns. It never pushes: local changes push as
+     * they happen, so a resume only has to collect what another device wrote meanwhile.
+     */
+    private fun autoSyncAccount() {
+        val account = activeAccount() ?: return
+        if (!state.value.settingsLoaded || state.value.sync.busy) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoSyncAt < AUTO_SYNC_INTERVAL_MS) return
+        lastAutoSyncAt = now
+        viewModelScope.launch {
+            try {
+                val result = stremioSync.pull(account, keepLocal = true)
+                mutableState.update {
+                    it.copy(
+                        library = result.library,
+                        watched = result.watched,
+                        continueWatching = result.progress
+                            .filter { entry -> entry.fraction < 0.95f }
+                            .sortedByDescending { entry -> entry.at }
+                            .take(12),
+                        sync = it.sync.copy(pulled = result.titles),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed background catch-up is not worth a red banner: Sync now reports it.
+            }
+        }
     }
 
     /**

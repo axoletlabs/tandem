@@ -383,4 +383,69 @@ object WpIcons {
             circle(15.4f, 15.4f, 1.25f)
         }
     }
+
+    /** Bookmark, for the phone-only library source. */
+    val Bookmark: ImageVector = wpIcon("wp-bookmark") {
+        p {
+            moveTo(7f, 4.2f)
+            lineTo(17f, 4.2f)
+            lineTo(17f, 20.2f)
+            lineTo(12f, 16.1f)
+            lineTo(7f, 20.2f)
+            close()
+        }
+    }
+
+    /** Cloud, for the Stremio account library source. */
+    val Cloud: ImageVector = wpIcon("wp-cloud") {
+        p {
+            moveTo(7.4f, 18f)
+            curveTo(4.7f, 18f, 3f, 16.2f, 3f, 14f)
+            curveTo(3f, 11.8f, 4.8f, 10.1f, 7f, 10.2f)
+            curveTo(7.5f, 7.5f, 9.6f, 6.1f, 12f, 6.1f)
+            curveTo(14.9f, 6.1f, 17f, 8.1f, 17.3f, 10.7f)
+            curveTo(19.5f, 10.8f, 21f, 12.3f, 21f, 14.4f)
+            curveTo(21f, 16.4f, 19.4f, 18f, 17.2f, 18f)
+            close()
+        }
+    }
+
+    /** Three shrinking lines with a down arrow, for the library sort control. */
+    val Sort: ImageVector = wpIcon("wp-sort") {
+        p {
+            moveTo(3.8f, 6.6f)
+            lineTo(13.8f, 6.6f)
+            moveTo(3.8f, 12f)
+            lineTo(10.8f, 12f)
+            moveTo(3.8f, 17.4f)
+            lineTo(7.8f, 17.4f)
+            moveTo(17.2f, 6.2f)
+            lineTo(17.2f, 17.4f)
+            moveTo(14.2f, 14.4f)
+            lineTo(17.2f, 17.7f)
+            lineTo(20.2f, 14.4f)
+        }
+    }
+
+    /** Trash can, for removing a title from the library. */
+    val Trash: ImageVector = wpIcon("wp-trash") {
+        p {
+            moveTo(5.2f, 7.1f)
+            lineTo(18.8f, 7.1f)
+            moveTo(9.4f, 7.1f)
+            lineTo(9.4f, 4.9f)
+            lineTo(14.6f, 4.9f)
+            lineTo(14.6f, 7.1f)
+            moveTo(7.1f, 7.1f)
+            lineTo(8.1f, 19.3f)
+            quadTo(8.2f, 20.3f, 9.2f, 20.3f)
+            lineTo(14.8f, 20.3f)
+            quadTo(15.8f, 20.3f, 15.9f, 19.3f)
+            lineTo(16.9f, 7.1f)
+            moveTo(10.7f, 10.4f)
+            lineTo(10.7f, 17.1f)
+            moveTo(13.3f, 10.4f)
+            lineTo(13.3f, 17.1f)
+        }
+    }
 }

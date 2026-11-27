@@ -66,15 +66,15 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
                 GroupRow(onClick = { model.showAccount(true) }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         WpText(
-                            if (account == null) "Sign in to Stremio" else account.email.ifBlank { "Stremio account" },
+                            if (account == null) "Sign in to Stremio" else account.displayName,
                             WpType.Body,
                             if (account == null) Wp.Accent else Wp.Label,
                         )
                         WpText(
                             when {
-                                account == null -> "Watched marks and resume points follow your Stremio account."
-                                state.syncing -> "Syncing…"
-                                state.lastSyncAt > 0 -> "Synced ${relativeTime(state.lastSyncAt)}"
+                                account == null -> "Sign in to use the library already in your Stremio apps."
+                                state.sync.busy -> "Syncing…"
+                                state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
                                 else -> "Signed in."
                             },
                             WpType.Micro,
@@ -84,13 +84,42 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
                     }
                     Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
                 }
-                if (account != null) {
+                GroupDivider()
+                GroupRow(onClick = model::openLibrary) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("Library", WpType.Body, Wp.Label)
+                        WpText(
+                            buildString {
+                                append(
+                                    if (settings.librarySource == LibrarySource.STREMIO) {
+                                        "Stremio account"
+                                    } else {
+                                        "This phone"
+                                    },
+                                )
+                                append(" · ")
+                                append(
+                                    when (state.library.size) {
+                                        0 -> "empty"
+                                        1 -> "1 title"
+                                        else -> "${state.library.size} titles"
+                                    },
+                                )
+                            },
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+                if (account != null && settings.librarySource == LibrarySource.STREMIO) {
                     GroupDivider()
                     // The row itself is the action; a second "Sync" label on the right said the
                     // same thing twice.
                     GroupRow(onClick = model::syncNow) {
                         WpText("Sync now", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                        if (state.syncing) Spinner(size = 18.dp)
+                        if (state.sync.busy) Spinner(size = 18.dp)
                     }
                 }
             }

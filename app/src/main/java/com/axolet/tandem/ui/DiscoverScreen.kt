@@ -99,7 +99,7 @@ private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.c
         }
         if (state.library.isNotEmpty()) {
             item(key = "library") {
-                LibraryRail(state.library, onOpen = model::openMedia)
+                LibraryRail(state.library, onOpen = model::openMedia, onSeeAll = model::openLibrary)
             }
         }
         state.rails.forEach { rail ->
@@ -166,11 +166,30 @@ private fun ContinueRail(entries: List<ContinueItem>, onOpen: (ContinueItem) -> 
     }
 }
 
-/** Titles the owner saved on this phone; library rows stay useful without a catalog fetch. */
+/** Titles the owner saved on this phone; the rail previews them and "See all" opens the shelf. */
 @Composable
-private fun LibraryRail(items: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
+private fun LibraryRail(items: List<MediaItem>, onOpen: (MediaItem) -> Unit, onSeeAll: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
-        SectionTitle("Your library", Modifier.padding(bottom = 10.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = WpMetrics.ScreenMargin)
+                .padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WpText("Your library", WpType.RailTitle, Wp.Label, Modifier.weight(1f))
+            Box(
+                Modifier
+                    .heightIn(min = 30.dp)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        onSeeAll()
+                    }
+                    .padding(start = 12.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                WpText("See all", WpType.SubMedium, Wp.Accent)
+            }
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -182,7 +201,8 @@ private fun LibraryRail(items: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
     }
 }
 
-/** One unboxed catalog rail: heading, horizontal posters, quiet failure text. */@Composable
+/** One unboxed catalog rail: heading, horizontal posters, quiet failure text. */
+@Composable
 private fun RailSection(rail: CatalogRail, onOpen: (MediaItem) -> Unit, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
         SectionTitle(rail.title, Modifier.padding(bottom = 10.dp))

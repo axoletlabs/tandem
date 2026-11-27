@@ -33,14 +33,26 @@ class AddonInstallTest {
         assertEquals(expected, normalizeAddonUrl("https://addon.example/?key=abc#top"))
         assertEquals(expected, normalizeAddonUrl("stremio://addon.example/manifest.json"))
         assertEquals(expected, normalizeAddonUrl("  https://addon.example/  "))
+        // A host copied from an addon page is a link too.
+        assertEquals(expected, normalizeAddonUrl("addon.example"))
+        assertEquals(expected, normalizeAddonUrl("addon.example/manifest.json"))
     }
 
     @Test
     fun rejectsLinksThatCannotBeAnAddon() {
         assertNull(normalizeAddonUrl(""))
-        assertNull(normalizeAddonUrl("addon.example"))
+        assertNull(normalizeAddonUrl("not a link"))
         assertNull(normalizeAddonUrl("ftp://addon.example"))
         assertNull(normalizeAddonUrl("https://"))
+    }
+
+    @Test
+    fun knowsWhichAddonsTheAppCannotDoWithout() {
+        assertTrue(isCoreAddon("https://v3-cinemeta.strem.io"))
+        assertTrue(isCoreAddon("https://torrentio.strem.fun"))
+        assertTrue(isCoreAddon("HTTPS://TORRENTIO.STREM.FUN"))
+        assertFalse(isCoreAddon("https://addon.example"))
+        assertFalse(isCoreAddon("https://v3-cinemeta.strem.io.example"))
     }
 
     @Test

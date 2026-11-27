@@ -1,3 +1,10 @@
+Tandem 0.1.13
+
+- The library has a home of its own: keep it on this phone, or use the Stremio account you are signed in to. Switching to the account merges what this phone recorded and then keeps every Stremio app in step; switching back stops syncing and leaves the copy in place.
+- The full library page filters by films, series or watched, sorts by recency or title, and removes a title with a long press. Discover's library rail now opens it.
+- The account sheet shows the avatar and sync state instead of a bare spinner, and says what each sync actually did.
+- Add-ons are managed properly: a detail page for every add-on, a reorder mode with arrows, and a community list with search and film/series filters.
+
 Tandem 0.1.12
 
 - The old names are gone for good: only tandem.axolet.com links and the tandem:// scheme are understood now, so links or codes shared under the earlier names no longer open anything.

@@ -11,6 +11,8 @@ with playback kept in step automatically.
 - Watch together over the internet or on the same Wi-Fi, no server to set up
 - The host keeps control: playback, requests, and the participant list
 - Full Stremio engine built in: add-ons, catalogs, subtitles, and torrent streaming
+- A library you choose the home of: this phone only, or your Stremio account
+- Add-ons you can browse, reorder, configure and remove without leaving the app
 - Join links that open the app directly: `https://tandem.axolet.com/j/<CODE>`
 
 ## Install

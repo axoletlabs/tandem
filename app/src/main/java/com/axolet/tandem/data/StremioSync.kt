@@ -6,16 +6,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Bridges Tandem's on-device mirror to the Stremio `libraryItem` collection.
+ * Bridges Tandem's on-device shelf to the Stremio `libraryItem` collection.
  *
- * The Stremio account owns the library: signing in pulls the same records the Stremio apps use,
- * and every local change is written back with `datastorePut`. There is no Tandem account and no
- * second library. Without an account [LibraryStore] is simply the only copy.
+ * The Stremio account can own the library: signing in pulls the same records the Stremio apps
+ * use, and every local change is written back with `datastorePut`. With the source set to this
+ * phone [LibraryStore] is simply the only copy and none of this runs.
  *
  * A record carries three things at once: shelf membership (`removed`), watched state
  * (`flaggedWatched` for a film, the watched bitfield for episodes) and the resume point
  * (`timeOffset` / `duration` / `video_id`). Pull merges them in one pass so a title cannot end up
  * on the shelf with its resume point missing.
+ *
+ * Two merge modes: [pull] with `keepLocal = false` is the routine pull, where the account wins
+ * (an unwatch or a tombstone from another device lands here). `keepLocal = true` is the first
+ * sync after signing in or switching back to the account, where anything this phone recorded
+ * while signed out must survive and be uploaded, not be erased by the account.
  */
 internal class StremioSync(
     private val client: StremioAccountClient,
@@ -30,28 +35,45 @@ internal class StremioSync(
         val library: List<MediaItem>,
         val watched: Set<String>,
         val progress: List<ContinueItem>,
-    )
+    ) {
+        val titles: Int get() = library.size
+        val watchedTitles: Int get() = watched.mapTo(HashSet()) { it.substringBefore('|') }.size
+    }
 
-    /** Pulls the account library and applies it to the local mirror. */
-    suspend fun pull(account: StremioAccount): MergeResult = mutex.withLock {
+    /**
+     * Pulls the account library and applies it to the local shelf. [keepLocal] keeps marks and
+     * resume points this phone made that the account does not have yet; routine pulls let the
+     * account be the authority so an unwatch on another device propagates.
+     */
+    suspend fun pull(account: StremioAccount, keepLocal: Boolean = false): MergeResult = mutex.withLock {
         val records = client.libraryItems(account)
         records.forEach { remote[it.id] = it }
 
-        val library = withContext(Dispatchers.IO) { store.library() }
-            .associateBy { it.id }
-            .toMutableMap()
-        val watched = withContext(Dispatchers.IO) { store.watched() }
-            .toMutableSet()
-        val progress = withContext(Dispatchers.IO) { store.progress() }
-            .associateBy { it.key }
-            .toMutableMap()
+        val localLibrary = withContext(Dispatchers.IO) { store.library() }
+        val localWatched = withContext(Dispatchers.IO) { store.watched() }
+        val localProgress = withContext(Dispatchers.IO) { store.progress() }
+        val episodeIds = withContext(Dispatchers.IO) { store.allEpisodeIds() }
+        val localIds = localLibrary.mapTo(HashSet()) { it.id }
+
+        val library = LinkedHashMap<String, MediaItem>()
+        // Titles the account added since the last pull land newest-first; a title already here
+        // keeps the place it had, so the grid does not reshuffle on every sync.
+        records.filter { it.inLibrary && it.id !in localIds }
+            .sortedByDescending { addedAtMillis(it) }
+            .forEach { library[it.id] = it.toMediaItem() }
+        localLibrary.forEach { library[it.id] = it }
+
+        val touched = HashSet<String>()
+        val watched = LinkedHashSet<String>()
+        if (keepLocal) watched.addAll(localWatched)
 
         for (record in records) {
             val mediaId = record.id
+            touched += mediaId
+            val state = record.state
             if (record.removed && !record.temp) {
                 library.remove(mediaId)
-                watched.removeAll { it.startsWith("$mediaId|") }
-                progress.keys.filter { it.startsWith("$mediaId|") }.forEach { progress.remove(it) }
+                watched.removeAll { key -> key.startsWith("$mediaId|") }
                 continue
             }
 
@@ -62,34 +84,67 @@ internal class StremioSync(
                     type = if (record.type == "series") "series" else (existing?.type ?: "movie"),
                     poster = record.poster ?: existing?.poster,
                 )
-                if (record.state.flaggedWatched > 0) watched.add("$mediaId|movie")
             }
 
-            val state = record.state
-            val key = watchedKeyForVideoId(mediaId, state.videoId)
-            val remoteAt = parseInstantMillis(state.lastWatched)
-            val existing = progress[key]
-            if (state.timeOffset > 0 && state.duration > 0) {
-                if (existing == null || existing.at < (remoteAt ?: 0L)) {
-                    val episode = episodeForVideoId(mediaId, state.videoId) ?: existing?.episode
-                    val item = existing?.item
-                        ?: library[mediaId]
-                        ?: MediaItem(
-                            id = mediaId,
-                            name = record.name.ifBlank { mediaId },
-                            type = if (record.type == "series") "series" else "movie",
-                            poster = record.poster,
-                        )
-                    progress[key] = ContinueItem(
-                        item = item,
-                        episode = episode,
-                        positionMs = state.timeOffset,
-                        durationMs = state.duration,
-                        at = remoteAt ?: System.currentTimeMillis(),
-                    )
+            if (record.type == "series") {
+                val ids = episodeIds[mediaId].orEmpty()
+                if (ids.isNotEmpty() && (!keepLocal || state.watched != null)) {
+                    val decoded = state.watched
+                        ?.let { serialized -> WatchedBitfield.decode(serialized, ids) }
+                        .orEmpty()
+                        .mapTo(LinkedHashSet()) { videoId -> watchedKeyForVideoId(mediaId, videoId) }
+                    // A first-sign-in pull unions: an episode marked here while signed out must
+                    // survive long enough for pushAll to upload it. Routine pulls let the
+                    // account's bitfield win, so an unwatch on another device propagates.
+                    if (!keepLocal) watched.removeAll { key -> key.startsWith("$mediaId|") }
+                    watched.addAll(decoded)
                 }
-            } else if (state.timeOffset == 0L && record.state.flaggedWatched > 0) {
-                progress.remove(key)
+            } else if (state.flaggedWatched > 0) {
+                watched.add("$mediaId|movie")
+            } else if (!keepLocal) {
+                watched.remove("$mediaId|movie")
+            }
+        }
+
+        // Marks for a title the account has no record of were made on this phone and are pending
+        // upload, so they stay. Routine pulls do not resurrect marks the account dropped.
+        if (!keepLocal) {
+            localWatched.filterTo(watched) { key -> key.substringBefore('|') !in touched }
+        }
+
+        val progress = LinkedHashMap<String, ContinueItem>()
+        for (record in records) {
+            if (record.removed && !record.temp) continue
+            val state = record.state
+            if (state.timeOffset <= 0 || state.duration <= 0) continue
+            val key = watchedKeyForVideoId(record.id, state.videoId)
+            val existing = localProgress.firstOrNull { it.key == key }
+            val remoteAt = maxOf(
+                parseInstantMillis(state.lastWatched) ?: 0L,
+                parseInstantMillis(record.mtime) ?: 0L,
+            )
+            if (keepLocal && existing != null && existing.at >= remoteAt) {
+                progress[key] = existing
+                continue
+            }
+            val item = library[record.id] ?: existing?.item ?: record.toMediaItem()
+            progress[key] = ContinueItem(
+                item = item,
+                episode = episodeForVideoId(record.id, state.videoId) ?: existing?.episode,
+                positionMs = state.timeOffset,
+                durationMs = state.duration,
+                at = remoteAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            )
+        }
+        // A resume point is one per title in Stremio. Routine pulls drop local points the account
+        // no longer has; first-sign-in pulls keep them so they can be uploaded.
+        for (entry in localProgress) {
+            val id = entry.item.id
+            val record = records.firstOrNull { it.id == id }
+            val accountPoint = record != null && record.state.timeOffset > 0 &&
+                watchedKeyForVideoId(id, record.state.videoId) == entry.key
+            if (keepLocal || (id !in touched) || accountPoint) {
+                progress.putIfAbsent(entry.key, entry)
             }
         }
 
@@ -118,14 +173,15 @@ internal class StremioSync(
     ) = mutex.withLock {
         if (item.id.isBlank()) return@withLock
         val watched = withContext(Dispatchers.IO) { store.watchedKeysFor(item.id) }
-        val record = build(item, inLibrary, progress, clearProgress, removed, watched)
+        val episodes = withContext(Dispatchers.IO) { store.episodeIdsFor(item.id) }
+        val record = build(item, inLibrary, progress, clearProgress, removed, watched, episodes)
         remote[item.id] = record
         client.pushLibraryItems(account, listOf(record))
     }
 
     /**
-     * Pushes everything the local mirror knows that the account does not: the first sign-in with
-     * marks made in 0.1.7, and any state created while the network was away.
+     * Pushes everything the local shelf knows that the account does not: the first sign-in with
+     * marks made while signed out, and any state created while the network was away.
      */
     suspend fun pushAll(
         account: StremioAccount,
@@ -134,22 +190,28 @@ internal class StremioSync(
         val library = withContext(Dispatchers.IO) { store.library() }
         val watched = withContext(Dispatchers.IO) { store.watched() }
         val progress = withContext(Dispatchers.IO) { store.progress() }
+        val episodes = withContext(Dispatchers.IO) { store.allEpisodeIds() }
 
         val records = LinkedHashMap<String, StremioLibraryItem>()
         for (item in library) {
             val entry = progress.firstOrNull { it.item.id == item.id && it.key.startsWith("${item.id}|") }
-            records[item.id] = build(item, true, entry, false, false, watched.forId(item.id))
+            records[item.id] = build(
+                item, true, entry, false, false, watched.forId(item.id), episodes[item.id].orEmpty(),
+            )
         }
         for (entry in progress) {
             if (records.containsKey(entry.item.id)) continue
             records[entry.item.id] = build(
                 entry.item, null, entry, false, false, watched.forId(entry.item.id),
+                episodes[entry.item.id].orEmpty(),
             )
         }
         for (id in watched.map { it.substringBefore('|') }.distinct()) {
             if (records.containsKey(id)) continue
             val item = known(id) ?: continue
-            records[id] = build(item, null, null, false, false, watched.forId(id))
+            records[id] = build(
+                item, null, null, false, false, watched.forId(id), episodes[id].orEmpty(),
+            )
         }
 
         val changed = records.values.filter { record -> !same(record, remote[record.id]) }
@@ -165,9 +227,13 @@ internal class StremioSync(
     suspend fun watchedFromRemote(item: MediaItem): Set<String> {
         val record = mutex.withLock { remote[item.id] } ?: return emptySet()
         val serialized = record.state.watched ?: return emptySet()
-        val videos = item.videos
-        if (videos.isEmpty()) return emptySet()
-        return WatchedBitfield.decode(serialized, videos.map { it.id })
+        val ids = if (item.videos.size >= 2) {
+            item.videos.map { it.id }
+        } else {
+            withContext(Dispatchers.IO) { store.episodeIdsFor(item.id) }
+        }
+        if (ids.isEmpty()) return emptySet()
+        return WatchedBitfield.decode(serialized, ids)
             .mapTo(LinkedHashSet()) { watchedKeyForVideoId(item.id, it) }
     }
 
@@ -183,6 +249,7 @@ internal class StremioSync(
         clearProgress: Boolean,
         removed: Boolean,
         watchedKeys: Set<String>,
+        episodeIds: List<String>,
     ): StremioLibraryItem {
         val base = remote[item.id]
         val now = StremioLibraryItem.now()
@@ -209,9 +276,14 @@ internal class StremioSync(
         } else if (item.type != "series") {
             state = state.copy(flaggedWatched = 0)
         }
-        if (item.type == "series" && item.videos.isNotEmpty()) {
-            val ids = watchedKeys.mapNotNullTo(LinkedHashSet()) { key -> episodeIdForWatchedKey(item.id, key) }
-            WatchedBitfield.encode(item.videos.map { it.id }, ids)?.let { state = state.copy(watched = it) }
+        if (item.type == "series") {
+            // The bitfield is aligned to the full episode list. A library copy carries one
+            // episode, so the remembered id list is what makes the bits mean anything.
+            val videos = if (item.videos.size >= 2) item.videos.map { it.id } else episodeIds
+            if (videos.isNotEmpty()) {
+                val ids = watchedKeys.mapNotNullTo(LinkedHashSet()) { key -> episodeIdForWatchedKey(item.id, key) }
+                WatchedBitfield.encode(videos, ids)?.let { state = state.copy(watched = it) }
+            }
         }
 
         val isRemoved = removed || inLibrary == false
@@ -240,6 +312,9 @@ internal class StremioSync(
             behaviorHints = base?.behaviorHints,
         )
     }
+
+    private fun addedAtMillis(record: StremioLibraryItem): Long =
+        parseInstantMillis(record.ctime) ?: parseInstantMillis(record.mtime) ?: 0L
 
     private fun episodeIdForWatchedKey(mediaId: String, key: String): String? {
         val suffix = key.substringAfter("$mediaId|", "")
