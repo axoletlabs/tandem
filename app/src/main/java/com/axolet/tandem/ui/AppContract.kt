@@ -192,7 +192,7 @@ data class UiState(
     val addonHubError: String? = null,
     /** True while the addon list is in reorder mode. */
     val addonEditing: Boolean = false,
-    /** The full library page is open over the tabs. */
+    /** The library sheet is open. */
     val libraryOpen: Boolean = false,
     /** Long-pressed library row whose actions are showing. */
     val libraryActionsFor: String? = null,

@@ -269,6 +269,38 @@ private fun IdleContent(model: TandemModel, state: UiState) {
             }
             Spacer(Modifier.height(14.dp))
         }
+        // The shelf belongs here as much as on Discover: deciding what to watch together starts
+        // from what you both have saved. It opens as a sheet over this tab.
+        InsetGroup(header = "Library") {
+            GroupRow(onClick = model::openLibrary) {
+                Icon(WpIcons.Bookmark, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    WpText("Your shelf", WpType.Body, Wp.Label)
+                    WpText(
+                        buildString {
+                            append(
+                                if (state.settings.librarySource == LibrarySource.STREMIO) "Stremio account"
+                                else "This phone",
+                            )
+                            append(" · ")
+                            append(
+                                when (state.library.size) {
+                                    0 -> "empty"
+                                    1 -> "1 title"
+                                    else -> "${state.library.size} titles"
+                                },
+                            )
+                        },
+                        WpType.Micro,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 1.dp),
+                    )
+                }
+                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+            }
+        }
+        Spacer(Modifier.height(18.dp))
         InsetGroup(header = "Rooms", footer = room.message?.takeIf { it.isNotBlank() }) {
             GroupRow(onClick = model::hostRoom) {
                 Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))

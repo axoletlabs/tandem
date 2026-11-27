@@ -99,19 +99,8 @@ fun TandemApp(model: TandemModel) {
 
         val playerFullscreen = state.playback.visible
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
-        val libraryVisible = state.libraryOpen && !playerFullscreen
-        val subtitleVisible = state.subtitleSheet && !playerFullscreen && !detailVisible
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
-        AnimatedVisibility(
-            visible = state.libraryOpen && !playerFullscreen,
-            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
-                fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
-                fadeOut(tween(180)),
-        ) {
-            LibraryScreen(model, state)
-        }
         key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
@@ -123,20 +112,6 @@ fun TandemApp(model: TandemModel) {
         } }
 
         AnimatedVisibility(
-            visible = subtitleVisible,
-            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
-                fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
-                fadeOut(tween(180)),
-        ) {
-            SubtitleAppearanceScreen(
-                style = state.settings.subtitles,
-                onChange = model::updateSubtitleStyle,
-                onBack = { model.showSubtitleSettings(false) },
-            )
-        }
-
-        AnimatedVisibility(
             visible = playerFullscreen,
             enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
                 fadeIn(tween(160)),
@@ -146,16 +121,24 @@ fun TandemApp(model: TandemModel) {
             PlayerScreen(model, state)
         }
 
+        // Every popup in the app is a sheet drawn here, so the same chrome and scrim are used
+        // from any tab: sources, room, library, account, add-ons and subtitle appearance.
         if (!inPip) {
             SourceSheet(model, state)
             RoomSheet(model, state)
+            if (state.libraryOpen) LibrarySheet(model, state, onDismiss = model::closeLibrary)
+            if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
+            if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
+            if (state.subtitleSheet && !playerFullscreen) SubtitleAppearanceSheet(
+                style = state.settings.subtitles,
+                onChange = model::updateSubtitleStyle,
+                onDismiss = { model.showSubtitleSettings(false) },
+            )
         }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
-            // The detail, library and subtitle pages cover the tab bar.
-            if (!detailVisible && !subtitleVisible && !libraryVisible) {
-                TabBar(model, state.tab)
-            }
+            // The detail page covers the tab bar; sheets only dim it behind their scrim.
+            if (!detailVisible) TabBar(model, state.tab)
         }
 
         if (!inPip) ToastOverlay(
@@ -176,9 +159,7 @@ fun TandemApp(model: TandemModel) {
 
         // Back behavior: sheet first, then detail/library/subtitles. Player handles its own back (minimize).
         BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
-        BackHandler(enabled = subtitleVisible && !state.sourceSheet) { model.showSubtitleSettings(false) }
         BackHandler(enabled = detailVisible && !state.sourceSheet) { model.closeDetail() }
-        BackHandler(enabled = libraryVisible && !detailVisible && !state.sourceSheet) { model.closeLibrary() }
         BackHandler(enabled = state.roomSheet && !state.sourceSheet && !detailVisible && !state.playback.visible) {
             model.showRoom(false)
         }

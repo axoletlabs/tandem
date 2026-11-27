@@ -1,3 +1,9 @@
+Tandem 0.1.15
+
+- The popup language is back. The library and subtitle customization are bottom sheets again, with the handle, the rounded top corners and the scrim the account and add-on sheets use, over whatever screen you opened them from.
+- The library now opens from Together too, and it is one tall sheet: shelf, source banner and filters scroll inside it, so the header, the filter row and the posters cannot land on top of each other.
+- Subtitle appearance is a sheet in Settings again, and it still opens inside the player without leaving the film.
+
 Tandem 0.1.14
 
 - The library page is its own screen again. It used to be drawn straight over the tab behind it, so the title, the filter row and the shelf landed on top of each other; now it has an opaque background, the grid owns the only scroll, and leaving the tab closes it.

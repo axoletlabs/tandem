@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.MediaItem
@@ -47,12 +48,15 @@ private enum class LibraryFilter { ALL, MOVIES, SERIES, WATCHED }
 private enum class LibrarySort { RECENT, TITLE }
 
 /**
- * The full library page. The Discover rail only ever shows the first few titles, so this is
- * where the shelf actually lives: the whole set, narrowed by type or watched state, sorted, with
- * a banner that says which library is showing. A long press on a poster offers its actions.
+ * The library as a popup sheet, opened from Together, Discover's shelf rail and Settings. It is
+ * the same chrome as the account and add-on sheets, so the tabs stay underneath and there is no
+ * second kind of navigation in the app.
+ *
+ * The body is one column with a single scroll: the grid. Header, source banner and filters are
+ * measured once and never draw over the shelf, which is the fix for the overlap the full page had.
  */
 @Composable
-fun LibraryScreen(model: TandemModel, state: UiState) {
+fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
 
@@ -71,128 +75,124 @@ fun LibraryScreen(model: TandemModel, state: UiState) {
         }
     }
 
-    // The page is an opaque full-screen surface, like Detail and Subtitles: the tab behind it
-    // must never show through, and the grid owns the only vertical scroll.
-    Column(Modifier.fillMaxSize().background(Wp.Canvas).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().height(46.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButtonPlain(
-                icon = WpIcons.ChevronLeft,
-                contentDescription = "Back",
-                tint = Wp.Accent,
-                onClick = model::closeLibrary,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-        }
-        LargeTitle("Library")
-        WpText(
-            subtitle(state),
-            WpType.Sub,
-            Wp.SecondaryLabel,
-            Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(top = 2.dp),
-        )
-        Spacer(Modifier.height(14.dp))
-
-        SourceBanner(state, onOpenAccount = { model.showAccount(true) })
-        Spacer(Modifier.height(14.dp))
-
-        Segmented(
-            options = listOf("All", "Movies", "Series", "Watched"),
-            selected = filter.ordinal,
-            onSelect = { filter = LibraryFilter.entries[it] },
-            modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = WpMetrics.GroupTextInset)
-                .padding(top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    // The tall sheet: capped below the status bar and shorter than a full page, with the grid
+    // owning the only vertical scroll inside it.
+    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
+    WpSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
+            SheetTitleRow("Library", onDismiss = onDismiss)
             WpText(
-                if (visible.size == state.library.size) {
-                    "${visible.size} ${if (visible.size == 1) "title" else "titles"}"
-                } else {
-                    "${visible.size} of ${state.library.size}"
-                },
+                subtitle(state),
                 WpType.Sub,
                 Wp.SecondaryLabel,
-                Modifier.weight(1f),
+                Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp),
             )
-            Box(
-                Modifier
-                    .height(30.dp)
-                    .clickableNoRipple {
-                        sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
-                    }
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        WpIcons.Sort,
-                        contentDescription = null,
-                        tint = Wp.Accent,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    WpText(
-                        if (sort == LibrarySort.RECENT) "Recent" else "A–Z",
-                        WpType.SubMedium,
-                        Wp.Accent,
-                    )
-                }
-            }
-        }
 
-        if (state.library.isEmpty()) {
-            StateMessage(
-                message = if (state.settings.librarySource == LibrarySource.STREMIO) {
-                    "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
-                } else {
-                    "Your library is empty. Tap the bookmark on any title to save it here."
-                },
-                actionLabel = "Browse Discover",
-                onAction = {
-                    model.closeLibrary()
-                    model.selectTab(AppTab.DISCOVER)
-                },
+            SourceBanner(state, onOpenAccount = { model.showAccount(true) })
+            Spacer(Modifier.height(12.dp))
+
+            Segmented(
+                options = listOf("All", "Movies", "Series", "Watched"),
+                selected = filter.ordinal,
+                onSelect = { filter = LibraryFilter.entries[it] },
+                modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
             )
-        } else if (visible.isEmpty()) {
-            StateMessage(
-                message = when (filter) {
-                    LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
-                    LibraryFilter.MOVIES -> "No films in the library yet."
-                    LibraryFilter.SERIES -> "No series in the library yet."
-                    LibraryFilter.ALL -> "Nothing to show."
-                },
-                actionLabel = "Show all",
-                onAction = { filter = LibraryFilter.ALL },
-            )
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = WpMetrics.ScreenMargin,
-                    end = WpMetrics.ScreenMargin,
-                    top = 2.dp,
-                    bottom = 28.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WpMetrics.GroupTextInset)
+                    .padding(top = 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(visible, key = { it.id }) { item ->
-                    LibraryCell(
-                        item = item,
-                        watched = item.isWatched(state.watched),
-                        onClick = { model.openMedia(item) },
-                        onLongClick = { model.showLibraryActions(item.id) },
-                    )
+                WpText(
+                    if (visible.size == state.library.size) {
+                        "${visible.size} ${if (visible.size == 1) "title" else "titles"}"
+                    } else {
+                        "${visible.size} of ${state.library.size}"
+                    },
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .height(30.dp)
+                        .clickableNoRipple {
+                            sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
+                        }
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            WpIcons.Sort,
+                            contentDescription = null,
+                            tint = Wp.Accent,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        WpText(
+                            if (sort == LibrarySort.RECENT) "Recent" else "A–Z",
+                            WpType.SubMedium,
+                            Wp.Accent,
+                        )
+                    }
                 }
             }
+
+            if (state.library.isEmpty()) {
+                StateMessage(
+                    message = if (state.settings.librarySource == LibrarySource.STREMIO) {
+                        "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
+                    } else {
+                        "Your library is empty. Tap the bookmark on any title to save it here."
+                    },
+                    actionLabel = "Browse Discover",
+                    onAction = {
+                        onDismiss()
+                        model.selectTab(AppTab.DISCOVER)
+                    },
+                )
+            } else if (visible.isEmpty()) {
+                StateMessage(
+                    message = when (filter) {
+                        LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
+                        LibraryFilter.MOVIES -> "No films in the library yet."
+                        LibraryFilter.SERIES -> "No series in the library yet."
+                        LibraryFilter.ALL -> "Nothing to show."
+                    },
+                    actionLabel = "Show all",
+                    onAction = { filter = LibraryFilter.ALL },
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 104.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = WpMetrics.ScreenMargin,
+                        end = WpMetrics.ScreenMargin,
+                        top = 2.dp,
+                        bottom = 10.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(visible, key = { it.id }) { item ->
+                        LibraryCell(
+                            item = item,
+                            watched = item.isWatched(state.watched),
+                            onClick = {
+                                // The detail page slides in under the sheets, so the sheet goes
+                                // first; leaving it up would hide the title that was just opened.
+                                onDismiss()
+                                model.openMedia(item)
+                            },
+                            onLongClick = { model.showLibraryActions(item.id) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.navigationBarsPadding().height(10.dp))
         }
     }
 
@@ -204,6 +204,7 @@ fun LibraryScreen(model: TandemModel, state: UiState) {
             onDismiss = { model.showLibraryActions(null) },
             onOpen = {
                 model.showLibraryActions(null)
+                onDismiss()
                 model.openMedia(actionsFor)
             },
             onRemove = {

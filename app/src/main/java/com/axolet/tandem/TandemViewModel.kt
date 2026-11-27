@@ -389,7 +389,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             loadingDetail = false,
             sourceSheet = false,
             subtitleSheet = false,
-            // A tab tap leaves the library page; it belongs to the tab it was opened from.
+            // A tab tap closes the library sheet; it belongs to the tab it was opened from.
             libraryOpen = false,
             // Leaving Search abandons a pending "request a title" pick.
             requestingTitle = if (tab == AppTab.SEARCH) it.requestingTitle else false,

@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -83,84 +81,25 @@ private enum class SubtitleSection(val label: String) {
 private class StyleRef(var value: SubtitleStyle)
 
 /**
- * Full-screen Cupertino Settings sub-page for subtitle customization. Uses the entire screen
- * so controls sit cleanly without half-screen scrolling traps or status-bar overlap.
+ * Subtitle customization as a popup sheet, opened from Settings with the same chrome as the
+ * account, add-on and library sheets. It grows to the tall sheet cap and scrolls inside itself,
+ * so it never becomes a page and never covers the tabs outright.
  */
 @Composable
-fun SubtitleAppearanceScreen(
+fun SubtitleAppearanceSheet(
     style: SubtitleStyle,
     onChange: (SubtitleStyle, Boolean) -> Unit,
-    onBack: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    val haptics = rememberHaptics()
-    val isDefault = style.normalized() == SubtitleStyle()
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Wp.Canvas)
-            .pointerInput(Unit) { detectTapGestures { } }
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp)
-                .height(48.dp),
-        ) {
-            Row(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .heightIn(min = WpMetrics.MinTouch)
-                    .clickableNoRipple {
-                        haptics.tap()
-                        onBack()
-                    }
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(WpIcons.ChevronLeft, contentDescription = "Back", tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(2.dp))
-                WpText("Settings", WpType.SubMedium, Wp.Accent)
-            }
-            WpText(
-                "Subtitles",
-                WpType.Title,
-                Wp.Label,
-                Modifier.align(Alignment.Center).padding(horizontal = 100.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
+    WpSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
+            SubtitleCustomizerBody(
+                style = style,
+                onChange = onChange,
+                onDismiss = onDismiss,
             )
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 14.dp)
-                    .heightIn(min = WpMetrics.MinTouch)
-                    .widthIn(min = WpMetrics.MinTouch)
-                    .then(
-                        if (isDefault) Modifier
-                        else Modifier.clickableNoRipple {
-                            haptics.tap()
-                            onChange(SubtitleStyle(), true)
-                        },
-                    ),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                WpText(
-                    "Reset",
-                    WpType.SubMedium,
-                    if (isDefault) Wp.Tertiary else Wp.Accent,
-                )
-            }
         }
-
-        SubtitleCustomizerContent(
-            style = style,
-            onChange = onChange,
-            includeResetRow = false,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 

@@ -310,9 +310,9 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
         }
     }
 
+    // Account, add-on and library sheets live in TandemApp: they can be opened from any tab and
+    // must keep the same chrome wherever they come from.
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
-    if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
-    if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
 }
 
 /**

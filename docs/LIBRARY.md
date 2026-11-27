@@ -30,6 +30,18 @@ leaves the rest of the document intact. Resume points are one per title in Strem
 episodes are the bitfield from `stremio-watched-bitfield`, aligned against the episode id list
 `LibraryStore` remembers (`rememberEpisodes`) rather than the one-episode copy on the shelf.
 
+## Presentation
+
+The shelf is a popup sheet, not a page: `LibrarySheet` in `LibraryScreen.kt`, opened from
+Together's Library group, Discover's shelf rail and Settings. The body is one column with one
+scroll (the grid), capped at 0.82 of the screen height like `RoomSheet`, so the title, the source
+banner, the filters and the shelf cannot draw over each other and the tabs stay behind the scrim.
+
+Subtitle appearance follows the same rule: `SubtitleAppearanceSheet` is a `WpSheet` from Settings,
+and over playback it stays the in-window `modal = false` customizer inside the player's track
+sheet. Account and add-on sheets are drawn from `TandemApp`, so any tab can open them with the
+same chrome.
+
 ## Add-ons
 
 `AddonStore` installs from an install link, a manifest URL, a `/configure` URL, a `stremio://`
