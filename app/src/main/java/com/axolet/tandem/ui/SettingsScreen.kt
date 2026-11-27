@@ -328,7 +328,12 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
         UpdatePhase.AVAILABLE, UpdatePhase.READY, UpdatePhase.DOWNLOADING,
         UpdatePhase.VERIFYING, UpdatePhase.INSTALLING,
     )
-    GroupRow(onClick = if (updateReady) ({ model.showUpdateSheet(true) }) else model::checkForUpdates) {
+    val onRowTap: () -> Unit = if (updateReady) {
+        { model.showUpdateSheet(true) }
+    } else {
+        { model.checkForUpdates() }
+    }
+    GroupRow(onClick = onRowTap) {
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             WpText(
                 when (update.phase) {
