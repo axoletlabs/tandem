@@ -1,3 +1,9 @@
+Tandem 0.1.18
+
+- Templates are a segmented row now: the same four-slot control the Font and Weight rows use, so the presets read as part of the sheet instead of floating pills.
+- The sheet climbs a little higher, near 90% of the screen, so more controls are reachable before you scroll.
+- Updates get their own sheet. Tapping an update notice opens it straight to what is new and a Download button, with progress and an Install step; the Settings update row opens the same sheet when an update is available.
+
 Tandem 0.1.17
 
 - Subtitle appearance is one list again. The Text, Background and Position tabs are gone; the preview holds still at the top and everything you can change scrolls beneath it in the order you tune it: templates, size, typeface, weight, color, opacity, edge, box, placement and the override.
