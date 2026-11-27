@@ -1,0 +1,1 @@
+Merge res/ into app/src/main/res/. In AndroidManifest.xml, set android:icon and android:roundIcon on <application> to "@mipmap/tandem". The foreground and background PNG masters include adaptive padding. The square preview shows the visible viewport.

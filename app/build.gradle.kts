@@ -49,7 +49,7 @@ android {
                 // Provided by the environment: the keystore is not committed (see signing/README.md).
                 System.getenv("TANDEM_KEYSTORE_PATH") ?: throw IllegalArgumentException("Set TANDEM_KEYSTORE_PATH to your local copy of the release keystore"),
             )
-            storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: "[REMOVED]"
+            storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: ""
             keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "tandem"
             keyPassword = System.getenv("TANDEM_KEY_PASSWORD")
                 ?: System.getenv("TANDEM_KEYSTORE_PASSWORD")

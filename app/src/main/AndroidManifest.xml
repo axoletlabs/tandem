@@ -40,9 +40,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="watchparty" />
                 <data android:scheme="tandem" />
-                <data android:scheme="wp" />
             </intent-filter>
             <!-- The real share link: https://tandem.axolet.com/j/CODE. Verified with the
                  assetlinks.json published on that domain, so a tap opens Tandem directly.

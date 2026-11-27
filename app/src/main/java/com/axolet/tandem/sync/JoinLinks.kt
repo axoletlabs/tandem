@@ -9,10 +9,8 @@ import java.net.URLDecoder
  *  - relay room: `https://tandem.axolet.com/j/ABC123`
  *  - LAN room:   `https://tandem.axolet.com/j/ABC123?h=192.168.1.20:8987`
  *
- * The hosts from the app's previous names (`cinepair.axolet.com`, `cinepair.imlucky.me`) keep
- * parsing, so links shared before the Tandem rename keep working. The custom scheme is kept as
- * a LAN fallback and still parses in every spelling: `tandem://192.168.1.20:8987/ABC123`,
- * `cinepair://join/ABC123`. Parsing also
+ * The custom scheme is the LAN fallback and parses only as `tandem://`:
+ * `tandem://192.168.1.20:8987/ABC123`, `tandem://join/ABC123`. Parsing also
  * accepts a bare six-character room code (relay) and the share-text form
  * `192.168.1.20:8987 ABC123`.
  */
@@ -21,19 +19,18 @@ object JoinLinks {
     const val WEB_BASE = "https://tandem.axolet.com"
     const val WEB_HOST = "tandem.axolet.com"
 
-    /** New host first; the previous hosts are still accepted for links already in the wild. */
-    val WEB_HOSTS = listOf("tandem.axolet.com", "cinepair.axolet.com", "cinepair.imlucky.me")
+    val WEB_HOSTS = listOf("tandem.axolet.com")
 
     private val HTTPS_URI = Regex(
-        "^https?://(?:www\\.)?(?:tandem\\.axolet\\.com|cinepair\\.(?:axolet\\.com|imlucky\\.me))/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
+        "^https?://(?:www\\.)?tandem\\.axolet\\.com/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
         RegexOption.IGNORE_CASE,
     )
     private val LOCAL_URI = Regex(
-        "^(?:tandem|cinepair|watchparty|wp)://([^\\s/:]+):(\\d{1,5})/([A-Za-z0-9]{6})/?$",
+        "^tandem://([^\\s/:]+):(\\d{1,5})/([A-Za-z0-9]{6})/?$",
         RegexOption.IGNORE_CASE,
     )
     private val RELAY_URI = Regex(
-        "^(?:tandem|cinepair|watchparty|wp)://join/([A-Za-z0-9]{6})/?$",
+        "^tandem://join/([A-Za-z0-9]{6})/?$",
         RegexOption.IGNORE_CASE,
     )
     private val PLAIN_ADDRESS = Regex(

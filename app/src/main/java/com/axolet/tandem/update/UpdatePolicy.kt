@@ -5,11 +5,7 @@ import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object UpdatePolicy {
-    /** New host first; the previous host still serves the same manifest during the move. */
-    val MANIFEST_URLS = listOf(
-        "https://tandem.axolet.com/apk/latest.json",
-        "https://stremio.imlucky.me/apk/latest.json",
-    )
+    val MANIFEST_URLS = listOf("https://tandem.axolet.com/apk/latest.json")
     const val MANIFEST_URL = "https://tandem.axolet.com/apk/latest.json"
     const val MAX_APK_BYTES = 250L * 1024 * 1024
 

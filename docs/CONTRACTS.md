@@ -32,7 +32,7 @@ Implement models and `WatchRoom(client: OkHttpClient, scope: CoroutineScope)`. P
 `PlaybackSnapshot(infoHash:String="", fileIdx:Int=0, title:String="", poster:String?=null, playing:Boolean=false, position:Double=0.0, at:Long=0, end:Boolean=false, streamUrl:String?=null)`.
 `JoinTarget(code:String, host:String?=null, port:Int=8987)` + `JoinLinks.parse(raw:String):JoinTarget?`, `JoinLinks.encode(target):String`. Plain 6-char code = relay. Local exact URI `tandem://ip:8987/CODE`. Relay QR `tandem://join/CODE`. `LanAddress.find():String?` native helper.
 
-Protocol must interoperate with `/root/watchparty/src/lib/roomEngine.ts`, `useWatchRoom.ts`, `transport.ts`, `joinLink.ts` and `backend/server.mjs`. Use TCP newline framing for LAN, OkHttp WS for relay. Independent pure coordinator and meaningful JVM tests. Parent owns Gradle/Manifest; list requirements if needed. No UI owned here.
+Use TCP newline framing for LAN, OkHttp WS for relay. Independent pure coordinator and meaningful JVM tests. Parent owns Gradle/Manifest; list requirements if needed. No UI owned here.
 
 ## UI (visual delegate)
 

@@ -1134,7 +1134,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /**
-     * A tap on https://cinepair.imlucky.me/j/CODE. With a name already set the join starts
+     * A tap on https://tandem.axolet.com/j/CODE. With a name already set the join starts
      * immediately; otherwise the Together screen opens with the code prefilled and the
      * mandatory name step in front of it.
      */

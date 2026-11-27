@@ -1,3 +1,7 @@
+Tandem 0.1.12
+
+- The old names are gone for good: only tandem.axolet.com links and the tandem:// scheme are understood now, so links or codes shared under the earlier names no longer open anything.
+
 Tandem 0.1.11
 
 - The release signing key moved out of the repository and into CI secrets. Builds from this one on are signed with the new key, which Android treats as a different publisher: update the app one last time by hand from tandem.axolet.com, and everything after that updates normally again.
