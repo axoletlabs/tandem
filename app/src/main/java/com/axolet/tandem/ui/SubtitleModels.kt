@@ -89,6 +89,9 @@ object SubtitleColors {
  * Curated visual templates. Templates govern look (font, weight, color, opacity, edge,
  * background) without clobbering the user's preferred sizing or screen placement.
  *
+ * Four templates, no more: each one is a complete look, and "Bar" is a box option rather than a
+ * template of its own.
+ *
  * They follow player convention rather than arbitrary taste: subtitle text is always fully
  * opaque, and presets differ by typeface, weight and edge treatment. Readability comes from
  * the outline, the shadow or the background box, never from dimming the words.
@@ -182,18 +185,6 @@ data class SubtitlePreset(
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
                 backgroundOpacity = 0.65f,
-            ),
-            SubtitlePreset(
-                id = "theater_bar",
-                label = "Theater bar",
-                font = SubtitleFont.SANS,
-                weight = SubtitleWeight.MEDIUM,
-                textColor = 0xFFFFFFFFL,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.SHADOW,
-                background = SubtitleBackground.BAR,
-                backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.70f,
             ),
         )
     }

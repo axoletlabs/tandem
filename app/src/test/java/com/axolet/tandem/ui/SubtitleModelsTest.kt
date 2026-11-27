@@ -91,8 +91,10 @@ class SubtitleModelsTest {
         assertEquals(SubtitleFont.SERIF, byId.getValue("cinema").font)
         assertEquals(SubtitleEdge.OUTLINE, byId.getValue("high_contrast").edge)
         assertEquals(SubtitleWeight.REGULAR, byId.getValue("minimal").weight)
-        assertEquals(SubtitleBackground.BAR, byId.getValue("theater_bar").background)
-        // Every preset is a complete, distinct look: five ids, five matches.
+        // Four templates and only four: the bar is a box style now, not a preset.
+        assertEquals(listOf("default", "cinema", "high_contrast", "minimal"), SubtitlePreset.All.map { it.id })
+        assertEquals(4, SubtitlePreset.All.size)
+        // Every preset is a complete, distinct look: four ids, four matches.
         val applied = SubtitlePreset.All.map { it.applyTo(SubtitleStyle()).matchingPreset()?.id }
         assertEquals(SubtitlePreset.All.map { it.id }, applied)
     }
