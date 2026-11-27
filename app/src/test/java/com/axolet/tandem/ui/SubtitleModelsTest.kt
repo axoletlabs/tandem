@@ -62,7 +62,7 @@ class SubtitleModelsTest {
     }
 
     @Test
-    fun highContrastPresetUsesRoundedBoxAndMatches() {
+    fun highContrastPresetUsesThickOutlineAndMatches() {
         val customizedPlacement = SubtitleStyle(
             scale = 1.45f,
             placement = SubtitlePlacement.TOP,
@@ -73,11 +73,28 @@ class SubtitleModelsTest {
         val highContrast = SubtitlePreset.All.first { it.id == "high_contrast" }
         val applied = highContrast.applyTo(customizedPlacement)
 
-        assertEquals(SubtitleBackground.ROUNDED, applied.background)
         assertEquals(SubtitleWeight.BOLD, applied.weight)
-        assertEquals(SubtitleEdge.NONE, applied.edge)
+        assertEquals(SubtitleEdge.OUTLINE, applied.edge)
+        assertEquals(SubtitleBackground.NONE, applied.background)
         assertEquals("high_contrast", applied.matchingPreset()?.id)
         assertEquals("High contrast · 145% · Top", applied.summary())
+    }
+
+    @Test
+    fun presetsFollowPlayerConventions() {
+        // Text is never dimmed: readability comes from edge or background, not transparency.
+        SubtitlePreset.All.forEach { preset ->
+            assertEquals("Preset '${preset.label}' must keep text fully opaque", 1.0f, preset.textOpacity, 0.001f)
+        }
+        val byId = SubtitlePreset.All.associateBy { it.id }
+        assertEquals(SubtitleEdge.SHADOW, byId.getValue("default").edge)
+        assertEquals(SubtitleFont.SERIF, byId.getValue("cinema").font)
+        assertEquals(SubtitleEdge.OUTLINE, byId.getValue("high_contrast").edge)
+        assertEquals(SubtitleWeight.REGULAR, byId.getValue("minimal").weight)
+        assertEquals(SubtitleBackground.BAR, byId.getValue("theater_bar").background)
+        // Every preset is a complete, distinct look: five ids, five matches.
+        val applied = SubtitlePreset.All.map { it.applyTo(SubtitleStyle()).matchingPreset()?.id }
+        assertEquals(SubtitlePreset.All.map { it.id }, applied)
     }
 
     @Test

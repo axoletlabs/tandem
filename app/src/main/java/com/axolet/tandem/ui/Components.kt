@@ -414,11 +414,17 @@ fun Segmented(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     trackColor: Color = Wp.Group,
+    /**
+     * The accent language: the selected segment is the app's blue with a white label, the same
+     * selection the preset chips use. Slightly taller and a step up in type so a mixed screen
+     * (chips, tabs, control rows) reads as one control family rather than three.
+     */
+    accent: Boolean = false,
 ) {
     val haptics = rememberHaptics()
     BoxWithConstraints(
         modifier = modifier
-            .height(34.dp)
+            .height(if (accent) 36.dp else 34.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(trackColor),
     ) {
@@ -431,7 +437,7 @@ fun Segmented(
                 .fillMaxHeight()
                 .padding(2.dp)
                 .clip(RoundedCornerShape(7.dp))
-                .background(Color(0xFF636366)),
+                .background(if (accent) Wp.Accent else Color(0xFF636366)),
         )
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { index, option ->
@@ -450,7 +456,7 @@ fun Segmented(
                 ) {
                     WpText(
                         option,
-                        WpType.Caption,
+                        if (accent) WpType.SubMedium else WpType.Caption,
                         if (index == selected) Wp.Label else Wp.SecondaryLabel,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

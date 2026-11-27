@@ -88,6 +88,10 @@ object SubtitleColors {
 /**
  * Curated visual templates. Templates govern look (font, weight, color, opacity, edge,
  * background) without clobbering the user's preferred sizing or screen placement.
+ *
+ * They follow player convention rather than arbitrary taste: subtitle text is always fully
+ * opaque, and presets differ by typeface, weight and edge treatment. Readability comes from
+ * the outline, the shadow or the background box, never from dimming the words.
  */
 @Immutable
 data class SubtitlePreset(
@@ -138,7 +142,7 @@ data class SubtitlePreset(
                 weight = SubtitleWeight.MEDIUM,
                 textColor = 0xFFFFFFFFL,
                 textOpacity = 1.0f,
-                edge = SubtitleEdge.OUTLINE,
+                edge = SubtitleEdge.SHADOW,
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
                 backgroundOpacity = 0.65f,
@@ -149,7 +153,7 @@ data class SubtitlePreset(
                 font = SubtitleFont.SERIF,
                 weight = SubtitleWeight.MEDIUM,
                 textColor = 0xFFF5EFE0L,
-                textOpacity = 0.95f,
+                textOpacity = 1.0f,
                 edge = SubtitleEdge.SHADOW,
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
@@ -162,10 +166,10 @@ data class SubtitlePreset(
                 weight = SubtitleWeight.BOLD,
                 textColor = 0xFFFFFFFFL,
                 textOpacity = 1.0f,
-                edge = SubtitleEdge.NONE,
-                background = SubtitleBackground.ROUNDED,
+                edge = SubtitleEdge.OUTLINE,
+                background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.80f,
+                backgroundOpacity = 0.65f,
             ),
             SubtitlePreset(
                 id = "minimal",
@@ -173,7 +177,7 @@ data class SubtitlePreset(
                 font = SubtitleFont.SANS,
                 weight = SubtitleWeight.REGULAR,
                 textColor = 0xFFFFFFFFL,
-                textOpacity = 0.90f,
+                textOpacity = 1.0f,
                 edge = SubtitleEdge.SHADOW,
                 background = SubtitleBackground.NONE,
                 backgroundColor = 0xFF000000L,
@@ -203,7 +207,7 @@ data class SubtitleStyle(
     val weight: SubtitleWeight = SubtitleWeight.MEDIUM,
     val textColor: Long = 0xFFFFFFFFL,
     val textOpacity: Float = 1.0f,
-    val edge: SubtitleEdge = SubtitleEdge.OUTLINE,
+    val edge: SubtitleEdge = SubtitleEdge.SHADOW,
     val background: SubtitleBackground = SubtitleBackground.NONE,
     val backgroundColor: Long = 0xFF000000L,
     val backgroundOpacity: Float = 0.65f,
