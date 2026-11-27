@@ -2386,6 +2386,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private fun message(message: String) { mutableState.update { it.copy(message = message) } }
     override fun clearMessage() { mutableState.update { it.copy(message = null) } }
     override fun checkForUpdates() = updater.check()
+    override fun showUpdateSheet(show: Boolean) {
+        mutableState.update { it.copy(updateSheet = show) }
+    }
     override fun downloadUpdate() = updater.download()
     override fun installUpdate() = updater.install()
     override fun dismissUpdate() = updater.dismiss()

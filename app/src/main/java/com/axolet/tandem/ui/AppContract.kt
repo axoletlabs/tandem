@@ -197,6 +197,8 @@ data class UiState(
     /** Long-pressed library row whose actions are showing. */
     val libraryActionsFor: String? = null,
     val subtitleSheet: Boolean = false,
+    /** The update popup is open: version, notes, download progress and install. */
+    val updateSheet: Boolean = false,
     /** Subtitle tracks the installed addons offer for the title currently playing. */
     val addonSubtitles: List<SubtitleOption> = emptyList(),
     val selectedSubtitle: String? = null,
@@ -258,6 +260,7 @@ interface TandemModel {
     fun openStremio()
     fun clearMessage()
     fun checkForUpdates()
+    fun showUpdateSheet(show: Boolean)
     fun downloadUpdate()
     fun installUpdate()
     fun dismissUpdate()

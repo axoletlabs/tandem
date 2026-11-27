@@ -134,6 +134,11 @@ fun TandemApp(model: TandemModel) {
                 onChange = model::updateSubtitleStyle,
                 onDismiss = { model.showSubtitleSettings(false) },
             )
+            if (state.updateSheet) UpdateSheet(
+                model = model,
+                state = state,
+                onDismiss = { model.showUpdateSheet(false) },
+            )
         }
 
         if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
@@ -150,10 +155,10 @@ fun TandemApp(model: TandemModel) {
         if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
 
         // One quiet line on Home that a newer build exists. It never blocks, leaves on its own,
-        // and a tap goes to Settings, which is where updates are actually handled.
+        // and a tap opens the update popup directly, notes and all.
         if (!inPip) UpdateNotice(
             state = state,
-            onOpen = { model.selectTab(AppTab.SETTINGS) },
+            onOpen = { model.showUpdateSheet(true) },
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -425,8 +430,8 @@ private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modi
 
 /**
  * A newer build exists. This is a notification, not a card: one line, no buttons, gone after a
- * few seconds. It shows once per build per launch, and only on Home. The full story, with notes,
- * progress and the install step, lives in Settings.
+ * few seconds. It shows once per build per launch, and only on Home. A tap opens the update
+ * popup, which carries the notes, progress and install step.
  */
 @Composable
 private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier = Modifier) {

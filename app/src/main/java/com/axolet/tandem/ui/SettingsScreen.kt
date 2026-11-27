@@ -317,13 +317,18 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
 
 /**
  * Update controls. Checking happens by opening this screen, so the row states the answer rather
- * than asking for a tap; the row is still tappable for a manual re-check. Progress, the reason a
- * failure stopped, and the install step stay in the same group, in iOS wording.
+ * than asking for a tap. When a build is actually available the row opens the update popup,
+ * which carries the notes, progress and install step; checking, up-to-date and failure stay
+ * inline so the list itself still tells you what happened.
  */
 @Composable
 private fun UpdateRows(model: TandemModel, state: UiState) {
     val update = state.update
-    GroupRow(onClick = model::checkForUpdates) {
+    val updateReady = update.available != null && update.phase in setOf(
+        UpdatePhase.AVAILABLE, UpdatePhase.READY, UpdatePhase.DOWNLOADING,
+        UpdatePhase.VERIFYING, UpdatePhase.INSTALLING,
+    )
+    GroupRow(onClick = if (updateReady) ({ model.showUpdateSheet(true) }) else model::checkForUpdates) {
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             WpText(
                 when (update.phase) {
@@ -379,39 +384,6 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 WpText(error, WpType.Sub, Wp.Red, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 WpText("Try again", WpType.SubMedium, Wp.Accent, Modifier.padding(top = 4.dp))
-            }
-        }
-    }
-    val manifest = update.available
-    if (manifest != null && (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY ||
-            update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING ||
-            update.phase == UpdatePhase.INSTALLING)
-    ) {
-        GroupDivider()
-        GroupRow(onClick = null) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                WpText("What's new in ${manifest.versionName}", WpType.Body, Wp.Label)
-                val notes = updateNotes(manifest.versionName, manifest.changelog)
-                if (notes.isNotBlank()) {
-                    WpText(
-                        notes,
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-        }
-        if (update.phase == UpdatePhase.AVAILABLE || update.phase == UpdatePhase.READY) {
-            GroupDivider()
-            GroupRow(onClick = if (update.phase == UpdatePhase.READY) model::installUpdate else model::downloadUpdate) {
-                WpText(
-                    if (update.phase == UpdatePhase.READY) "Install update" else "Download update",
-                    WpType.Body,
-                    Wp.Accent,
-                    Modifier.weight(1f),
-                )
-                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
             }
         }
     }

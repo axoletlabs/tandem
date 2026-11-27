@@ -11,9 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,7 +50,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,11 +83,11 @@ fun SubtitleAppearanceSheet(
     onDismiss: () -> Unit,
 ) {
     // A bottom-sheet dialog reports a configuration taller than the display, so the physical
-    // display is the only honest yardstick here. 0.82 of it, plus the handle, lands the sheet at
-    // about 86% of the screen: the same proportion 0.1.15 had, still clearly a sheet.
+    // display is the only honest yardstick here. 0.85 of it, plus the handle, lands the sheet at
+    // about 89.5% of the screen: a little more of the list in view, still clearly a sheet.
     val metrics = LocalContext.current.resources.displayMetrics
     val displayDp = (metrics.heightPixels / metrics.density).dp
-    val cap = (displayDp * 0.82f).coerceAtMost(840.dp)
+    val cap = (displayDp * 0.85f).coerceAtMost(872.dp)
     WpSheet(onDismiss = onDismiss) {
         // The gesture bar keeps its own strip: content and the scroll fade stop above it.
         Column(Modifier.fillMaxWidth().height(cap).navigationBarsPadding()) {
@@ -232,11 +228,26 @@ private fun ControlsColumn(
                 .fillMaxSize()
                 .verticalScroll(scrollState),
         ) {
-            PresetStrip(
-                style = style,
-                onSelect = { preset -> onChange(preset.applyTo(style), true) },
-            )
-            Spacer(Modifier.height(12.dp))
+            // Templates are one segmented control, the same component as Font and Weight.
+            InsetGroup(header = "Template") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    val active = style.matchingPreset()
+                    Segmented(
+                        options = SubtitlePreset.All.map { preset ->
+                            // "Contrast" fits four equal segments; the preset keeps its full name.
+                            if (preset.id == "high_contrast") "Contrast" else preset.label
+                        },
+                        selected = SubtitlePreset.All.indexOfFirst { it.id == active?.id },
+                        onSelect = { index ->
+                            onChange(SubtitlePreset.All[index].applyTo(style), true)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        trackColor = Wp.Pressed,
+                        accent = true,
+                    )
+                }
+            }
+            Spacer(Modifier.height(SectionGap))
 
             InsetGroup(header = "Type") {
                 SliderSettingRow(
@@ -612,62 +623,6 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                     close()
                 }
                 drawPath(ridge, color = Color(0xFF161A20))
-            }
-        }
-    }
-}
-
-/**
- * Four templates, all on one line, no scrolling, no cut labels. The labels are a step down from
- * a row label so "High contrast" still fits a 360dp phone, and the chips spread to the sheet
- * edges instead of leaving a ragged gap on a wide one.
- */
-@Composable
-private fun PresetStrip(
-    style: SubtitleStyle,
-    onSelect: (SubtitlePreset) -> Unit,
-) {
-    val active = style.matchingPreset()
-    val haptics = rememberHaptics()
-    // On the sheet background Wp.Pressed is the same color, so an unselected chip needs one
-    // step up or it disappears into the sheet.
-    val unselectedSurface = if (LocalRaisedSurface.current) Wp.PressedRaised else Wp.Group
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = WpMetrics.ScreenMargin),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SubtitlePreset.All.forEach { preset ->
-            val selected = active?.id == preset.id
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            Box(
-                Modifier
-                    .pressScale(pressed, minScale = 0.96f)
-                    .heightIn(min = 36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        when {
-                            selected -> Wp.Accent
-                            pressed -> Wp.PressedRaised
-                            else -> unselectedSurface
-                        },
-                    )
-                    .clickable(interactionSource = interaction, indication = null) {
-                        haptics.tap()
-                        onSelect(preset)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                WpText(
-                    preset.label,
-                    WpType.Micro.copy(fontWeight = FontWeight.Medium),
-                    if (selected) Wp.Label else Wp.SecondaryLabel,
-                    maxLines = 1,
-                )
             }
         }
     }
