@@ -16,7 +16,7 @@ internal class JoinLinksTest {
 
     @Test
     fun parsesLocalUriCaseInsensitivelyAndNormalisesCode() {
-        val target = requireNotNull(JoinLinks.parse("WP://Living-Room.local:9000/abc123"))
+        val target = requireNotNull(JoinLinks.parse("TANDEM://Living-Room.local:9000/abc123"))
         assertEquals("Living-Room.local", target.host)
         assertEquals(9000, target.port)
         assertEquals("ABC123", target.code)
