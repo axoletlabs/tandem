@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -96,14 +97,14 @@ fun SubtitleAppearanceSheet(
     onChange: (SubtitleStyle, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val windowPx = LocalWindowInfo.current.containerSize.height
-    val screenDp = LocalConfiguration.current.screenHeightDp.dp
-    val windowDp = if (windowPx > 0) with(density) { windowPx.toDp() } else screenDp
-    // 0.80 of the window, and never taller than a comfortable sheet on a large display.
-    val cap = (minOf(windowDp, screenDp) * 0.80f).coerceAtMost(760.dp)
+    // A bottom-sheet dialog reports a configuration taller than the display, so the physical
+    // display is the only honest yardstick here. 0.78 of it keeps the sheet clearly a sheet.
+    val metrics = LocalContext.current.resources.displayMetrics
+    val displayDp = (metrics.heightPixels / metrics.density).dp
+    val cap = (displayDp * 0.78f).coerceAtMost(760.dp)
     WpSheet(onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().height(cap)) {
+        // The gesture bar keeps its own strip: content and the scroll fade stop above it.
+        Column(Modifier.fillMaxWidth().height(cap).navigationBarsPadding()) {
             SubtitleCustomizerBody(
                 style = style,
                 onChange = onChange,
@@ -493,12 +494,6 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                     close()
                 }
                 drawPath(near, color = Color(0xFF1D2430))
-                drawLine(
-                    color = Color(0x14FFFFFF),
-                    start = Offset(0f, size.height * 0.665f),
-                    end = Offset(size.width * 0.62f, size.height * 0.545f),
-                    strokeWidth = size.height * 0.006f,
-                )
             }
             PreviewScene.BRIGHT -> {
                 drawRect(
@@ -553,12 +548,6 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                     close()
                 }
                 drawPath(ridge, color = Color(0xFF161A20))
-                drawLine(
-                    color = Color(0x1AFFFFFF),
-                    start = Offset(0f, size.height * 0.78f),
-                    end = Offset(size.width, size.height * 0.74f),
-                    strokeWidth = size.height * 0.005f,
-                )
             }
         }
     }
