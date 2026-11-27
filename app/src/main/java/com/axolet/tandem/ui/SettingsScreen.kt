@@ -329,6 +329,9 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
                 when (update.phase) {
                     UpdatePhase.AVAILABLE -> "Update available"
                     UpdatePhase.READY -> "Ready to install"
+                    UpdatePhase.DOWNLOADING -> "Downloading"
+                    UpdatePhase.VERIFYING -> "Verifying"
+                    UpdatePhase.INSTALLING -> "Installing"
                     UpdatePhase.UP_TO_DATE -> "Up to date"
                     UpdatePhase.ERROR -> "Couldn't check"
                     else -> "Check for updates"
@@ -421,7 +424,7 @@ private fun updateStatus(update: UpdateState): String = when (update.phase) {
     UpdatePhase.UP_TO_DATE -> "Tandem ${BuildConfig.VERSION_NAME} is the newest build."
     UpdatePhase.AVAILABLE -> "Tandem ${update.available?.versionName.orEmpty()} is ready to download."
     UpdatePhase.READY -> "Tandem ${update.available?.versionName.orEmpty()} is downloaded."
-    UpdatePhase.DOWNLOADING -> "Downloading the new build."
+    UpdatePhase.DOWNLOADING -> "Tandem ${update.available?.versionName.orEmpty()} is downloading."
     UpdatePhase.VERIFYING -> "Checking the download…"
     UpdatePhase.INSTALLING -> "Finish in the Android installer."
     UpdatePhase.ERROR -> "Tap to try again."
