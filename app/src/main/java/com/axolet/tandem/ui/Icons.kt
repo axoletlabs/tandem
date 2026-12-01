@@ -295,6 +295,23 @@ object WpIcons {
         }
     }
 
+    val Link: ImageVector = wpIcon("wp-link") {
+        p {
+            moveTo(10f, 7.7f)
+            lineTo(12.4f, 5.3f)
+            curveTo(14.1f, 3.6f, 16.9f, 3.6f, 18.6f, 5.3f)
+            curveTo(20.3f, 7f, 20.3f, 9.8f, 18.6f, 11.5f)
+            lineTo(16.2f, 13.9f)
+            moveTo(7.8f, 10.1f)
+            lineTo(5.4f, 12.5f)
+            curveTo(3.7f, 14.2f, 3.7f, 17f, 5.4f, 18.7f)
+            curveTo(7.1f, 20.4f, 9.9f, 20.4f, 11.6f, 18.7f)
+            lineTo(14f, 16.3f)
+            moveTo(8.7f, 15.3f)
+            lineTo(15.3f, 8.7f)
+        }
+    }
+
     val Qr: ImageVector = wpIcon("wp-qr") {
         // three finder squares
         p {

@@ -1138,16 +1138,20 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 roomSheet = false,
                 profilePrompt = true,
                 profileDismissed = false,
-                joinDraft = join?.code ?: it.joinDraft,
+                joinDraft = join?.let(::roomJoinDraft) ?: it.joinDraft,
             )
         }
         return false
     }
 
     override fun hostRoom() {
-        if (room.session.value.phase in listOf(RoomPhase.LIVE, RoomPhase.CONNECTING, RoomPhase.RECONNECTING)) { showRoom(true); return }
+        val showSheet = state.value.let { it.tab != AppTab.PARTY || it.playback.visible || it.detail != null || it.loadingDetail }
+        if (room.session.value.phase in listOf(RoomPhase.LIVE, RoomPhase.CONNECTING, RoomPhase.RECONNECTING)) {
+            showRoom(showSheet)
+            return
+        }
         if (!roomNameReady(hosting = true)) return
-        mutableState.update { it.copy(roomSheet = true) }
+        showRoom(showSheet)
         viewModelScope.launch {
             try {
                 val settings = state.value.settings
@@ -1177,7 +1181,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (alreadyHere) {
             lastJoinTarget = null
             mutableState.update {
-                it.copy(tab = AppTab.PARTY, roomSheet = true, joinDraft = target.code, profilePrompt = false)
+                it.copy(
+                    tab = AppTab.PARTY,
+                    roomSheet = it.playback.visible || it.detail != null || it.loadingDetail,
+                    joinDraft = roomJoinDraft(target),
+                    profilePrompt = false,
+                )
             }
             message(if (live.role == RoomRole.HOST) "You are hosting room ${target.code}." else "You are already in room ${target.code}.")
             return
@@ -1194,7 +1203,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         currentSource = null
         lastRemote = null
         guestSourceKey = null
-        mutableState.update { it.copy(tab = AppTab.PARTY, roomSheet = true, subtitleSheet = false, joinDraft = target.code, playback = PlaybackUi()) }
+        mutableState.update {
+            it.copy(
+                tab = AppTab.PARTY,
+                roomSheet = it.detail != null || it.loadingDetail,
+                subtitleSheet = false,
+                joinDraft = roomJoinDraft(target),
+                playback = PlaybackUi(),
+            )
+        }
         room.join(target, state.value.settings.name, state.value.settings.relayUrl)
     }
 
@@ -1219,7 +1236,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 detail = null,
                 sourceSheet = false,
                 subtitleSheet = false,
-                joinDraft = target.code,
+                joinDraft = roomJoinDraft(target),
                 profilePrompt = true,
                 profileDismissed = false,
             )
@@ -1230,10 +1247,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         mutableState.update { it.copy(joinDraft = value.take(200)) }
     }
 
+    private fun roomJoinDraft(target: JoinTarget): String =
+        if (target.host == null) target.code else JoinLinks.encode(target)
+
     override fun retryJoin() {
         val target = lastJoinTarget ?: return
         room.join(target, state.value.settings.name, state.value.settings.relayUrl)
-        mutableState.update { it.copy(roomSheet = true) }
+        mutableState.update {
+            it.copy(roomSheet = it.tab != AppTab.PARTY || it.playback.visible || it.detail != null || it.loadingDetail)
+        }
     }
 
     override fun leaveRoom() {

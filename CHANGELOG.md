@@ -1,3 +1,10 @@
+Tandem 0.1.19
+
+- Together now puts hosting and joining front and center, with dedicated rows for invite links and QR scanning.
+- Active rooms give the invite code more room, with clearer sharing controls, a tidier roster, and no duplicate controls sheet when you host or join from Together.
+- QR invites open in a dedicated sheet view with the room code and a copy-link action.
+- Removed Your Shelf from Together. The shelf is still available from Discover.
+
 Tandem 0.1.18
 
 - Templates are a segmented row now: the same four-slot control the Font and Weight rows use, so the presets read as part of the sheet instead of floating pills.

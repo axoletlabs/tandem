@@ -148,11 +148,11 @@ fun updateNotes(versionName: String, changelog: String): String {
 
 /** Hairline separator between group rows, starting at the label inset. */
 @Composable
-fun GroupDivider() {
+fun GroupDivider(indent: Dp = 16.dp) {
     Box(
         Modifier
             .fillMaxWidth()
-            .groupDividerIndent()
+            .padding(start = indent)
             .height(0.5.dp)
             .background(Wp.Separator),
     )
@@ -275,30 +275,6 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
         contentAlignment = Alignment.Center,
     ) {
         WpText(text, WpType.Title, Wp.Accent, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-    }
-}
-
-/** Small pill with an icon, used for share/copy under the QR code. */
-@Composable
-fun IconActionPill(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val haptics = rememberHaptics()
-    Row(
-        modifier = modifier
-            .pressScale(pressed)
-            .clip(WpButtonShape)
-            .background(if (pressed) Wp.Pressed else Wp.Group)
-            .clickable(interactionSource = interaction, indication = null) {
-                haptics.tap()
-                onClick()
-            }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(7.dp))
-        WpText(text, WpType.SubMedium, Wp.Accent)
     }
 }
 

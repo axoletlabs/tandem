@@ -1,15 +1,15 @@
 package com.axolet.tandem.ui
 
 import android.content.Intent
-import androidx.compose.animation.Crossfade
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,51 +23,85 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.sync.JoinLinks
 import com.axolet.tandem.sync.JoinTarget
-import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.sync.Participant
 import com.axolet.tandem.sync.RoomPhase
 import com.axolet.tandem.sync.RoomRole
 import com.axolet.tandem.sync.RoomSession
 import kotlinx.coroutines.delay
 
+private val RoomColumnWidth = 560.dp
+private val RoomSectionSpacing = 24.dp
+
 @Composable
 fun TogetherScreen(model: TandemModel, state: UiState) {
     val room = state.room
+    var showQr by rememberSaveable(room.code) { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        LargeTitle("Together", Modifier.padding(top = 8.dp, bottom = 14.dp))
-        when (room.phase) {
-            RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state)
-            RoomPhase.CONNECTING -> ConnectingContent(model, room)
-            RoomPhase.LIVE, RoomPhase.RECONNECTING -> LiveContent(model, state)
+        LargeTitle(
+            "Together",
+            Modifier.widthIn(max = RoomColumnWidth).fillMaxWidth().padding(top = 12.dp, bottom = 16.dp),
+        )
+        Column(
+            Modifier
+                .widthIn(max = RoomColumnWidth)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = rememberTabBarPadding().calculateBottomPadding()),
+        ) {
+            when (room.phase) {
+                RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state)
+                RoomPhase.CONNECTING -> ConnectingContent(model, room)
+                RoomPhase.LIVE, RoomPhase.RECONNECTING -> RoomContent(model, state, onShowQr = { showQr = true })
+            }
+        }
+    }
+    if (showQr && room.role == RoomRole.HOST && (room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING)) {
+        WpSheet(onDismiss = { showQr = false }) {
+            SheetTitleRow("Scan to join", onDismiss = { showQr = false })
+            RoomSheetBody { RoomInviteContent(room) }
         }
     }
     if (state.profilePrompt) ProfileOnboarding(model)
@@ -223,130 +257,74 @@ private fun OnboardingPoint(title: String, body: String) {
     }
 }
 
-// -- Idle: host or join ---------------------------------------------------------------
-
 @Composable
 private fun IdleContent(model: TandemModel, state: UiState) {
-    val room = state.room
-    Column(Modifier.fillMaxSize()) {
-        WpText(
-            "Watch together over the internet, or on the same Wi-Fi with no relay in between.",
-            WpType.Sub,
-            Wp.SecondaryLabel,
-            Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 4.dp),
-        )
-        Spacer(Modifier.height(14.dp))
-        // The name step was closed for now. The tab still works, and this row is the way back to
-        // it; starting a room asks again on its own.
-        if (!state.settings.namePrompted || state.settings.name.isBlank()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = WpMetrics.ScreenMargin)
-                    .clip(WpGroupShape)
-                    .background(Wp.Group)
-                    .clickableNoRipple { model.openProfilePrompt() }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    Column(verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
+        InsetGroup {
+            GroupRow(onClick = model::hostRoom) {
                 Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(Wp.Accent.copy(alpha = 0.16f)),
+                    Modifier.size(36.dp).clip(WpButtonShape).background(Wp.Accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(WpIcons.Person, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(17.dp))
+                    Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(22.dp))
                 }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    WpText("Set your name", WpType.SubMedium, Wp.Label)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                    WpText("Host a room", WpType.Title)
                     WpText(
-                        "Rooms show this name to everyone in them.",
-                        WpType.Micro,
+                        if (state.settings.localRooms) "Invite people on this Wi-Fi" else "Invite people from anywhere",
+                        WpType.Sub,
                         Wp.SecondaryLabel,
-                        Modifier.padding(top = 1.dp),
                     )
                 }
-                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
-            }
-            Spacer(Modifier.height(14.dp))
-        }
-        // The shelf belongs here as much as on Discover: deciding what to watch together starts
-        // from what you both have saved. It opens as a sheet over this tab.
-        InsetGroup(header = "Library") {
-            GroupRow(onClick = model::openLibrary) {
-                Icon(WpIcons.Bookmark, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    WpText("Your shelf", WpType.Body, Wp.Label)
-                    WpText(
-                        buildString {
-                            append(
-                                if (state.settings.librarySource == LibrarySource.STREMIO) "Stremio account"
-                                else "This phone",
-                            )
-                            append(" · ")
-                            append(
-                                when (state.library.size) {
-                                    0 -> "empty"
-                                    1 -> "1 title"
-                                    else -> "${state.library.size} titles"
-                                },
-                            )
-                        },
-                        WpType.Micro,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 1.dp),
-                    )
-                }
-                Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                RoomChevron()
             }
         }
-        Spacer(Modifier.height(18.dp))
-        InsetGroup(header = "Rooms", footer = room.message?.takeIf { it.isNotBlank() }) {
-            GroupRow(onClick = model::hostRoom) {
-                Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
-                Spacer(Modifier.width(12.dp))
-                WpText("Host a room", WpType.Body, Wp.Accent)
-            }
-            GroupDivider()
-            JoinRow(model, state)
-            GroupDivider()
+        InsetGroup(header = "Join a room", footer = state.room.message?.takeIf { it.isNotBlank() }) {
+            JoinRow(model, state.joinDraft)
+            GroupDivider(indent = 48.dp)
             ScanRow(model)
+        }
+        if (!state.settings.namePrompted || state.settings.name.isBlank()) {
+            InsetGroup {
+                GroupRow(onClick = model::openProfilePrompt) {
+                    RoomRowIcon(WpIcons.Person, tint = Wp.SecondaryLabel)
+                    WpText("Set your room name", WpType.Body, modifier = Modifier.weight(1f))
+                    RoomChevron()
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun JoinRow(model: TandemModel, state: UiState) {
-    val code = state.joinDraft
-    GroupRow(onClick = null) {
+private fun JoinRow(model: TandemModel, code: String) {
+    val focusManager = LocalFocusManager.current
+    val canJoin = code.isNotBlank()
+    val join = {
+        focusManager.clearFocus()
+        model.joinRoom(code)
+    }
+    GroupRow {
+        RoomRowIcon(WpIcons.Link, tint = Wp.SecondaryLabel)
         PlainTextField(
             value = code,
-            onValueChange = { model.updateJoinDraft(it.uppercase().take(200)) },
-            modifier = Modifier.weight(1f),
-            placeholder = "Code or link, e.g. ABC123",
-            imeAction = ImeAction.Done,
-            keyboardActions = KeyboardActions(
-                onDone = { if (code.isNotBlank()) model.joinRoom(code) },
-            ),
+            onValueChange = model::updateJoinDraft,
+            modifier = Modifier.weight(1f).semantics { contentDescription = "Room code or invite link" },
+            placeholder = "Code or invite link",
+            imeAction = ImeAction.Go,
+            keyboardActions = KeyboardActions(onGo = { if (canJoin) join() }),
         )
-        val canJoin = code.isNotBlank()
-        Box(
-            Modifier
-                .heightIn(min = WpMetrics.MinTouch)
-                .clickableNoRipple {
-                    // Keep the typed code: a failed join must be retryable without retyping.
-                    if (canJoin) model.joinRoom(code)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            WpText("Join", WpType.Title, if (canJoin) Wp.Accent else Wp.Tertiary)
-        }
+        Spacer(Modifier.width(8.dp))
+        RoomTextAction("Join", onClick = join, enabled = canJoin)
     }
 }
 
 @Composable
 private fun ScanRow(model: TandemModel) {
     var cameraDenied by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val scan = rememberQrScanLauncher(
         onResult = { raw ->
             cameraDenied = false
@@ -354,184 +332,120 @@ private fun ScanRow(model: TandemModel) {
         },
         onDenied = { cameraDenied = true },
     )
-    GroupRow(onClick = scan) {
-        Icon(WpIcons.Qr, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
-        Spacer(Modifier.width(12.dp))
-        WpText("Scan a room QR code", WpType.Body, Wp.Accent)
+    GroupRow(onClick = {
+        focusManager.clearFocus()
+        scan()
+    }) {
+        RoomRowIcon(WpIcons.Qr)
+        WpText("Scan QR code", WpType.Body, Wp.Accent)
     }
     if (cameraDenied) {
-        GroupRow(onClick = null) {
+        GroupDivider(indent = 48.dp)
+        GroupRow {
             WpText(
-                "Camera access is off. Allow it in Settings to scan codes.",
+                "Allow camera access in Android Settings to scan a code.",
                 WpType.Sub,
-                Wp.Red,
+                Wp.SecondaryLabel,
+                Modifier.padding(start = 32.dp, top = 8.dp, bottom = 8.dp),
             )
         }
     }
 }
-
-// -- Connecting -----------------------------------------------------------------------
 
 @Composable
 private fun ConnectingContent(model: TandemModel, room: RoomSession) {
-    Column(Modifier.fillMaxSize()) {
-        Spacer(Modifier.height(14.dp))
-        InsetGroup {
-            GroupRow(onClick = null) {
-                Spinner(size = 18.dp)
-                Spacer(Modifier.width(12.dp))
-                WpText("Connecting to room ${room.code.ifBlank { "…" }}", WpType.Body, Wp.Label)
-            }
-            GroupDivider()
-            GroupRow(onClick = model::leaveRoom) {
-                WpText("Cancel", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-            }
-        }
-        room.message?.takeIf { it.isNotBlank() }?.let {
-            WpText(it, WpType.Sub, Wp.SecondaryLabel, Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 8.dp))
+    InsetGroup(footer = room.message?.takeIf { it.isNotBlank() }) {
+        GroupRow {
+            Spinner(size = 20.dp)
+            Spacer(Modifier.width(12.dp))
+            WpText(
+                if (room.code.isBlank()) "Opening room…" else "Connecting to ${room.code}…",
+                WpType.Body,
+                Wp.Label,
+                Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Spacer(Modifier.width(8.dp))
+            RoomTextAction("Cancel", model::leaveRoom)
         }
     }
 }
 
-// -- Live -----------------------------------------------------------------------------
-
 @Composable
-private fun LiveContent(model: TandemModel, state: UiState) {
+private fun RoomContent(model: TandemModel, state: UiState, onShowQr: () -> Unit) {
     val room = state.room
     val isHost = room.role == RoomRole.HOST
-    LazyRoomColumn(model, room, isHost, online = state.online)
-}
-
-@Composable
-private fun LazyRoomColumn(model: TandemModel, room: RoomSession, isHost: Boolean, online: Boolean) {
-    var showQr by remember(room.code) { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        when {
-            !online -> WpText(
-                if (room.local) "This phone is offline. Guests cannot reach this Wi-Fi room until the network returns."
-                else "You're offline. The room reconnects when the network returns.",
-                WpType.Sub,
-                Wp.Red,
-                Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 2.dp),
-            )
-            room.phase == RoomPhase.RECONNECTING -> WpText(
-                room.message ?: "Reconnecting…",
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
+        val connectionNote = when {
+            !state.online && room.local -> "The Wi-Fi connection is down."
+            !state.online -> "You’re offline. The room will reconnect when you’re back online."
+            room.phase == RoomPhase.RECONNECTING -> room.message ?: "Reconnecting…"
+            else -> null
+        }
+        if (connectionNote != null) {
+            WpText(
+                connectionNote,
                 WpType.Sub,
                 Wp.SecondaryLabel,
-                Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 2.dp),
+                Modifier.padding(horizontal = WpMetrics.GroupTextInset).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = rememberTabBarPadding().calculateBottomPadding())) {
-            RoomCodeGroup(model, room, isHost, onShowQr = { showQr = true })
-            Spacer(Modifier.height(18.dp))
-            RosterGroup(model, room, isHost)
-            if (isHost && room.requests.isNotEmpty()) {
-                Spacer(Modifier.height(18.dp))
-                RequestTrayGroup(model, room)
+        if (isHost) {
+            RoomCodeGroup(room, onShowQr)
+        }
+        RosterGroup(model, room, isHost)
+        if (isHost && room.requests.isNotEmpty()) RequestTrayGroup(model, room)
+        if (!isHost) GuestRequestGroup(model, room)
+        if (room.lastResult?.ok == false) {
+            room.lastResult.message?.let {
+                WpText(it, WpType.Sub, Wp.SecondaryLabel, Modifier.padding(horizontal = WpMetrics.GroupTextInset))
             }
-            if (!isHost) {
-                Spacer(Modifier.height(18.dp))
-                GuestRequestGroup(model, room)
-            }
-            Spacer(Modifier.height(18.dp))
-            InsetGroup {
-                GroupRow(onClick = model::leaveRoom) {
-                    WpText(if (isHost) "End room" else "Leave room", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                }
-            }
-            room.lastResult?.let { result ->
-                if (!result.ok && result.message != null) {
-                    WpText(
-                        result.message,
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 8.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(24.dp))
+        }
+        Box(Modifier.padding(horizontal = WpMetrics.ScreenMargin)) {
+            RoomTextAction(
+                if (isHost) "End room" else "Leave room",
+                onClick = model::leaveRoom,
+                tint = Wp.Red,
+                contentPadding = 16.dp,
+            )
         }
     }
-    if (showQr) QrDialog(link = joinLinkFor(room), code = room.code, onDismiss = { showQr = false })
 }
 
 @Composable
-private fun RoomCodeGroup(
-    model: TandemModel,
-    room: RoomSession,
-    isHost: Boolean,
-    onShowQr: () -> Unit,
-) {
-    if (!isHost) {
-        // A guest holds no invite: the code, the link and the QR are the host's to give out.
-        val host = room.participants.firstOrNull { it.id == "host" }?.name.orEmpty()
-        InsetGroup(header = "In the room") {
-            GroupRow(onClick = null) {
-                Column(Modifier.weight(1f)) {
-                    WpText(
-                        if (host.isNotBlank()) "You're watching with $host" else "You're in the room",
-                        WpType.Body,
-                        Wp.Label,
-                    )
-                    WpText(
-                        if (room.local) "Connected over this Wi-Fi" else "Connected over the relay",
-                        WpType.Micro,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
-        }
-        return
-    }
+private fun RoomCodeGroup(room: RoomSession, onShowQr: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val link = remember(room.code, room.local, room.hostAddress, room.port) {
-        joinLinkFor(room)
-    }
-    InsetGroup(header = "Room code") {
-        GroupRow(onClick = null) {
-            Column(Modifier.weight(1f)) {
-                WpText(
-                    room.code.ifBlank { "—" },
-                    WpType.RailTitle,
-                    Wp.Label,
-                    letterSpacing = 2.sp,
-                )
-                WpText(
-                    if (room.local) "Same Wi-Fi only" else "Over the relay",
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 2.dp),
-                )
+    val link = remember(room.code, room.local, room.hostAddress, room.port) { joinLinkFor(room) }
+    InsetGroup(header = "Invite to room") {
+        GroupRow {
+            Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                WpText("Room code", WpType.Micro, Wp.SecondaryLabel)
+                RoomCode(room.code)
+                WpText(if (room.local) "Same Wi-Fi only" else "Online room", WpType.Sub, Wp.SecondaryLabel)
             }
-            IconBox(WpIcons.Copy, "Copy join code", copyFeedback = true) {
-                clipboard.setText(AnnotatedString(room.code))
+            if (room.code.isNotBlank()) {
+                CopyIconButton("Copy room code") { clipboard.setText(AnnotatedString(room.code)) }
             }
-            IconBox(WpIcons.Share, "Share join link") { shareText(context, link) }
         }
         GroupDivider()
+        GroupRow(onClick = { shareText(context, link) }) {
+            RoomRowIcon(WpIcons.Share)
+            WpText("Share link", WpType.Body, Wp.Accent)
+        }
+        GroupDivider(indent = 48.dp)
         GroupRow(onClick = onShowQr) {
-            Icon(WpIcons.Qr, contentDescription = null, tint = Wp.Accent, modifier = Modifier.width(22.dp))
-            Spacer(Modifier.width(12.dp))
+            RoomRowIcon(WpIcons.Qr)
             WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
-            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.width(16.dp))
+            RoomChevron()
         }
         if (room.local && room.hostAddress != null) {
             GroupDivider()
-            GroupRow(onClick = null) {
-                Column(Modifier.weight(1f)) {
-                    WpText("Same Wi-Fi address", WpType.Body, Wp.Label)
-                    WpText(
-                        "${room.hostAddress}:${room.port}",
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 1.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            GroupRow {
+                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                    WpText("Wi-Fi address", WpType.Body)
+                    WpText("${room.hostAddress}:${room.port}", WpType.Sub, Wp.SecondaryLabel)
                 }
-                IconBox(WpIcons.Copy, "Copy address", copyFeedback = true) {
+                CopyIconButton("Copy Wi-Fi address and code") {
                     clipboard.setText(AnnotatedString("${room.hostAddress}:${room.port} ${room.code}"))
                 }
             }
@@ -539,137 +453,134 @@ private fun RoomCodeGroup(
     }
 }
 
-/** 44dp tap area with a 20dp glyph; a copy action flips to a check for 1.5 s. */
 @Composable
-private fun IconBox(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    copyFeedback: Boolean = false,
+internal fun RoomCode(code: String) {
+    WpText(
+        code.ifBlank { "—" },
+        style = WpType.LargeTitle.copy(fontSize = 32.sp, lineHeight = 40.sp, fontFeatureSettings = "tnum"),
+        letterSpacing = 2.sp,
+    )
+}
+
+@Composable
+internal fun RoomRowIcon(icon: ImageVector, tint: Color = Wp.Accent) {
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(12.dp))
+}
+
+@Composable
+private fun RoomChevron() {
+    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(16.dp))
+}
+
+@Composable
+private fun RoomTextAction(
+    label: String,
     onClick: () -> Unit,
+    tint: Color = Wp.Accent,
+    enabled: Boolean = true,
+    contentPadding: Dp = 0.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
-    var done by remember { mutableStateOf(false) }
-    LaunchedEffect(done) {
-        if (done) {
-            delay(1500)
-            done = false
-        }
-    }
     Box(
         Modifier
-            .pressScale(pressed, minScale = 0.86f)
-            .size(WpMetrics.MinTouch)
-            .clickable(interactionSource = interaction, indication = null) {
+            .heightIn(min = WpMetrics.MinTouch)
+            .widthIn(min = WpMetrics.MinTouch)
+            .clip(WpButtonShape)
+            .background(if (pressed) Wp.PressedRaised else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
                 haptics.tap()
                 onClick()
-                if (copyFeedback) done = true
-            },
+            }
+            .padding(horizontal = contentPadding, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(if (done) WpIcons.Check else icon, label = "copy-state") { current ->
-            Icon(
-                current,
-                contentDescription = if (done) "Copied" else description,
-                tint = Wp.Accent,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        WpText(label, WpType.SubMedium, if (enabled) tint else Wp.SecondaryLabel.copy(alpha = 0.5f))
     }
 }
 
 @Composable
+private fun CopyIconButton(description: String, onCopy: () -> Unit) {
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    IconButtonPlain(
+        icon = if (copied) WpIcons.Check else WpIcons.Copy,
+        contentDescription = if (copied) "Copied" else description,
+        tint = Wp.Accent,
+        onClick = {
+            onCopy()
+            copied = true
+        },
+        size = WpMetrics.MinTouch,
+        glyph = 20.dp,
+    )
+}
+
+@Composable
 private fun RosterGroup(model: TandemModel, room: RoomSession, isHost: Boolean) {
-    InsetGroup(header = "In the room · ${room.participants.size}") {
+    val count = room.participants.size
+    InsetGroup(
+        header = if (count == 1) "1 person in the room" else "$count people in the room",
+        footer = if (isHost) null else if (room.local) "Wi-Fi room" else "Online room",
+    ) {
         room.participants.forEachIndexed { index, participant ->
-            if (index > 0) GroupDivider()
-            GroupRow(onClick = null) {
-                Column(Modifier.weight(1f)) {
-                    WpText(
-                        participant.name.ifBlank { "Guest" },
-                        WpType.Title,
-                        Wp.Label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    WpText(
-                        rosterStatus(participant, isHost),
-                        WpType.Micro,
-                        Wp.SecondaryLabel,
-                        Modifier.padding(top = 2.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (isHost && !participant.self && participant.id != "host") {
+            key(participant.id) {
+                if (index > 0) GroupDivider(indent = 60.dp)
+                GroupRow {
+                    Box(
+                        Modifier.size(32.dp).background(Wp.PressedRaised, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(WpIcons.Person, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(18.dp))
+                    }
                     Spacer(Modifier.width(12.dp))
-                    RemoveGuest { model.kick(participant.id) }
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        WpText(
+                            participant.name.ifBlank { "Guest" },
+                            WpType.Title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        WpText(rosterStatus(participant, isHost), WpType.Micro, Wp.SecondaryLabel)
+                    }
+                    if (isHost && !participant.self && participant.id != "host") {
+                        Spacer(Modifier.width(12.dp))
+                        RoomTextAction("Remove", onClick = { model.kick(participant.id) }, tint = Wp.Red)
+                    }
                 }
             }
         }
     }
 }
 
-/** Role under the name, so a guest fills the row the same way "You · host" does. */
 private fun rosterStatus(participant: Participant, isHost: Boolean): String = when {
-    participant.self && isHost -> "You · host"
+    participant.self && isHost -> "You (host)"
     participant.self -> "You"
-    participant.id == "host" -> "Host"
     !participant.connected -> "Reconnecting…"
+    participant.id == "host" -> "Host"
     else -> "Guest"
-}
-
-/**
- * Trailing remove. The word has to live in a Box: a min height on the Text itself
- * pins the glyphs to the top of the row, which is why Remove sat on the divider.
- */
-@Composable
-private fun RemoveGuest(onClick: () -> Unit) {
-    val haptics = rememberHaptics()
-    Box(
-        Modifier
-            .heightIn(min = WpMetrics.MinRowHeight)
-            .widthIn(min = WpMetrics.MinTouch)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                haptics.tap()
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        WpText("Remove", WpType.Body, Wp.Red)
-    }
 }
 
 @Composable
 private fun RequestTrayGroup(model: TandemModel, room: RoomSession) {
     InsetGroup(header = "Requests") {
         room.requests.forEachIndexed { index, request ->
-            if (index > 0) GroupDivider()
-            GroupRow(onClick = null) {
-                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                    WpText(requestLabel(request), WpType.Body, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.padding(top = 4.dp)) {
-                        WpText(
-                            "Allow",
-                            WpType.SubMedium,
-                            Wp.Accent,
-                            Modifier
-                                .heightIn(min = 40.dp)
-                                .clickableNoRipple { model.resolve(request.id, true) },
-                        )
-                        Spacer(Modifier.width(24.dp))
-                        WpText(
-                            "Decline",
-                            WpType.SubMedium,
-                            Wp.Red,
-                            Modifier
-                                .heightIn(min = 40.dp)
-                                .clickableNoRipple { model.resolve(request.id, false) },
-                        )
+            key(request.id) {
+                if (index > 0) GroupDivider()
+                GroupRow {
+                    Column(Modifier.weight(1f).padding(top = 12.dp, bottom = 4.dp)) {
+                        WpText(requestLabel(request), WpType.Body, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            RoomTextAction("Allow", onClick = { model.resolve(request.id, true) })
+                            RoomTextAction("Decline", onClick = { model.resolve(request.id, false) }, tint = Wp.Red)
+                        }
                     }
                 }
             }
@@ -725,142 +636,67 @@ private fun GuestRequestGroup(model: TandemModel, room: RoomSession) {
     }
 }
 
-// -- Room sheet: the QR ----------------------------------------------------------------
-
 @Composable
 fun RoomSheet(model: TandemModel, state: UiState) {
     if (!state.roomSheet) return
     val room = state.room
-    val context = LocalContext.current
-    val link = remember(room.code, room.local, room.hostAddress, room.port) { joinLinkFor(room) }
-    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
-    WpSheet(onDismiss = { model.showRoom(false) }, modal = !state.playback.visible) {
-        if (room.phase == RoomPhase.IDLE) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                WpText("Watch together", WpType.RailTitle, Wp.Label)
-                Spacer(Modifier.height(12.dp))
-                PrimaryButton("Create room", onClick = model::hostRoom, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.navigationBarsPadding().height(12.dp))
-            }
-            return@WpSheet
-        }
-        if (room.phase == RoomPhase.CONNECTING) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spinner(size = 24.dp)
-                Spacer(Modifier.height(12.dp))
-                WpText("Opening room…", WpType.Body, Wp.SecondaryLabel)
-            }
-            return@WpSheet
-        }
-        if (room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR) {
-            val retryable = room.phase == RoomPhase.ERROR && room.reason != "not-found" && room.reason != "full" && room.code.isNotBlank()
-            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                WpText(roomOutcomeTitle(room), WpType.RailTitle, Wp.Label, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                WpText(
-                    roomOutcomeDetail(room),
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-                if (retryable) {
-                    PrimaryButton("Retry", onClick = model::retryJoin, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                }
-                PrimaryButton(
-                    "OK",
-                    onClick = {
-                        model.showRoom(false)
-                        model.leaveRoom()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.navigationBarsPadding().height(12.dp))
-            }
-            return@WpSheet
-        }
-        var showQr by remember(room.code) { mutableStateOf(false) }
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (room.role == RoomRole.HOST) {
-                WpText("Room code", WpType.Sub, Wp.SecondaryLabel)
-                WpText(room.code, WpType.RailTitle, Wp.Label, letterSpacing = 2.sp)
-                WpText(
-                    if (room.local) "Share the link with someone on this Wi-Fi." else "Share the code with someone to join.",
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 6.dp, bottom = 16.dp),
-                    textAlign = TextAlign.Center,
-                )
-                Row {
-                    IconActionPill(text = "Share", icon = WpIcons.Share, onClick = { shareText(context, link) })
-                    Spacer(Modifier.width(12.dp))
-                    CopyLinkPill(link)
-                }
-                Spacer(Modifier.height(18.dp))
-            } else {
-                val host = room.participants.firstOrNull { it.id == "host" }?.name.orEmpty()
-                WpText(
-                    if (host.isNotBlank()) "You're watching with $host" else "You're in the room",
-                    WpType.Title,
-                    Wp.Label,
-                    Modifier.padding(top = 4.dp, bottom = 16.dp),
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (room.role == RoomRole.HOST && room.requests.isNotEmpty()) {
-                RequestTrayGroup(model, room)
-                Spacer(Modifier.height(18.dp))
-            }
-            if (room.role == RoomRole.GUEST) {
-                GuestRequestGroup(model, room)
-                Spacer(Modifier.height(18.dp))
-            }
-            RosterGroup(model, room, room.role == RoomRole.HOST)
-            if (room.role == RoomRole.HOST) {
-                Spacer(Modifier.height(14.dp))
-                InsetGroup {
-                    GroupRow(onClick = { showQr = true }) {
-                        WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    val active = room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING
+    val finished = room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR
+    var inviteOpen by rememberSaveable(room.code) { mutableStateOf(false) }
+    val showQr = active && room.role == RoomRole.HOST && inviteOpen
+    val dismiss = { model.showRoom(false) }
+    if (state.playback.visible) {
+        BackHandler(onBack = if (showQr) ({ inviteOpen = false }) else dismiss)
+    }
+    WpSheet(onDismiss = dismiss, modal = !state.playback.visible) {
+        SheetTitleRow(
+            title = if (showQr) "Scan to join" else "Watch together",
+            onDismiss = if (finished) model::leaveRoom else dismiss,
+            onBack = if (showQr) ({ inviteOpen = false }) else null,
+        )
+        key(showQr) {
+            RoomSheetBody {
+                when {
+                    showQr -> RoomInviteContent(room)
+                    active -> RoomContent(model, state, onShowQr = { inviteOpen = true })
+                    room.phase == RoomPhase.CONNECTING -> ConnectingContent(model, room)
+                    finished -> RoomOutcome(model, room)
+                    else -> Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
+                        PrimaryButton("Host a room", onClick = model::hostRoom, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            InsetGroup {
-                GroupRow(onClick = model::leaveRoom) {
-                    WpText(if (room.role == RoomRole.HOST) "End room" else "Leave room", WpType.Body, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                }
-            }
-            Spacer(Modifier.navigationBarsPadding().height(20.dp))
         }
-        if (showQr && room.role == RoomRole.HOST) QrDialog(link = link, code = room.code, onDismiss = { showQr = false }, immersive = state.playback.visible)
     }
 }
 
-// -- helpers --------------------------------------------------------------------------
-
-/** Copy-link pill that turns into a tick for a moment after it fires. */
+/** Holds the title in place while the sheet content scrolls on short screens. */
 @Composable
-private fun CopyLinkPill(link: String) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
+private fun ColumnScope.RoomSheetBody(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = RoomColumnWidth)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(top = 8.dp, bottom = RoomSectionSpacing),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun RoomOutcome(model: TandemModel, room: RoomSession) {
+    val retryable = room.phase == RoomPhase.ERROR && room.reason != "not-found" &&
+        room.reason != "full" && room.code.isNotBlank()
+    Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
+        WpText(roomOutcomeTitle(room), WpType.RailTitle, Wp.Label)
+        Spacer(Modifier.height(8.dp))
+        WpText(roomOutcomeDetail(room), WpType.Sub, Wp.SecondaryLabel)
+        if (retryable) {
+            Spacer(Modifier.height(20.dp))
+            PrimaryButton("Retry", onClick = model::retryJoin, modifier = Modifier.fillMaxWidth())
         }
     }
-    IconActionPill(
-        text = if (copied) "Copied" else "Copy link",
-        icon = if (copied) WpIcons.Check else WpIcons.Copy,
-        onClick = {
-            clipboard.setText(AnnotatedString(link))
-            copied = true
-        },
-    )
 }
 
 internal fun joinLinkFor(room: RoomSession): String =

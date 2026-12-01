@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -169,9 +168,6 @@ fun rememberTabBarPadding(): PaddingValues {
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
     return PaddingValues(bottom = 49.dp + 24.dp + (if (LocalMiniPlayerVisible.current) 56.dp else 0.dp) + navInsets.calculateBottomPadding())
 }
-
-/** Hairline inset from the group's left edge, where the label text starts. */
-fun Modifier.groupDividerIndent(): Modifier = padding(start = 16.dp)
 
 /** Clickable with iOS instant-highlight semantics handled by callers; no ripple. */
 fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = composed {
