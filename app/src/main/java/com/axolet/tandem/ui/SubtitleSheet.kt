@@ -88,13 +88,13 @@ fun SubtitleAppearanceSheet(
     val metrics = LocalContext.current.resources.displayMetrics
     val displayDp = (metrics.heightPixels / metrics.density).dp
     val cap = (displayDp * 0.85f).coerceAtMost(872.dp)
-    WpSheet(onDismiss = onDismiss) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
         // The gesture bar keeps its own strip: content and the scroll fade stop above it.
         Column(Modifier.fillMaxWidth().height(cap).navigationBarsPadding()) {
             SubtitleCustomizerBody(
                 style = style,
                 onChange = onChange,
-                onDismiss = onDismiss,
+                onDismiss = sheet::close,
             )
         }
     }

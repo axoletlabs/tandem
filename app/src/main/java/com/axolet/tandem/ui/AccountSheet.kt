@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,69 +64,68 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var token by remember { mutableStateOf("") }
     var useToken by remember { mutableStateOf(false) }
     var reveal by remember { mutableStateOf(false) }
+    var signInSubmitted by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val passwordFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
-    WpSheet(onDismiss = onDismiss) {
-        // No extra horizontal padding here: InsetGroup already carries the screen margin, and
-        // stacking the two pushed every card 16dp deeper into the sheet than its own notes.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding(),
-        ) {
-            if (confirmSignOut) {
-                SheetTitleRow("Sign out", onDismiss = { confirmSignOut = false })
-                SignOutBody(
-                    onCancel = { confirmSignOut = false },
-                    onSignOut = {
-                        confirmSignOut = false
-                        onDismiss()
-                        model.signOut()
-                    },
-                )
-            } else {
-                SheetTitleRow("Stremio account", onDismiss = onDismiss)
+    key(confirmSignOut) {
+        val cancelSignOut = { confirmSignOut = false }
+        WpSheet(onDismiss = if (confirmSignOut) cancelSignOut else onDismiss) { sheet ->
+            LaunchedEffect(signInSubmitted, account) {
+                if (signInSubmitted && account != null) sheet.close()
             }
-            if (confirmSignOut) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
+            ) {
+                if (confirmSignOut) {
+                    SheetTitleRow("Sign out", onDismiss = sheet::close)
+                    SignOutBody(
+                        onCancel = sheet::close,
+                        onSignOut = {
+                            sheet.close {
+                                onDismiss()
+                                model.signOut()
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                } else {
+                    SheetTitleRow("Stremio account", onDismiss = sheet::close)
+                    if (account == null || signInSubmitted) {
+                        SignInBody(
+                            model = model,
+                            state = state,
+                            email = email,
+                            onEmail = { email = it },
+                            password = password,
+                            onPassword = { password = it },
+                            token = token,
+                            onToken = { token = it },
+                            useToken = useToken,
+                            onToggleToken = { useToken = !useToken },
+                            reveal = reveal,
+                            onReveal = { reveal = !reveal },
+                            passwordFocus = passwordFocus,
+                            onNextField = { passwordFocus.requestFocus() },
+                            onSubmit = {
+                                focusManager.clearFocus()
+                                signInSubmitted = true
+                            },
+                        )
+                    } else {
+                        SignedInBody(
+                            model = model,
+                            state = state,
+                            account = account,
+                            onSignOut = { sheet.close { confirmSignOut = true } },
+                            onOpenLibrary = { sheet.closeThen(model::openLibrary) },
+                            onOpenAddons = { sheet.closeThen { model.showAddons(true) } },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
-            } else if (account == null) {
-                SignInBody(
-                    model = model,
-                    state = state,
-                    email = email,
-                    onEmail = { email = it },
-                    password = password,
-                    onPassword = { password = it },
-                    token = token,
-                    onToken = { token = it },
-                    useToken = useToken,
-                    onToggleToken = { useToken = !useToken },
-                    reveal = reveal,
-                    onReveal = { reveal = !reveal },
-                    passwordFocus = passwordFocus,
-                    onNextField = { passwordFocus.requestFocus() },
-                    onDone = { focusManager.clearFocus() },
-                )
-            } else {
-                SignedInBody(
-                    model = model,
-                    state = state,
-                    account = account,
-                    onSignOut = { confirmSignOut = true },
-                    onOpenLibrary = {
-                        onDismiss()
-                        model.openLibrary()
-                    },
-                    onOpenAddons = {
-                        onDismiss()
-                        model.showAddons(true)
-                    },
-                )
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -167,16 +168,16 @@ private fun SignInBody(
     onReveal: () -> Unit,
     passwordFocus: FocusRequester,
     onNextField: () -> Unit,
-    onDone: () -> Unit,
+    onSubmit: () -> Unit,
 ) {
     val ready = when {
-        state.accountBusy -> false
+        state.accountBusy || state.account != null -> false
         useToken -> token.isNotBlank()
         else -> email.isNotBlank() && password.isNotEmpty()
     }
     val submit = {
         if (ready) {
-            onDone()
+            onSubmit()
             if (useToken) model.signInWithToken(token) else model.signIn(email, password)
         }
     }

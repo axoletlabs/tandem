@@ -312,16 +312,13 @@ private fun EpisodeMenu(
     onDismiss: () -> Unit,
     onToggleWatched: () -> Unit,
 ) {
-    WpSheet(onDismiss = onDismiss) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
         Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
             WpText("S${episode.season}E${episode.episode}", WpType.Micro, Wp.SecondaryLabel)
             WpText(episode.title, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         InsetGroup {
-            GroupRow(onClick = {
-                onDismiss()
-                onToggleWatched()
-            }) {
+            GroupRow(onClick = { sheet.closeThen(onToggleWatched) }) {
                 Icon(
                     if (watched) WpIcons.Xmark else WpIcons.Check,
                     contentDescription = null,
@@ -339,7 +336,7 @@ private fun EpisodeMenu(
         }
         Spacer(Modifier.height(10.dp))
         InsetGroup {
-            GroupRow(onClick = onDismiss) {
+            GroupRow(onClick = sheet::close) {
                 WpText("Cancel", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
             }
         }

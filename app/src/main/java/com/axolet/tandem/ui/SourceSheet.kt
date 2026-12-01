@@ -53,8 +53,8 @@ fun SourceSheet(model: TandemModel, state: UiState) {
     var filter by remember(state.sources) { mutableStateOf(SourceFilter()) }
     val visible = parsed.filter { (_, info) -> filter.matches(info) }
 
-    WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) {
-        SheetTitleRow("Sources", onDismiss = model::dismissSources)
+    WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) { sheet ->
+        SheetTitleRow("Sources", onDismiss = sheet::close)
         when {
             state.loadingSources -> {
                 Box(
@@ -112,7 +112,9 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                     }
                     itemsIndexed(visible, key = { _, entry -> "${entry.first.infoHash ?: entry.first.url ?: entry.first.name}-${entry.first.fileIdx ?: -1}" }) { index, entry ->
                         if (index > 0) GroupDivider()
-                        SourceRow(entry.first, entry.second, onClick = { model.play(entry.first) })
+                        SourceRow(entry.first, entry.second, onClick = {
+                            sheet.close { model.play(entry.first) }
+                        })
                     }
                 }
             }

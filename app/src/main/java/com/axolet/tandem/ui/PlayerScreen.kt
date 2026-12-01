@@ -110,7 +110,6 @@ fun PlayerScreen(model: TandemModel, state: UiState) {
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
     BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet && !showTracks) { model.minimizePlayer() }
-    BackHandler(enabled = showTracks && !inPip) { showTracks = false }
 
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
@@ -629,18 +628,21 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
     var customizingSubtitles by remember { mutableStateOf(false) }
 
-    WpSheet(onDismiss = onDismiss, modal = false) {
-        BackHandler(enabled = customizingSubtitles) { customizingSubtitles = false }
+    WpSheet(
+        onDismiss = onDismiss,
+        modal = false,
+        onInlineBack = if (customizingSubtitles) ({ customizingSubtitles = false }) else null,
+    ) { sheet ->
         if (customizingSubtitles) {
             SubtitleCustomizerBody(
                 style = state.settings.subtitles,
                 onChange = model::updateSubtitleStyle,
-                onDismiss = onDismiss,
+                onDismiss = sheet::close,
                 onBack = { customizingSubtitles = false },
             )
             return@WpSheet
         }
-        SheetTitleRow("Audio & subtitles", onDismiss = onDismiss)
+        SheetTitleRow("Audio & subtitles", onDismiss = sheet::close)
         LazyColumn(Modifier.heightIn(max = maxListHeight)) {
             item {
                 GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
@@ -674,7 +676,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                 }
                 itemsIndexed(state.audioTracks, key = { _, track -> "a-${track.id}" }) { index, track ->
                     if (index > 0) GroupDivider()
-                    TrackRow(track) { model.selectTrack(track.id); onDismiss() }
+                    TrackRow(track) { sheet.closeThen { model.selectTrack(track.id) } }
                 }
             }
             if (state.subtitleTracks.isNotEmpty()) {
@@ -684,7 +686,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                 }
                 itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
                     if (index > 0) GroupDivider()
-                    TrackRow(track) { model.selectTrack(track.id); onDismiss() }
+                    TrackRow(track) { sheet.closeThen { model.selectTrack(track.id) } }
                 }
             }
             // Subtitles from the installed addons. They are a separate list from the tracks
@@ -703,8 +705,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                 itemsIndexed(state.addonSubtitles, key = { _, option -> "x-${option.id}" }) { index, option ->
                     if (index > 0) GroupDivider()
                     GroupRow(onClick = {
-                        model.selectSubtitle(option)
-                        onDismiss()
+                        sheet.closeThen { model.selectSubtitle(option) }
                     }, pressedColor = Wp.PressedRaised) {
                         WpText(
                             option.lang,
@@ -725,8 +726,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                     item {
                         GroupDivider()
                         GroupRow(onClick = {
-                            model.selectSubtitle(null)
-                            onDismiss()
+                            sheet.closeThen { model.selectSubtitle(null) }
                         }, pressedColor = Wp.PressedRaised) {
                             WpText("Turn off", WpType.Body, Wp.Label, Modifier.weight(1f))
                         }

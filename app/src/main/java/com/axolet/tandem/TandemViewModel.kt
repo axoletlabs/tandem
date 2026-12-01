@@ -1700,7 +1700,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                         account = account,
                         accountBusy = false,
                         accountError = null,
-                        accountSheet = false,
                         settings = it.settings.copy(librarySource = LibrarySource.STREMIO),
                     )
                 }

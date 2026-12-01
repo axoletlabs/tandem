@@ -48,9 +48,9 @@ fun UpdateSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     val changelog = manifest?.changelog.orEmpty()
     val notes = remember(changelog) { updateNotes(changelog) }
 
-    WpSheet(onDismiss = onDismiss) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
         Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 520.dp).fillMaxWidth()) {
-            SheetTitleRow("Software update", onDismiss = onDismiss)
+            SheetTitleRow("Tandem update", onDismiss = sheet::close)
             Column(
                 Modifier
                     .fillMaxWidth()

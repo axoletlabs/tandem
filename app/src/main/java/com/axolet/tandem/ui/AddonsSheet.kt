@@ -67,7 +67,7 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     // dismiss the wrong one, so the per-addon detail and the community list replace the list
     // in place, with the back chevron returning to it.
     val detail = actionsFor?.let { target -> state.addons.firstOrNull { it.transportUrl == target } }
-    WpSheet(onDismiss = onDismiss) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
         if (detail != null) {
             AddonDetailBody(
                 addon = detail,
@@ -75,17 +75,17 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                 total = state.addons.size,
                 model = model,
                 onBack = { actionsFor = null },
-                onDismiss = onDismiss,
+                sheet = sheet,
             )
         } else if (state.addonHubVisible) {
             SheetTitleRow(
                 "Community addons",
-                onDismiss = onDismiss,
+                onDismiss = sheet::close,
                 onBack = { model.showAddonHub(false) },
             )
             HubBody(model, state, maxListHeight)
         } else {
-            SheetTitleRow("Addons", onDismiss = onDismiss)
+            SheetTitleRow("Addons", onDismiss = sheet::close)
             // One list for the whole body: the install field, the installed rows and the way to
             // the community list all scroll together, so nothing is pushed off a short sheet.
             LazyColumn(Modifier.fillMaxWidth().imePadding()) {
@@ -337,13 +337,13 @@ private fun AddonDetailBody(
     total: Int,
     model: TandemModel,
     onBack: () -> Unit,
-    onDismiss: () -> Unit,
+    sheet: SheetDismiss,
 ) {
     var confirmRemove by remember(addon.transportUrl) { mutableStateOf(false) }
     val core = isCoreAddon(addon.transportUrl)
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
 
-    SheetTitleRow(addon.name, onDismiss = onDismiss, onBack = onBack)
+    SheetTitleRow(addon.name, onDismiss = sheet::close, onBack = onBack)
     Column(
         Modifier
             .fillMaxWidth()
@@ -411,8 +411,7 @@ private fun AddonDetailBody(
             if (addon.configurable || addon.configurationRequired) {
                 GroupDivider()
                 GroupRow(onClick = {
-                    onDismiss()
-                    model.configureAddon(addon.transportUrl)
+                    sheet.closeThen { model.configureAddon(addon.transportUrl) }
                 }) {
                     Icon(WpIcons.Settings, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))

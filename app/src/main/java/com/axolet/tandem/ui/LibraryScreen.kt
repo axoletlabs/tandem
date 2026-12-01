@@ -78,9 +78,9 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     // The tall sheet: capped below the status bar and shorter than a full page, with the grid
     // owning the only vertical scroll inside it.
     val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
-    WpSheet(onDismiss = onDismiss) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
         Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
-            SheetTitleRow("Library", onDismiss = onDismiss)
+            SheetTitleRow("Library", onDismiss = sheet::close)
             WpText(
                 subtitle(state),
                 WpType.Sub,
@@ -148,10 +148,7 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                         "Your library is empty. Tap the bookmark on any title to save it here."
                     },
                     actionLabel = "Browse Discover",
-                    onAction = {
-                        onDismiss()
-                        model.selectTab(AppTab.DISCOVER)
-                    },
+                    onAction = { sheet.closeThen { model.selectTab(AppTab.DISCOVER) } },
                 )
             } else if (visible.isEmpty()) {
                 StateMessage(
@@ -181,12 +178,7 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                         LibraryCell(
                             item = item,
                             watched = item.isWatched(state.watched),
-                            onClick = {
-                                // The detail page slides in under the sheets, so the sheet goes
-                                // first; leaving it up would hide the title that was just opened.
-                                onDismiss()
-                                model.openMedia(item)
-                            },
+                            onClick = { sheet.closeThen { model.openMedia(item) } },
                             onLongClick = { model.showLibraryActions(item.id) },
                         )
                     }
@@ -194,24 +186,16 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.navigationBarsPadding().height(10.dp))
         }
-    }
-
-    val actionsFor = state.libraryActionsFor?.let { id -> state.library.firstOrNull { it.id == id } }
-    if (actionsFor != null) {
-        LibraryActionsSheet(
-            item = actionsFor,
-            watched = actionsFor.isWatched(state.watched),
-            onDismiss = { model.showLibraryActions(null) },
-            onOpen = {
-                model.showLibraryActions(null)
-                onDismiss()
-                model.openMedia(actionsFor)
-            },
-            onRemove = {
-                model.showLibraryActions(null)
-                model.removeFromLibrary(actionsFor)
-            },
-        )
+        val actionsFor = state.libraryActionsFor?.let { id -> state.library.firstOrNull { it.id == id } }
+        if (actionsFor != null) {
+            LibraryActionsSheet(
+                item = actionsFor,
+                watched = actionsFor.isWatched(state.watched),
+                onDismiss = { model.showLibraryActions(null) },
+                onOpen = { sheet.closeThen { model.openMedia(actionsFor) } },
+                onRemove = { model.removeFromLibrary(actionsFor) },
+            )
+        }
     }
 }
 
@@ -346,8 +330,8 @@ private fun LibraryActionsSheet(
     onOpen: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    WpSheet(onDismiss = onDismiss) {
-        SheetTitleRow(item.name, onDismiss = onDismiss)
+    WpSheet(onDismiss = onDismiss) { sheet ->
+        SheetTitleRow(item.name, onDismiss = sheet::close)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
             verticalAlignment = Alignment.CenterVertically,
@@ -368,13 +352,13 @@ private fun LibraryActionsSheet(
         }
         Spacer(Modifier.height(14.dp))
         InsetGroup {
-            GroupRow(onClick = onOpen) {
+            GroupRow(onClick = { sheet.closeThen(onOpen) }) {
                 Icon(WpIcons.Play, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 WpText("Open", WpType.Body, Wp.Accent, Modifier.weight(1f))
             }
             GroupDivider()
-            GroupRow(onClick = onRemove) {
+            GroupRow(onClick = { sheet.closeThen(onRemove) }) {
                 Icon(WpIcons.Trash, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(12.dp))
                 WpText("Remove from library", WpType.Body, Wp.Red, Modifier.weight(1f))

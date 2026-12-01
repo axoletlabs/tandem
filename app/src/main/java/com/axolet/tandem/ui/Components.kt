@@ -2,6 +2,9 @@
 
 package com.axolet.tandem.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -60,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,8 +80,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -104,6 +110,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import com.axolet.tandem.data.MediaItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Single text entry point so the Inter scale is applied consistently. */
 @Composable
@@ -900,9 +907,22 @@ fun SheetTitleRow(
     }
 }
 
+/** Closes the panel before changing its owner or starting a follow-up action. */
+internal class SheetDismiss(
+    private val onDismiss: () -> Unit,
+    private val animateOut: (() -> Unit) -> Unit,
+) {
+    fun close() = animateOut(onDismiss)
+    fun close(onHidden: () -> Unit) = animateOut(onHidden)
+    fun closeThen(afterDismiss: () -> Unit) = close {
+        onDismiss()
+        afterDismiss()
+    }
+}
+
 /** Modal sheet shell: raised graphite, rounded top corners, custom handle. */
 @Composable
-fun WpSheet(
+internal fun WpSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     /** False for a step the user must complete: swipe, scrim tap and back cannot close it. */
@@ -913,7 +933,8 @@ fun WpSheet(
      * while a film is playing.
      */
     modal: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
+    onInlineBack: (() -> Unit)? = null,
+    content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
     val density = LocalDensity.current
     val containerHeightPx = LocalWindowInfo.current.containerSize.height
@@ -931,30 +952,57 @@ fun WpSheet(
             windowHeightDp = windowHeightDp,
             safeTop = safeTop,
             modifier = modifier,
+            onBack = onInlineBack,
             content = content,
         )
         return
     }
     // Keep modal sheets cleanly below the status bar with iOS-like breathing room above the handle.
     val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(240.dp)
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var finished by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { value ->
-            dismissible || value != androidx.compose.material3.SheetValue.Hidden
+            dismissible || pendingClose != null || value != androidx.compose.material3.SheetValue.Hidden
         },
     )
+    val finish = {
+        if (!finished && !sheetState.isVisible) {
+            finished = true
+            (pendingClose ?: latestOnDismiss)()
+        }
+    }
+    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
+        if (pendingClose == null && !finished) {
+            pendingClose = action
+            scope.launch {
+                sheetState.hide()
+                finish()
+            }
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        modifier = modifier,
+        onDismissRequest = finish,
+        // A second tap or drag on the panel must not interrupt a confirmed action in flight.
+        modifier = if (pendingClose != null) modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
+        } else modifier,
         sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible && pendingClose == null),
         shape = WpSheetShape,
         containerColor = Wp.Raised,
         contentColor = Wp.Label,
         dragHandle = { SheetHandle() },
         content = {
             Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)) {
-                CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
+                CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
             }
         },
     )
@@ -967,9 +1015,30 @@ private fun InlineSheet(
     dismissible: Boolean,
     windowHeightDp: Dp,
     safeTop: Dp,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
+    modifier: Modifier,
+    onBack: (() -> Unit)?,
+    content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
+        if (pendingClose == null) pendingClose = action
+    }
+    val hiddenFraction = remember { Animatable(1f) }
+    LaunchedEffect(pendingClose) {
+        val action = pendingClose
+        hiddenFraction.animateTo(
+            targetValue = if (action == null) 0f else 1f,
+            animationSpec = tween(300, easing = FastOutSlowInEasing),
+        )
+        action?.invoke()
+    }
+    BackHandler(enabled = dismissible) {
+        if (pendingClose == null) {
+            if (onBack != null) onBack() else sheet.close()
+        }
+    }
+
     val maxHeight = minOf(
         windowHeightDp * 0.92f,
         (windowHeightDp - safeTop - 16.dp).coerceAtLeast(240.dp),
@@ -978,14 +1047,16 @@ private fun InlineSheet(
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = 1f - hiddenFraction.value }
                 .background(Color(0x99000000))
-                .then(if (dismissible) Modifier.clickableNoRipple(onDismiss) else Modifier),
+                .then(if (dismissible) Modifier.clickableNoRipple(sheet::close) else Modifier),
         )
         Column(
             modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
+                .graphicsLayer { translationY = size.height * hiddenFraction.value }
                 .clip(WpSheetShape)
                 .background(Wp.Raised)
                 // Swallow taps on the panel so the video behind it never toggles controls.
@@ -996,7 +1067,7 @@ private fun InlineSheet(
             // The handle is part of the panel, so it is centered here rather than relying on the
             // Material sheet's own dragHandle slot, which the in-window variant does not use.
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
-            CompositionLocalProvider(LocalRaisedSurface provides true) { content() }
+            CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
         }
     }
 }

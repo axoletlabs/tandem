@@ -410,8 +410,8 @@ private fun updateStatus(update: UpdateState): String = when (update.phase) {
 /** Every cache the app owns. Sizes share one column. Clear keeps its own slot. */
 @Composable
 private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
-    WpSheet(onDismiss = onDismiss) {
-        SheetTitleRow("Storage", onDismiss = onDismiss)
+    WpSheet(onDismiss = onDismiss) { sheet ->
+        SheetTitleRow("Storage", onDismiss = sheet::close)
         val buckets = state.storage
         if (buckets.isEmpty()) {
             WpText(

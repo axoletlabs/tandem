@@ -162,12 +162,8 @@ fun TandemApp(model: TandemModel) {
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Back behavior: sheet first, then detail/library/subtitles. Player handles its own back (minimize).
-        BackHandler(enabled = state.sourceSheet) { model.dismissSources() }
-        BackHandler(enabled = detailVisible && !state.sourceSheet) { model.closeDetail() }
-        BackHandler(enabled = state.roomSheet && !state.sourceSheet && !detailVisible && !state.playback.visible) {
-            model.showRoom(false)
-        }
+        // Sheets handle Back through their own exit transition.
+        BackHandler(enabled = detailVisible && !state.sourceSheet && !state.roomSheet) { model.closeDetail() }
     }
 }
 
