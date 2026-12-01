@@ -1,3 +1,8 @@
+Tandem 0.1.22
+
+- End room opens a confirmation sheet with separate End room and Cancel actions.
+- In the player, Cancel or Back returns to the same spot in the room panel.
+
 Tandem 0.1.21
 
 - Scan room QR codes in portrait with a square viewfinder, a flashlight control, and a shortcut to enter the code manually.
