@@ -1,3 +1,9 @@
+Tandem 0.1.21
+
+- Scan room QR codes in portrait with a square viewfinder, a flashlight control, and a shortcut to enter the code manually.
+- Together has clearer invite and copy actions. Hosts now confirm before ending a room for everyone.
+- Hover and press highlights have more space around the button labels.
+
 Tandem 0.1.20
 
 - The Software update sheet shows the Tandem icon, version, and a readable list of release notes.
