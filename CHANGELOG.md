@@ -1,3 +1,8 @@
+Tandem 0.1.20
+
+- The Software update sheet shows the Tandem icon, version, and a readable list of release notes.
+- Download, progress, and Install stay in the same place while you scroll the notes.
+
 Tandem 0.1.19
 
 - Together now puts hosting and joining front and center, with dedicated rows for invite links and QR scanning.

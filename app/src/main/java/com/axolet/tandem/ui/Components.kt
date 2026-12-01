@@ -129,23 +129,6 @@ fun WpText(
     )
 }
 
-/** Update notes without the release heading the card already shows, and without orphan ellipses. */
-fun updateNotes(versionName: String, changelog: String): String {
-    val heading = Regex("""^Tandem\s+v?\d+(?:\.\d+)*$""", RegexOption.IGNORE_CASE)
-    val lines = changelog.trim().lines().map { it.trimEnd() }
-    val start = lines.indexOfFirst { it.isNotBlank() }
-    if (start < 0) return ""
-    val body = lines.drop(start)
-    val withoutTitle = if (heading.matches(body.first().trim())) body.drop(1) else body
-    // Only this release's notes: stop at the next "Tandem x.y.z" section.
-    val current = withoutTitle.dropWhile { it.isBlank() }.takeWhile { !heading.matches(it.trim()) }
-    return current
-        .filterNot { line -> line.trim() == "…" || line.trim() == "..." }
-        .joinToString("\n")
-        .trim()
-        .ifBlank { "New version ${versionName.trim().ifBlank { "" }}".trim() }
-}
-
 /** Hairline separator between group rows, starting at the label inset. */
 @Composable
 fun GroupDivider(indent: Dp = 16.dp) {
