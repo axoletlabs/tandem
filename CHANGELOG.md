@@ -1,3 +1,8 @@
+Tandem 0.1.23
+
+- Cancel, End room, Done, and other panel-closing actions now slide the panel down before dismissing it.
+- The download panel is called Tandem update.
+
 Tandem 0.1.22
 
 - End room opens a confirmation sheet with separate End room and Cancel actions.
