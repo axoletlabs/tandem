@@ -1,9 +1,12 @@
 package com.axolet.tandem.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.PersistableBundle
@@ -43,8 +46,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -52,7 +53,7 @@ import kotlinx.coroutines.withContext
 /**
  * Renders [text] as a QR code on a clean white tile.
  *
- * The bitmap is encoded once at a fixed pixel size with a two-module quiet zone, so the code
+ * The bitmap is encoded once at a fixed pixel size with a four-module quiet zone, so the code
  * never runs into the tile edge (the "black boxes" look), and painted in one bulk
  * [Bitmap.setPixels] pass off the main thread.
  */
@@ -62,7 +63,7 @@ fun QrCodeImage(text: String, size: Dp = 168.dp, modifier: Modifier = Modifier) 
         value = withContext(Dispatchers.Default) {
             runCatching {
                 val hints = mapOf(
-                    EncodeHintType.MARGIN to 2,
+                    EncodeHintType.MARGIN to 4,
                     EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
                 )
                 val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, QR_PIXELS, QR_PIXELS, hints)
@@ -139,7 +140,7 @@ internal fun RoomInviteContent(room: RoomSession) {
         }
         Spacer(Modifier.height(24.dp))
         InsetGroup {
-            GroupRow(onClick = { copied = copyRoomLink(context, link) }) {
+            GroupRow(onClick = { copied = copyRoomInvite(context, "Room link", link) }) {
                 RoomRowIcon(if (copied) WpIcons.Check else WpIcons.Copy)
                 WpText(if (copied) "Copied" else "Copy link", WpType.Body, Wp.Accent)
             }
@@ -147,39 +148,40 @@ internal fun RoomInviteContent(room: RoomSession) {
     }
 }
 
-/** Copies [link] without the system preview bubble, which dims the dialog underneath. */
-private fun copyRoomLink(context: android.content.Context, link: String): Boolean {
+/** Mark room credentials as sensitive so Android can hide them in clipboard previews. */
+internal fun copyRoomInvite(context: Context, label: String, text: String): Boolean {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    val clip = ClipData.newPlainText("Room link", link)
+    val clip = ClipData.newPlainText(label, text)
     clip.description.extras = PersistableBundle().apply {
         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
     }
     return runCatching { clipboard.setPrimaryClip(clip) }.isSuccess
 }
 
-/** Opens the ZXing scanner after making sure camera permission was asked for. */
+/** Requests camera access before opening the room scanner. */
 @Composable
-fun rememberQrScanLauncher(onResult: (String) -> Unit, onDenied: () -> Unit = {}): () -> Unit {
+internal fun rememberQrScanLauncher(
+    onResult: (String) -> Unit,
+    onDenied: () -> Unit,
+    onEnterCode: () -> Unit,
+): () -> Unit {
     val context = LocalContext.current
-    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val raw = result.contents?.trim().orEmpty()
-        if (raw.isNotEmpty()) onResult(raw)
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        when (result.resultCode) {
+            Activity.RESULT_OK -> result.data?.getStringExtra(Intent.EXTRA_TEXT)?.let(onResult)
+            RoomScannerActivity.EnterCodeResult -> onEnterCode()
+            else -> Unit
+        }
     }
+    val intent = remember(context) { Intent(context, RoomScannerActivity::class.java) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scanLauncher.launch(scanOptions()) else onDenied()
+        if (granted) scanLauncher.launch(intent) else onDenied()
     }
-    return remember(scanLauncher, permissionLauncher) {
+    return remember(context, intent, scanLauncher, permissionLauncher) {
         {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
-            if (granted) scanLauncher.launch(scanOptions()) else permissionLauncher.launch(Manifest.permission.CAMERA)
+            if (granted) scanLauncher.launch(intent) else permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 }
-
-private fun scanOptions(): ScanOptions =
-    ScanOptions()
-        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-        .setPrompt("Point the camera at a Tandem QR code")
-        .setBeepEnabled(false)
-        .setOrientationLocked(true)

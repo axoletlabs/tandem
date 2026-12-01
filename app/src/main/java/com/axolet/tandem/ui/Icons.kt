@@ -312,6 +312,24 @@ object WpIcons {
         }
     }
 
+    val Flashlight: ImageVector = wpIcon("wp-flashlight") {
+        p {
+            moveTo(7f, 3f)
+            lineTo(17f, 3f)
+            lineTo(17f, 8f)
+            lineTo(14.5f, 11f)
+            lineTo(14.5f, 20f)
+            quadTo(14.5f, 21f, 13.5f, 21f)
+            lineTo(10.5f, 21f)
+            quadTo(9.5f, 21f, 9.5f, 20f)
+            lineTo(9.5f, 11f)
+            lineTo(7f, 8f)
+            close()
+            moveTo(7f, 7f)
+            lineTo(17f, 7f)
+        }
+    }
+
     val Qr: ImageVector = wpIcon("wp-qr") {
         // three finder squares
         p {

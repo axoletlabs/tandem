@@ -59,6 +59,10 @@
                     android:pathPrefix="/j/" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ui.RoomScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
         <service
             android:name=".PlaybackService"
             android:exported="true"
