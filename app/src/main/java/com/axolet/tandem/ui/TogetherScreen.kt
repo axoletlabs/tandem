@@ -2,6 +2,7 @@ package com.axolet.tandem.ui
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,7 +55,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -73,10 +76,14 @@ import kotlinx.coroutines.delay
 private val RoomColumnWidth = 560.dp
 private val RoomSectionSpacing = 24.dp
 
+private enum class RoomPanel { INVITE, END_ROOM }
+
 @Composable
 fun TogetherScreen(model: TandemModel, state: UiState) {
     val room = state.room
-    var showQr by rememberSaveable(room.code) { mutableStateOf(false) }
+    val canManageRoom = room.role == RoomRole.HOST &&
+        (room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING)
+    var panel by rememberSaveable(room.code, canManageRoom) { mutableStateOf<RoomPanel?>(null) }
     Column(
         Modifier
             .fillMaxSize()
@@ -98,14 +105,31 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
             when (room.phase) {
                 RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state)
                 RoomPhase.CONNECTING -> ConnectingContent(model, room)
-                RoomPhase.LIVE, RoomPhase.RECONNECTING -> RoomContent(model, state, onShowQr = { showQr = true })
+                RoomPhase.LIVE, RoomPhase.RECONNECTING -> RoomContent(
+                    model,
+                    state,
+                    onShowQr = { panel = RoomPanel.INVITE },
+                    onEndRoom = { panel = RoomPanel.END_ROOM },
+                )
             }
         }
     }
-    if (showQr && room.role == RoomRole.HOST && (room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING)) {
-        WpSheet(onDismiss = { showQr = false }) {
-            SheetTitleRow("Scan to join", onDismiss = { showQr = false })
-            RoomSheetBody { RoomInviteContent(room) }
+    val openPanel = panel
+    if (canManageRoom && openPanel != null) {
+        val dismiss = { panel = null }
+        WpSheet(onDismiss = dismiss) {
+            when (openPanel) {
+                RoomPanel.INVITE -> {
+                    SheetTitleRow("Scan to join", onDismiss = dismiss)
+                    RoomSheetBody { RoomInviteContent(room) }
+                }
+                RoomPanel.END_ROOM -> RoomSheetBody {
+                    EndRoomConfirmation(onCancel = dismiss, onEndRoom = {
+                        dismiss()
+                        model.leaveRoom()
+                    })
+                }
+            }
         }
     }
     if (state.profilePrompt) ProfileOnboarding(model)
@@ -392,7 +416,12 @@ private fun ConnectingContent(model: TandemModel, room: RoomSession) {
 }
 
 @Composable
-private fun RoomContent(model: TandemModel, state: UiState, onShowQr: () -> Unit) {
+private fun RoomContent(
+    model: TandemModel,
+    state: UiState,
+    onShowQr: () -> Unit,
+    onEndRoom: () -> Unit,
+) {
     val room = state.room
     val isHost = room.role == RoomRole.HOST
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
@@ -421,7 +450,11 @@ private fun RoomContent(model: TandemModel, state: UiState, onShowQr: () -> Unit
                 WpText(it, WpType.Sub, Wp.SecondaryLabel, Modifier.padding(horizontal = WpMetrics.GroupTextInset))
             }
         }
-        RoomExitGroup(room.code, isHost, model::leaveRoom)
+        InsetGroup {
+            GroupRow(onClick = if (isHost) onEndRoom else model::leaveRoom) {
+                WpText(if (isHost) "End room" else "Leave room", WpType.Body, Wp.Red)
+            }
+        }
     }
 }
 
@@ -474,23 +507,34 @@ private fun RoomCodeGroup(room: RoomSession, onShowQr: () -> Unit) {
 }
 
 @Composable
-private fun RoomExitGroup(code: String, isHost: Boolean, onLeave: () -> Unit) {
-    var confirming by rememberSaveable(code) { mutableStateOf(false) }
-    BackHandler(enabled = isHost && confirming) { confirming = false }
-    InsetGroup {
-        if (isHost && confirming) {
-            GroupRow {
-                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
-                    WpText("End the room for everyone?", WpType.Body)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RoomTextAction("Cancel", onClick = { confirming = false })
-                        RoomTextAction("End room", onClick = onLeave, tint = Wp.Red)
-                    }
-                }
+private fun EndRoomConfirmation(onCancel: () -> Unit, onEndRoom: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            WpText(
+                "End this room?",
+                WpType.RailTitle,
+                modifier = Modifier.semantics { heading() },
+                textAlign = TextAlign.Center,
+            )
+            WpText(
+                "This closes the room for everyone.",
+                WpType.Sub,
+                Wp.SecondaryLabel,
+                textAlign = TextAlign.Center,
+            )
+        }
+        InsetGroup {
+            GroupRow(onClick = onEndRoom, modifier = Modifier.semantics { role = Role.Button }) {
+                WpText("End room", WpType.Title, Wp.Red, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
-        } else {
-            GroupRow(onClick = if (isHost) ({ confirming = true }) else onLeave) {
-                WpText(if (isHost) "End room" else "Leave room", WpType.Body, Wp.Red)
+        }
+        InsetGroup {
+            GroupRow(onClick = onCancel, modifier = Modifier.semantics { role = Role.Button }) {
+                WpText("Cancel", WpType.Title, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
         }
     }
@@ -695,23 +739,39 @@ fun RoomSheet(model: TandemModel, state: UiState) {
     val room = state.room
     val active = room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING
     val finished = room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR
-    var inviteOpen by rememberSaveable(room.code) { mutableStateOf(false) }
-    val showQr = active && room.role == RoomRole.HOST && inviteOpen
+    val canManageRoom = active && room.role == RoomRole.HOST
+    var panel by rememberSaveable(room.code, canManageRoom) { mutableStateOf<RoomPanel?>(null) }
+    val openPanel = panel.takeIf { canManageRoom }
+    val controlsScroll = rememberScrollState()
+    val closePanel = { panel = null }
     val dismiss = { model.showRoom(false) }
     if (state.playback.visible) {
-        BackHandler(onBack = if (showQr) ({ inviteOpen = false }) else dismiss)
+        BackHandler(onBack = if (openPanel != null) closePanel else dismiss)
     }
     WpSheet(onDismiss = dismiss, modal = !state.playback.visible) {
+        if (openPanel == RoomPanel.END_ROOM) {
+            RoomSheetBody {
+                EndRoomConfirmation(onCancel = closePanel, onEndRoom = model::leaveRoom)
+            }
+            return@WpSheet
+        }
+        val showQr = openPanel == RoomPanel.INVITE
         SheetTitleRow(
             title = if (showQr) "Scan to join" else "Watch together",
             onDismiss = if (finished) model::leaveRoom else dismiss,
-            onBack = if (showQr) ({ inviteOpen = false }) else null,
+            onBack = if (showQr) closePanel else null,
         )
-        key(showQr) {
-            RoomSheetBody {
+        if (showQr) {
+            RoomSheetBody { RoomInviteContent(room) }
+        } else {
+            RoomSheetBody(scroll = controlsScroll) {
                 when {
-                    showQr -> RoomInviteContent(room)
-                    active -> RoomContent(model, state, onShowQr = { inviteOpen = true })
+                    active -> RoomContent(
+                        model,
+                        state,
+                        onShowQr = { panel = RoomPanel.INVITE },
+                        onEndRoom = { panel = RoomPanel.END_ROOM },
+                    )
                     room.phase == RoomPhase.CONNECTING -> ConnectingContent(model, room)
                     finished -> RoomOutcome(model, room)
                     else -> Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
@@ -725,13 +785,16 @@ fun RoomSheet(model: TandemModel, state: UiState) {
 
 /** Holds the title in place while the sheet content scrolls on short screens. */
 @Composable
-private fun ColumnScope.RoomSheetBody(content: @Composable () -> Unit) {
+private fun ColumnScope.RoomSheetBody(
+    scroll: ScrollState = rememberScrollState(),
+    content: @Composable () -> Unit,
+) {
     Box(Modifier.fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
                 .widthIn(max = RoomColumnWidth)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(top = 8.dp, bottom = RoomSectionSpacing),
         ) { content() }
     }
