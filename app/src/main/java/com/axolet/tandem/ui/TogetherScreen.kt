@@ -3,8 +3,11 @@ package com.axolet.tandem.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -478,7 +482,7 @@ private fun RoomExitGroup(code: String, isHost: Boolean, onLeave: () -> Unit) {
             GroupRow {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
                     WpText("End the room for everyone?", WpType.Body)
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoomTextAction("Cancel", onClick = { confirming = false })
                         RoomTextAction("End room", onClick = onLeave, tint = Wp.Red)
                     }
@@ -521,21 +525,36 @@ private fun RoomTextAction(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
     val haptics = rememberHaptics()
+    val shape = RoundedCornerShape(8.dp)
+    val highlight = when {
+        enabled && pressed -> Wp.Label.copy(alpha = 0.10f)
+        enabled && hovered -> Wp.Label.copy(alpha = 0.06f)
+        else -> Color.Transparent
+    }
     Box(
         Modifier
             .heightIn(min = WpMetrics.MinTouch)
             .widthIn(min = WpMetrics.MinTouch)
-            .clip(WpButtonShape)
-            .background(if (pressed) Wp.PressedRaised else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
                 haptics.tap()
                 onClick()
-            }
-            .padding(vertical = 4.dp),
+            },
         contentAlignment = Alignment.Center,
     ) {
-        WpText(label, WpType.SubMedium, if (enabled) tint else Wp.SecondaryLabel.copy(alpha = 0.5f))
+        // Keep the visual feedback inside the larger touch target.
+        WpText(
+            label,
+            WpType.SubMedium,
+            if (enabled) tint else Wp.SecondaryLabel.copy(alpha = 0.5f),
+            Modifier
+                .background(highlight, shape)
+                .then(if (enabled && focused) Modifier.border(1.dp, Wp.Accent, shape) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
