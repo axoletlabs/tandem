@@ -173,6 +173,7 @@ data class UiState(
     val library: List<MediaItem> = emptyList(),
     val watched: Set<String> = emptySet(),
     val continueWatching: List<ContinueItem> = emptyList(),
+    val inProgressIds: Set<String> = emptySet(),
     val storage: List<StorageBucket> = emptyList(),
     val storageTotal: Long = 0,
     val storageFree: Long = 0,

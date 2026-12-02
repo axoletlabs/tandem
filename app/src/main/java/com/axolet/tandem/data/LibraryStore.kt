@@ -29,6 +29,11 @@ fun progressKey(mediaId: String, episode: Episode?): String =
     if (episode == null || episode.season <= 0) "$mediaId|movie"
     else "$mediaId|S${episode.season}E${episode.episode}"
 
+internal data class ContinueWatchingSnapshot(
+    val rail: List<ContinueItem> = emptyList(),
+    val inProgressIds: Set<String> = emptySet(),
+)
+
 /**
  * Local library, watched marks and resume points, stored as JSON in SharedPreferences.
  *
@@ -221,12 +226,13 @@ class LibraryStore(context: Context) {
         if (key !in dismissed) writeDismissedContinueWatching(dismissed + key)
     }
 
-    fun continueWatching(): List<ContinueItem> {
+    internal fun continueWatching(): ContinueWatchingSnapshot {
         val dismissed = dismissedContinueWatching()
-        return progress()
-            .filter { it.key !in dismissed && it.fraction < 0.95f }
-            .sortedByDescending { it.at }
-            .take(MAX_RAIL)
+        val unfinished = progress().filter { it.fraction < 0.95f }
+        return ContinueWatchingSnapshot(
+            rail = unfinished.filterNot { it.key in dismissed }.sortedByDescending { it.at }.take(MAX_RAIL),
+            inProgressIds = unfinished.mapTo(HashSet()) { it.item.id },
+        )
     }
 
     private fun dismissedContinueWatching(): Set<String> =

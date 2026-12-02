@@ -1,3 +1,8 @@
+Tandem 0.1.31
+
+- Press and hold an unsaved movie you aren’t watching to add it to Watch Later. Saved titles offer Remove from list.
+- The Continue watching menu calls its action Remove. It hides the card and keeps your playback position.
+
 Tandem 0.1.30
 
 - Title banners show the artwork and logo. The clapperboard plays the trailer in the banner, and the bookmark fills with a checkmark when a title is saved.

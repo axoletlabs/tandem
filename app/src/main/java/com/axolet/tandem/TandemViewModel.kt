@@ -28,6 +28,7 @@ import com.axolet.tandem.data.AddonProtocol
 import com.axolet.tandem.data.AccountStore
 import com.axolet.tandem.data.CatalogRail
 import com.axolet.tandem.data.ContinueItem
+import com.axolet.tandem.data.ContinueWatchingSnapshot
 import com.axolet.tandem.data.Episode
 import com.axolet.tandem.data.InstalledAddon
 import com.axolet.tandem.data.LibraryStore
@@ -290,7 +291,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     settings = runCatching { settingsStore.load() }.getOrDefault(AppSettings()),
                     library = runCatching { libraryStore.library() }.getOrDefault(emptyList()),
                     watched = runCatching { libraryStore.watched() }.getOrDefault(emptySet()),
-                    continueWatching = runCatching { libraryStore.continueWatching() }.getOrDefault(emptyList()),
+                    continueWatching = runCatching { libraryStore.continueWatching() }.getOrDefault(ContinueWatchingSnapshot()),
                 )
             }
             mutableState.update {
@@ -298,7 +299,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     settings = loaded.settings,
                     library = loaded.library,
                     watched = loaded.watched,
-                    continueWatching = loaded.continueWatching,
+                    continueWatching = loaded.continueWatching.rail,
+                    inProgressIds = loaded.continueWatching.inProgressIds,
                     settingsLoaded = true,
                 )
             }
@@ -397,7 +399,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val settings: AppSettings,
         val library: List<MediaItem>,
         val watched: Set<String>,
-        val continueWatching: List<ContinueItem>,
+        val continueWatching: ContinueWatchingSnapshot,
     )
 
     /**
@@ -2214,11 +2216,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         change: () -> Unit = {},
         update: (UiState) -> UiState = { it },
     ) = continueWatchingLock.withLock {
-        val rail = withContext(Dispatchers.IO) {
+        val progress = withContext(Dispatchers.IO) {
             change()
             libraryStore.continueWatching()
         }
-        mutableState.update { update(it).copy(continueWatching = rail) }
+        mutableState.update { update(it).copy(continueWatching = progress.rail, inProgressIds = progress.inProgressIds) }
     }
 
     /**

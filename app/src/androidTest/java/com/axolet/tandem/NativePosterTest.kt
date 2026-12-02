@@ -31,7 +31,10 @@ class NativePosterTest {
 
     @Test fun holdingACatalogPosterOpensItsActions() {
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[TandemViewModel::class.java] }
-        compose.waitUntil(60_000) { !model.state.value.loadingHome && model.state.value.rails.any { it.items.isNotEmpty() } }
+        compose.waitUntil(60_000) {
+            val state = model.state.value
+            state.settingsLoaded && !state.loadingHome && state.rails.any { it.items.isNotEmpty() }
+        }
         val state = model.state.value
         val railIndex = state.rails.indexOfFirst { it.items.isNotEmpty() }
         val firstCatalogIndex = listOf(state.continueWatching, state.library).count { it.isNotEmpty() }
@@ -42,8 +45,15 @@ class NativePosterTest {
             .performTouchInput { longClick() }
 
         compose.onNodeWithText("View details").assertIsDisplayed()
-        val libraryAction = if (state.library.any { it.id == item.id }) "Remove from library" else "Add to library"
-        compose.onNodeWithText(libraryAction).assertIsDisplayed()
+        when {
+            state.library.any { it.id == item.id } -> compose.onNodeWithText("Remove from list").assertIsDisplayed()
+            item.id in state.inProgressIds -> {
+                compose.onNodeWithText("Add to Watch Later").assertDoesNotExist()
+                compose.onNodeWithText("Add to library").assertDoesNotExist()
+            }
+            else -> compose.onNodeWithText(if (item.type == "movie") "Add to Watch Later" else "Add to library")
+                .assertIsDisplayed()
+        }
     }
 
     @Test fun allDiscoverRailsRenderPostersAndStayLoadedWhenReturning() {
