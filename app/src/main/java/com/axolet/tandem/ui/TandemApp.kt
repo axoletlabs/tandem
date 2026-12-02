@@ -10,9 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -95,11 +93,18 @@ fun TandemApp(model: TandemModel) {
         }
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        when (state.tab) {
-            AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList, discoverMenu)
-            AppTab.SEARCH -> SearchScreen(model, state)
-            AppTab.PARTY -> TogetherScreen(model, state)
-            AppTab.SETTINGS -> SettingsScreen(model, state)
+        Box(Modifier.fillMaxSize()) {
+            when (state.tab) {
+                AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList, discoverMenu)
+                AppTab.SEARCH -> SearchScreen(model, state)
+                AppTab.PARTY -> TogetherScreen(model, state)
+                AppTab.SETTINGS -> SettingsScreen(model, state)
+            }
+            if (!inPip) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    TabBar(model, state.tab)
+                }
+            }
         }
 
         val playerFullscreen = state.playback.visible
@@ -107,13 +112,9 @@ fun TandemApp(model: TandemModel) {
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
-        key(state.tab) { PredictiveVisibility(
+        key(state.tab) { DetailRoute(
             visible = detailVisible,
             backEnabled = !state.sourceSheet && !state.roomSheet,
-            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
-                fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
-                fadeOut(tween(180)),
             onBack = model::closeDetail,
         ) {
             DetailScreen(model, state, state.detail ?: lastDetail)
@@ -148,11 +149,6 @@ fun TandemApp(model: TandemModel) {
                 state = state,
                 onDismiss = { model.showUpdateSheet(false) },
             )
-        }
-
-        if (!playerFullscreen && !inPip) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)) {
-            // The detail page covers the tab bar; sheets only dim it behind their scrim.
-            if (!detailVisible) TabBar(model, state.tab)
         }
 
         if (!inPip) ToastOverlay(

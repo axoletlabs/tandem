@@ -6,15 +6,25 @@ import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -48,6 +58,52 @@ internal fun GestureBack(
 internal fun DialogBackDispatcher(content: @Composable () -> Unit) {
     val owner = checkNotNull(LocalView.current.findViewTreeOnBackPressedDispatcherOwner())
     CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, content = content)
+}
+
+@Composable
+internal fun DetailRoute(
+    visible: Boolean,
+    backEnabled: Boolean,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val offset = remember { Animatable(1f, visibilityThreshold = 0.001f) }
+    val onScreen by remember { derivedStateOf { offset.value < 1f } }
+    val stillVisible by rememberUpdatedState(visible)
+    var gestureStart by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(visible) {
+        gestureStart = null
+        offset.animateTo(
+            if (visible) 0f else 1f,
+            tween(if (visible) 300 else 220, easing = FastOutSlowInEasing),
+        )
+    }
+
+    GestureBack(
+        enabled = visible && backEnabled,
+        onProgress = { progress ->
+            if (stillVisible) {
+                // A gesture that starts during entry takes over at the page's current position.
+                val start = gestureStart ?: offset.value.also { gestureStart = it }
+                offset.snapTo(start + (1f - start) * progress * 0.38f)
+            }
+        },
+        onCancel = {
+            gestureStart = null
+            if (stillVisible) offset.animateTo(0f, tween(190, easing = FastOutSlowInEasing))
+        },
+        // The visibility change completes the same slide from the current gesture position.
+        onCommit = { onBack() },
+    )
+
+    if (visible || onScreen) {
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationX = size.width * offset.value
+                clip = true
+            },
+        ) { content() }
+    }
 }
 
 @Composable

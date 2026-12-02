@@ -82,6 +82,40 @@ class NativeMotionTest {
         compose.runOnIdle { assertEquals(1, dismissals) }
     }
 
+    @Test fun detailSlidesFromItsGesturePositionWithoutRestarting() {
+        var visible by mutableStateOf(true)
+        var dismissals = 0
+        compose.setContent {
+            DetailRoute(
+                visible = visible,
+                backEnabled = true,
+                onBack = { dismissals++; visible = false },
+            ) {
+                Box(Modifier.fillMaxSize()) { WpText("Details", WpType.Body) }
+            }
+        }
+        val detail = compose.onNodeWithText("Details")
+        val resting = detail.getUnclippedBoundsInRoot()
+        val dispatcher = compose.activity.onBackPressedDispatcher
+        preview(dispatcher)
+        assertTrue(detail.getUnclippedBoundsInRoot().left > resting.left)
+        compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        assertEquals(resting, detail.getUnclippedBoundsInRoot())
+
+        preview(dispatcher)
+        val preview = detail.getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { dispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(80)
+        val leaving = detail.getUnclippedBoundsInRoot().left
+        assertTrue(leaving > preview)
+        compose.mainClock.advanceTimeBy(80)
+        assertTrue(detail.getUnclippedBoundsInRoot().left > leaving)
+        compose.mainClock.advanceTimeBy(300)
+        detail.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, dismissals) }
+    }
+
     @Test fun modalSheetConsumesBackBeforeTheScreenBelow() {
         checkSheetBack(modal = true)
     }

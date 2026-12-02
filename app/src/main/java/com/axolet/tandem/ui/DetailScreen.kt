@@ -3,6 +3,7 @@ package com.axolet.tandem.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -11,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
@@ -132,13 +135,6 @@ private fun DetailContent(
     val seasons = detail.videos.map { it.season }.distinct().sorted()
     val seasonEpisodes = detail.videos.filter { it.season == state.selectedSeason }.sortedBy { it.episode }
     val episodes = seasonEpisodes.ifEmpty { detail.videos.sortedBy { it.episode } }
-    val episodesHeader = if (seasonEpisodes.isEmpty()) {
-        "Episodes"
-    } else if (state.selectedSeason == 0) {
-        "Specials"
-    } else {
-        "Season ${state.selectedSeason}"
-    }
     var episodeMenu by remember(detail.id) { mutableStateOf<Episode?>(null) }
     var panel by remember(detail.id) { mutableStateOf<DetailPanel?>(null) }
     val selectedEpisode = state.selectedEpisode
@@ -187,14 +183,12 @@ private fun DetailContent(
             DetailBanner(detail, onBack = model::closeDetail, actions = bannerActions)
         }
         item(key = "hero") {
+            DetailFacts(detail, onImdb = { model.openImdb(detail.id) })
             DetailPlaybackActions(
                 detail = detail,
-                seasons = seasons,
                 isGuest = isGuest,
                 canContinue = continueEntry != null,
                 selectedEpisode = selectedEpisode,
-                selectedSeason = state.selectedSeason,
-                onSelectSeason = model::selectSeason,
             ) {
                 when {
                     isGuest -> model.requestMovie(detail)
@@ -246,20 +240,23 @@ private fun DetailContent(
                 )
             }
         }
-        item(key = "details") {
-            DetailMetadata(
-                detail = detail,
-                onImdb = { model.openImdb(detail.id) },
-            )
-        }
         if (episodes.isNotEmpty()) {
             item(key = "episodes-header") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 2.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WpText(episodesHeader, WpType.RailTitle, Wp.Label, Modifier.weight(1f))
-                    WpText("${episodes.size} episodes", WpType.Micro, Wp.SecondaryLabel)
+                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WpText("Episodes", WpType.RailTitle, Wp.Label, Modifier.weight(1f))
+                        WpText(
+                            if (episodes.size == 1) "1 episode" else "${episodes.size} episodes",
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                        )
+                    }
+                    if (seasons.size > 1) {
+                        SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
+                    }
                 }
             }
             itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
@@ -418,32 +415,64 @@ private fun detailRowShape(index: Int, count: Int): Shape = when {
 }
 
 @Composable
-private fun DetailMetadata(detail: MediaItem, onImdb: () -> Unit) {
+private fun DetailFacts(detail: MediaItem, onImdb: () -> Unit) {
     val hasImdb = detail.id.startsWith("tt")
-    val facts = buildList {
-        detail.runtime?.takeIf { it.isNotBlank() }?.let { add("Runtime" to it) }
-        detail.releaseInfo?.takeIf { it.isNotBlank() }?.let { add("Release year" to it) }
-        if (!hasImdb) detail.imdbRating?.takeIf { it.isNotBlank() }?.let { add("IMDb rating" to it) }
+    val rating = detail.imdbRating?.takeIf { it.isNotBlank() }
+    val facts = listOfNotNull(
+        detail.releaseInfo?.takeIf { it.isNotBlank() },
+        detail.runtime?.takeIf { it.isNotBlank() },
+        rating?.takeUnless { hasImdb }?.let { "IMDb $it" },
+    ).joinToString(" · ")
+    val genres = detail.genres.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (facts.isNotEmpty() || hasImdb) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (facts.isNotEmpty()) {
+                    WpText(
+                        facts, WpType.Micro, Wp.SecondaryLabel,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (hasImdb) ImdbLink(rating, onImdb)
+            }
+        }
+        if (genres.isNotEmpty()) {
+            WpText(
+                genres, WpType.Micro, Wp.SecondaryLabel,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
-    if (facts.isEmpty() && !hasImdb) return
-    InsetGroup(header = "Details", modifier = Modifier.padding(bottom = 18.dp)) {
-        facts.forEachIndexed { index, (label, value) ->
-            if (index > 0) GroupDivider()
-            GroupRow {
-                WpText(label, WpType.Body, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                WpText(value, WpType.Body, Wp.SecondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (hasImdb) {
-            if (facts.isNotEmpty()) GroupDivider()
-            GroupRow(onClick = onImdb, modifier = Modifier.semantics { role = Role.Button }) {
-                WpText("IMDb", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                detail.imdbRating?.let { WpText(it, WpType.Body, Wp.SecondaryLabel) }
-                Spacer(Modifier.width(8.dp))
-                Icon(WpIcons.ArrowUpRight, contentDescription = "Open IMDb", tint = Wp.Accent, modifier = Modifier.size(14.dp))
-            }
-        }
+}
+
+@Composable
+private fun ImdbLink(rating: String?, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Row(
+        Modifier
+            .heightIn(min = WpMetrics.MinTouch)
+            .pressScale(pressed, minScale = 0.94f)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                haptics.tap()
+                onClick()
+            },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WpText(listOfNotNull("IMDb", rating).joinToString(" "), WpType.Caption, Wp.Accent, maxLines = 1)
+        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(11.dp))
     }
 }
 
@@ -589,8 +618,17 @@ private fun DetailBanner(detail: MediaItem, onBack: () -> Unit, actions: @Compos
             Modifier.fillMaxSize(),
             shape = RectangleShape,
         )
-        Box(Modifier.fillMaxSize().background(Wp.Canvas.copy(alpha = 0.18f)))
-        BannerTitle(detail, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    0f to Wp.Canvas.copy(alpha = 0.16f),
+                    0.45f to Wp.Canvas.copy(alpha = 0.02f),
+                    0.72f to Wp.Canvas.copy(alpha = 0.62f),
+                    1f to Wp.Canvas,
+                ),
+            ),
+        )
+        BannerTitle(detail, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp))
         DetailControls(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
@@ -628,15 +666,11 @@ private fun BannerTitle(detail: MediaItem, modifier: Modifier) {
 }
 
 @Composable
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun DetailPlaybackActions(
     detail: MediaItem,
-    seasons: List<Int>,
     isGuest: Boolean,
     canContinue: Boolean,
     selectedEpisode: Episode?,
-    selectedSeason: Int,
-    onSelectSeason: (Int) -> Unit,
     onPlay: () -> Unit,
 ) {
     val playLabel = when {
@@ -645,31 +679,11 @@ private fun DetailPlaybackActions(
         detail.videos.isEmpty() || selectedEpisode == null -> "Play"
         else -> "Play S${selectedEpisode.season}E${selectedEpisode.episode}"
     }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 16.dp),
-    ) {
-        if (detail.genres.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier.padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                detail.genres.forEach { genre ->
-                    WpText(
-                        genre,
-                        WpType.SubMedium,
-                        modifier = Modifier.clip(CircleShape).background(Wp.Group)
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
-                    )
-                }
-            }
-        }
-        PrimaryButton(playLabel, onClick = onPlay, modifier = Modifier.fillMaxWidth())
-        if (seasons.size > 1) {
-            Spacer(Modifier.height(10.dp))
-            SeasonPicker(seasons, selectedSeason, onSelectSeason)
-        }
-    }
+    PrimaryButton(
+        playLabel,
+        onClick = onPlay,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 12.dp, bottom = 18.dp),
+    )
 }
 
 @Composable
@@ -748,22 +762,44 @@ private fun WatchedIcon(watched: Boolean) {
 
 @Composable
 private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = seasons.indexOf(selected).coerceAtLeast(0))
+    val haptics = rememberHaptics()
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items(seasons, key = { it }) { season ->
             val isSelected = season == selected
+            val shape = RoundedCornerShape(9.dp)
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
             Box(
                 Modifier
                     .heightIn(min = WpMetrics.MinTouch)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                    .pressScale(pressed, minScale = 0.94f)
+                    .selectable(
+                        selected = isSelected,
+                        interactionSource = interaction,
                         indication = null,
-                    ) { onSelect(season) },
+                        role = Role.Tab,
+                        onClick = {
+                            haptics.tap()
+                            onSelect(season)
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 WpText(
                     if (season == 0) "Specials" else "Season $season",
-                    if (isSelected) WpType.SubMedium else WpType.Sub,
+                    WpType.Caption,
                     if (isSelected) Wp.Label else Wp.SecondaryLabel,
+                    Modifier
+                        .clip(shape)
+                        .background(if (isSelected) Wp.Raised else Wp.Group)
+                        .then(if (isSelected) Modifier.border(1.dp, Wp.Accent, shape) else Modifier)
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                 )
             }
         }
