@@ -52,7 +52,7 @@ data class SyncStatus(
 
 data class AppSettings(
     val name: String = "",
-    val engineMode: EngineMode = EngineMode.STREMIO,
+    val engineMode: EngineMode = EngineMode.STANDALONE,
     val stremioUrl: String = "http://127.0.0.1:11470",
     /** Last address typed under the Custom preset, so switching back restores it. */
     val customStremioUrl: String = "",

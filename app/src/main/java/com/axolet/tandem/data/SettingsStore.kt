@@ -14,7 +14,7 @@ class SettingsStore(context: Context) {
 
     fun load(): AppSettings = AppSettings(
         name = preferences.getString("name", "").orEmpty(),
-        engineMode = runCatching { EngineMode.valueOf(preferences.getString("engine", "STREMIO")!!) }.getOrDefault(EngineMode.STREMIO),
+        engineMode = runCatching { EngineMode.valueOf(preferences.getString("engine", "STANDALONE")!!) }.getOrDefault(EngineMode.STANDALONE),
         stremioUrl = preferences.getString("stremioUrl", "http://127.0.0.1:11470").orEmpty(),
         customStremioUrl = preferences.getString("customStremioUrl", "").orEmpty(),
         localRooms = preferences.getBoolean("localRooms", false),

@@ -1,3 +1,8 @@
+Tandem 0.1.33
+
+- The built-in engine is now the default on a fresh install, so playback works without the Stremio app.
+- Playback settings list the built-in engine first, then Stremio on this phone, then the custom server.
+
 Tandem 0.1.32
 
 - Search keeps matching posters visible as you type and moves them smoothly when their rank changes. Search also handles title punctuation and alternate names more reliably.

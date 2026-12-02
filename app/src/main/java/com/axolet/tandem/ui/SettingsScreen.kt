@@ -610,12 +610,12 @@ private fun PlaybackEngineSettings(model: TandemModel, state: UiState) {
     }
 
     InsetGroup(header = "Playback engine") {
-        RadioRow("Stremio on this phone", "Uses the Stremio app.", preset == EnginePreset.STREMIO_APP) {
-            model.selectEnginePreset(EnginePreset.STREMIO_APP)
-        }
-        GroupDivider()
         RadioRow("Built-in engine", "Streams directly in Tandem.", preset == EnginePreset.BUILT_IN) {
             model.selectEnginePreset(EnginePreset.BUILT_IN)
+        }
+        GroupDivider()
+        RadioRow("Stremio on this phone", "Uses the Stremio app.", preset == EnginePreset.STREMIO_APP) {
+            model.selectEnginePreset(EnginePreset.STREMIO_APP)
         }
         GroupDivider()
         RadioRow("Custom server", "Connects to a Stremio server by address.", custom) {
