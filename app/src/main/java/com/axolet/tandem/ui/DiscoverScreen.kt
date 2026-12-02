@@ -94,7 +94,15 @@ internal fun DiscoverScreen(
             WpText("Discover", WpType.LargeTitle, Wp.Label, Modifier.weight(1f))
         }
 
-        DiscoverFeed(model, state, listState, menu)
+        // The first layout only needs placeholders. Start the lazy list once the saved rows
+        // can take their positions at its top.
+        if (!state.settingsLoaded) {
+            Column(Modifier.fillMaxSize().clipToBounds()) {
+                repeat(3) { LoadingRail() }
+            }
+        } else {
+            DiscoverFeed(model, state, listState, menu)
+        }
     }
 }
 
@@ -102,14 +110,13 @@ internal fun DiscoverScreen(
 private fun DiscoverFeed(model: TandemModel, state: DiscoverFeedState, listState: LazyListState, menu: DiscoverPosterMenuState) {
     val libraryIds = remember(state.library) { state.library.mapTo(HashSet()) { it.id } }
     val inProgressIds = state.inProgressIds
-    val settingsLoaded = state.settingsLoaded
     val watchedKeys = state.watched
     val watchlistAction: (MediaItem) -> DiscoverMenuAction? = { item ->
         when {
             item.id in libraryIds -> DiscoverMenuAction("Remove from list", WpIcons.Trash, destructive = true) {
                 model.removeFromLibrary(item)
             }
-            !settingsLoaded || item.id in inProgressIds -> null
+            item.id in inProgressIds -> null
             item.type == "movie" -> DiscoverMenuAction("Add to Watch Later", WpIcons.Bookmark) {
                 model.addToLibrary(item)
             }
@@ -141,20 +148,7 @@ private fun DiscoverFeed(model: TandemModel, state: DiscoverFeedState, listState
             }
         }
         if (state.rails.isEmpty() && state.loadingHome) {
-            // Release the initial scroll anchor when the saved rows arrive above these placeholders.
-            items(3, key = { "loading-rail-${state.settingsLoaded}-$it" }) {
-                Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
-                    Box(
-                        Modifier
-                            .padding(horizontal = WpMetrics.ScreenMargin, vertical = 5.dp)
-                            .width(150.dp)
-                            .height(27.dp)
-                            .clip(WpGroupShape)
-                            .background(Wp.Group),
-                    )
-                    LoadingPosters()
-                }
-            }
+            items(3, key = { "loading-rail-$it" }) { LoadingRail() }
         } else {
             items(state.rails, key = { it.key }) { rail ->
                 RailSection(rail, model, titleActions, menu)
@@ -387,6 +381,19 @@ private fun BrowsePosters(
                 listOf(DiscoverMenuAction("View details", WpIcons.Info, run = onOpen)) + titleActions(item)
             }
         }
+    }
+}
+
+@Composable
+private fun LoadingRail() {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+        Box(
+            Modifier
+                .padding(horizontal = WpMetrics.ScreenMargin, vertical = 5.dp)
+                .size(150.dp, 27.dp)
+                .background(Wp.Group, WpGroupShape),
+        )
+        LoadingPosters()
     }
 }
 

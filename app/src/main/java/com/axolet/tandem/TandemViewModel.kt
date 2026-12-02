@@ -90,6 +90,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,7 +108,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class TandemViewModel(application: Application) : AndroidViewModel(application), TandemModel {
     private val app = application as TandemApplication
-    private val settingsStore = SettingsStore(app)
+    private val settingsStore by lazy { SettingsStore(app) }
     private val mutableState = MutableStateFlow(UiState())
     override val state = mutableState.asStateFlow()
     override val player: ExoPlayer
@@ -124,8 +125,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private val addonStore by lazy { AddonStore(app, OkHttpTransport(app.client)) }
     private val repository by lazy { AddonRepository(app, app.client) { addonStore.enabled() } }
     private val room by lazy { WatchRoom(app.client, viewModelScope) }
-    private val roomStore = RoomPersistence(app)
-    private val libraryStore = LibraryStore(app)
+    private val roomStore by lazy { RoomPersistence(app) }
+    private val libraryStore by lazy { LibraryStore(app) }
     // The keystore-backed store does disk and crypto work; build and read it off the main thread.
     private val accountStore by lazy { AccountStore(app) }
     private val accountClient by lazy { StremioAccountClient(OkHttpTransport(app.client)) }
@@ -285,10 +286,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         target.addAnalyticsListener(analyticsListener)
     }
 
-    private val settingsLoaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val settingsLoaded = CompletableDeferred<Unit>()
 
-    /** Room restore, update check and other binder work wait for the first content frame. */
-    @Volatile private var startupDone = false
+    /** Discover can draw before account, room and updater initialization. */
+    private val firstFrame = CompletableDeferred<Unit>()
 
     init {
         viewModelScope.launch {
@@ -316,6 +317,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             settingsLoaded.complete(Unit)
         }
         viewModelScope.launch {
+            firstFrame.await()
             val saved = withContext(Dispatchers.IO) { accountStore.load() }
             settingsLoaded.await()
             if (saved != null && mutableState.value.account == null) {
@@ -330,13 +332,19 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             mutableState.update { it.copy(addons = installed) }
             loadHome(force = false)
         }
-        viewModelScope.launch { updater.state.collect { value -> mutableState.update { it.copy(update = value) } } }
+        viewModelScope.launch {
+            firstFrame.await()
+            updater.state.collect { value -> mutableState.update { it.copy(update = value) } }
+        }
         viewModelScope.launch { app.online.collect { online -> mutableState.update { it.copy(online = online) } } }
         viewModelScope.launch {
+            firstFrame.await()
             room.session.collect { session ->
                 val previous = mutableState.value.room
                 mutableState.update { it.copy(room = session) }
-                persistRoom(session)
+                // The observer can start alongside room restore. Its initial IDLE value
+                // must not clear the stored room before restore reads it.
+                if (previous != session) persistRoom(session)
                 updateRequestToast(session)
                 if (session.role == RoomRole.HOST && session.phase == RoomPhase.LIVE) {
                     // A guest that just joined is holding the last stored frame, which can be
@@ -392,8 +400,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun onFirstFrame() {
-        if (startupDone) return
-        startupDone = true
+        if (!firstFrame.complete(Unit)) return
         resumeRoomIfNeeded()
         // The update card is not urgent; a launch that only lasts a second still gets it next time.
         viewModelScope.launch {
@@ -2689,12 +2696,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun installUpdate() = updater.install()
     override fun dismissUpdate() = updater.dismiss()
     fun onResume() {
-        updater.onResume()
+        if (firstFrame.isCompleted) updater.onResume()
         if (state.value.tab == AppTab.SETTINGS) checkEngineInSettings()
         resyncConfiguredAddon()
         autoSyncAccount()
         // The first frame does the restore; a later resume only re-checks if it never happened.
-        if (startupDone) resumeRoomIfNeeded()
+        if (firstFrame.isCompleted) resumeRoomIfNeeded()
     }
 
     /**
@@ -2753,6 +2760,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             settingsLoaded.await()
             // Reading preferences is disk work, and this now runs behind the first frame.
             val stored = withContext(Dispatchers.IO) { roomStore.load() } ?: return@launch
+            if (room.session.value.phase != RoomPhase.IDLE) return@launch
             if (System.currentTimeMillis() - stored.at > RoomPersistence.MAX_AGE_MS) {
                 // The relay's grace window expired long ago and the guests left; rebuilding this
                 // room only bought a doomed reconnect and a tab switch on every launch.

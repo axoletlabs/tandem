@@ -15,7 +15,8 @@ import androidx.compose.ui.unit.dp
  */
 private const val DefaultStroke = 1.8f
 
-private fun wpIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+// Building the tab bar only needs its four vectors. Build other icons when they are first used.
+private fun wpIcon(name: String, block: ImageVector.Builder.() -> Unit): Lazy<ImageVector> = lazy {
     ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
@@ -23,6 +24,7 @@ private fun wpIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVe
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).apply(block).build()
+}
 
 private fun ImageVector.Builder.p(
     strokeW: Float = DefaultStroke,
@@ -63,7 +65,7 @@ private fun PathBuilder.bookmark() {
 }
 
 object WpIcons {
-    val Photo: ImageVector = wpIcon("wp-photo") {
+    val Photo: ImageVector by wpIcon("wp-photo") {
         p {
             moveTo(5f, 3f); lineTo(19f, 3f); quadTo(21f, 3f, 21f, 5f)
             lineTo(21f, 19f); quadTo(21f, 21f, 19f, 21f)
@@ -75,7 +77,7 @@ object WpIcons {
     }
 
     /** Compass, for the Discover tab. */
-    val Discover: ImageVector = wpIcon("wp-discover") {
+    val Discover: ImageVector by wpIcon("wp-discover") {
         p { circle(12f, 12f, 8.25f) }
         p(filled = true, strokeW = 1.2f) {
             moveTo(14.8f, 9.2f)
@@ -86,13 +88,13 @@ object WpIcons {
         }
     }
 
-    val Search: ImageVector = wpIcon("wp-search") {
+    val Search: ImageVector by wpIcon("wp-search") {
         p { circle(11f, 11f, 6.5f) }
         p { moveTo(16.1f, 16.1f); lineTo(20.2f, 20.2f) }
     }
 
     /** Two people, for the Together tab. */
-    val Together: ImageVector = wpIcon("wp-together") {
+    val Together: ImageVector by wpIcon("wp-together") {
         p { circle(9.4f, 8.2f, 3.2f) }
         p {
             moveTo(4.1f, 18.6f)
@@ -107,7 +109,7 @@ object WpIcons {
     }
 
     /** Horizontal sliders, for the Settings tab. */
-    val Settings: ImageVector = wpIcon("wp-settings") {
+    val Settings: ImageVector by wpIcon("wp-settings") {
         p { moveTo(4f, 6.5f); lineTo(20f, 6.5f) }
         p { moveTo(4f, 12f); lineTo(20f, 12f) }
         p { moveTo(4f, 17.5f); lineTo(20f, 17.5f) }
@@ -116,7 +118,7 @@ object WpIcons {
         p(filled = true, strokeW = 0f) { circle(7.5f, 17.5f, 2.1f) }
     }
 
-    val ChevronLeft: ImageVector = wpIcon("wp-chevron-left") {
+    val ChevronLeft: ImageVector by wpIcon("wp-chevron-left") {
         p(strokeW = 2.2f) {
             moveTo(14.6f, 4.8f)
             lineTo(7.6f, 12f)
@@ -124,7 +126,7 @@ object WpIcons {
         }
     }
 
-    val ChevronRight: ImageVector = wpIcon("wp-chevron-right") {
+    val ChevronRight: ImageVector by wpIcon("wp-chevron-right") {
         p(strokeW = 2.2f) {
             moveTo(9.4f, 4.8f)
             lineTo(16.4f, 12f)
@@ -132,7 +134,7 @@ object WpIcons {
         }
     }
 
-    val ChevronUp: ImageVector = wpIcon("wp-chevron-up") {
+    val ChevronUp: ImageVector by wpIcon("wp-chevron-up") {
         p(strokeW = 2f) {
             moveTo(5.2f, 14.6f)
             lineTo(12f, 7.8f)
@@ -140,7 +142,7 @@ object WpIcons {
         }
     }
 
-    val ChevronDown: ImageVector = wpIcon("wp-chevron-down") {
+    val ChevronDown: ImageVector by wpIcon("wp-chevron-down") {
         p(strokeW = 2f) {
             moveTo(5.2f, 9.4f)
             lineTo(12f, 16.2f)
@@ -148,7 +150,7 @@ object WpIcons {
         }
     }
 
-    val Play: ImageVector = wpIcon("wp-play") {
+    val Play: ImageVector by wpIcon("wp-play") {
         p(filled = true, strokeW = 2.4f) {
             moveTo(8.4f, 5.8f)
             lineTo(18.4f, 12f)
@@ -157,13 +159,13 @@ object WpIcons {
         }
     }
 
-    val Info: ImageVector = wpIcon("wp-info") {
+    val Info: ImageVector by wpIcon("wp-info") {
         p { circle(12f, 12f, 8.25f) }
         p { moveTo(12f, 11f); lineTo(12f, 16.25f) }
         p(filled = true, strokeW = 0f) { circle(12f, 8.25f, 1f) }
     }
 
-    val Pause: ImageVector = wpIcon("wp-pause") {
+    val Pause: ImageVector by wpIcon("wp-pause") {
         p(filled = true, strokeW = 2.4f) {
             moveTo(8.2f, 5.9f)
             lineTo(10.4f, 5.9f)
@@ -179,7 +181,7 @@ object WpIcons {
     }
 
     /** Circular arrow sweeping over the top toward the left, with a "15" numeral overlay. */
-    val Back15: ImageVector = wpIcon("wp-back-15") {
+    val Back15: ImageVector by wpIcon("wp-back-15") {
         p {
             // Open at the top; the arrowhead sits on the arc end and follows its tangent.
             moveTo(10.2f, 6.2f)
@@ -192,7 +194,7 @@ object WpIcons {
         }
     }
 
-    val Fwd15: ImageVector = wpIcon("wp-fwd-15") {
+    val Fwd15: ImageVector by wpIcon("wp-fwd-15") {
         p {
             moveTo(13.8f, 6.2f)
             curveTo(17.8f, 7.4f, 19.8f, 11.3f, 18.6f, 15.3f)
@@ -205,7 +207,7 @@ object WpIcons {
     }
 
     /** Previous episode: a filled triangle against a stop bar. */
-    val EpisodePrev: ImageVector = wpIcon("wp-episode-prev") {
+    val EpisodePrev: ImageVector by wpIcon("wp-episode-prev") {
         p(filled = true, strokeW = 0f) {
             moveTo(5.4f, 5.8f)
             lineTo(7.6f, 5.8f)
@@ -220,7 +222,7 @@ object WpIcons {
     }
 
     /** Next episode, mirrored. */
-    val EpisodeNext: ImageVector = wpIcon("wp-episode-next") {
+    val EpisodeNext: ImageVector by wpIcon("wp-episode-next") {
         p(filled = true, strokeW = 0f) {
             moveTo(16.4f, 5.8f)
             lineTo(18.6f, 5.8f)
@@ -236,7 +238,7 @@ object WpIcons {
 
 
     /** Globe, for the network cache. */
-    val Globe: ImageVector = wpIcon("wp-globe") {
+    val Globe: ImageVector by wpIcon("wp-globe") {
         p {
             circle(12f, 12f, 8.2f)
             moveTo(3.9f, 9.2f)
@@ -251,7 +253,7 @@ object WpIcons {
     }
 
     /** Arrow into a tray, for a downloaded update. */
-    val Download: ImageVector = wpIcon("wp-download") {
+    val Download: ImageVector by wpIcon("wp-download") {
         p {
             moveTo(12f, 4.4f)
             lineTo(12f, 14.8f)
@@ -264,7 +266,7 @@ object WpIcons {
     }
 
     /** Rounded rect with subtitle lines, for the tracks button. */
-    val Subtitles: ImageVector = wpIcon("wp-subtitles") {
+    val Subtitles: ImageVector by wpIcon("wp-subtitles") {
         p {
             moveTo(6.4f, 5.6f)
             lineTo(17.6f, 5.6f)
@@ -288,7 +290,7 @@ object WpIcons {
     }
 
     /** Stacked layers, for switching the stream source. */
-    val Layers: ImageVector = wpIcon("wp-layers") {
+    val Layers: ImageVector by wpIcon("wp-layers") {
         p {
             moveTo(12f, 4.4f)
             lineTo(20.2f, 8.6f)
@@ -305,7 +307,7 @@ object WpIcons {
     }
 
     /** Four corner brackets, for cycling the video resize mode. */
-    val Aspect: ImageVector = wpIcon("wp-aspect") {
+    val Aspect: ImageVector by wpIcon("wp-aspect") {
         p {
             moveTo(9.2f, 4.6f)
             lineTo(4.6f, 4.6f)
@@ -322,7 +324,7 @@ object WpIcons {
         }
     }
 
-    val Check: ImageVector = wpIcon("wp-check") {
+    val Check: ImageVector by wpIcon("wp-check") {
         p(strokeW = 2.2f) {
             moveTo(5f, 12.8f)
             lineTo(9.8f, 17.4f)
@@ -331,7 +333,7 @@ object WpIcons {
     }
 
     /** iOS share: arrow out of an open box. */
-    val Share: ImageVector = wpIcon("wp-share") {
+    val Share: ImageVector by wpIcon("wp-share") {
         p {
             moveTo(9.6f, 7.2f)
             lineTo(7.6f, 7.2f)
@@ -352,7 +354,7 @@ object WpIcons {
     }
 
     /** Two stacked rounded rects, for copy-link. */
-    val Copy: ImageVector = wpIcon("wp-copy") {
+    val Copy: ImageVector by wpIcon("wp-copy") {
         p {
             moveTo(15.8f, 6.4f)
             lineTo(8f, 6.4f)
@@ -371,7 +373,7 @@ object WpIcons {
         }
     }
 
-    val Link: ImageVector = wpIcon("wp-link") {
+    val Link: ImageVector by wpIcon("wp-link") {
         p {
             moveTo(10f, 7.7f)
             lineTo(12.4f, 5.3f)
@@ -388,7 +390,7 @@ object WpIcons {
         }
     }
 
-    val Flashlight: ImageVector = wpIcon("wp-flashlight") {
+    val Flashlight: ImageVector by wpIcon("wp-flashlight") {
         p {
             moveTo(7f, 3f)
             lineTo(17f, 3f)
@@ -406,7 +408,7 @@ object WpIcons {
         }
     }
 
-    val Qr: ImageVector = wpIcon("wp-qr") {
+    val Qr: ImageVector by wpIcon("wp-qr") {
         // three finder squares
         p {
             moveTo(4.2f, 7f); lineTo(4.2f, 4.2f); lineTo(7f, 4.2f); lineTo(7f, 7f); close()
@@ -434,7 +436,7 @@ object WpIcons {
         }
     }
 
-    val Plus: ImageVector = wpIcon("wp-plus") {
+    val Plus: ImageVector by wpIcon("wp-plus") {
         p(strokeW = 2f) {
             moveTo(12f, 5.4f)
             lineTo(12f, 18.6f)
@@ -443,7 +445,7 @@ object WpIcons {
         }
     }
 
-    val ArrowUpRight: ImageVector = wpIcon("wp-arrow-up-right") {
+    val ArrowUpRight: ImageVector by wpIcon("wp-arrow-up-right") {
         p {
             moveTo(9.2f, 5.4f)
             lineTo(18.6f, 5.4f)
@@ -454,7 +456,7 @@ object WpIcons {
     }
 
     /** Small cross, for dismissing the update card. */
-    val Xmark: ImageVector = wpIcon("wp-xmark") {
+    val Xmark: ImageVector by wpIcon("wp-xmark") {
         p(strokeW = 2f) {
             moveTo(7f, 7f)
             lineTo(17f, 17f)
@@ -463,7 +465,7 @@ object WpIcons {
         }
     }
 
-    val Person: ImageVector = wpIcon("wp-person") {
+    val Person: ImageVector by wpIcon("wp-person") {
         p { circle(12f, 8.2f, 3.4f) }
         p {
             moveTo(5.2f, 19f)
@@ -473,7 +475,7 @@ object WpIcons {
     }
 
     /** Rounded die with five pips, for the random-name button. */
-    val Dice: ImageVector = wpIcon("wp-dice") {
+    val Dice: ImageVector by wpIcon("wp-dice") {
         p(strokeW = 1.7f) {
             moveTo(7.5f, 3.6f)
             lineTo(16.5f, 3.6f)
@@ -495,13 +497,13 @@ object WpIcons {
         }
     }
 
-    val Bookmark: ImageVector = wpIcon("wp-bookmark") { p { bookmark() } }
+    val Bookmark: ImageVector by wpIcon("wp-bookmark") { p { bookmark() } }
 
-    val BookmarkFill: ImageVector = wpIcon("wp-bookmark-fill") {
+    val BookmarkFill: ImageVector by wpIcon("wp-bookmark-fill") {
         p(filled = true, strokeW = 0f) { bookmark() }
     }
 
-    val Trailer: ImageVector = wpIcon("wp-trailer") {
+    val Trailer: ImageVector by wpIcon("wp-trailer") {
         p {
             moveTo(4f, 10f)
             lineTo(20f, 10f)
@@ -523,7 +525,7 @@ object WpIcons {
     }
 
     /** Cloud, for the Stremio account library source. */
-    val Cloud: ImageVector = wpIcon("wp-cloud") {
+    val Cloud: ImageVector by wpIcon("wp-cloud") {
         p {
             moveTo(7.4f, 18f)
             curveTo(4.7f, 18f, 3f, 16.2f, 3f, 14f)
@@ -537,7 +539,7 @@ object WpIcons {
     }
 
     /** Three shrinking lines with a down arrow, for the library sort control. */
-    val Sort: ImageVector = wpIcon("wp-sort") {
+    val Sort: ImageVector by wpIcon("wp-sort") {
         p {
             moveTo(3.8f, 6.6f)
             lineTo(13.8f, 6.6f)
@@ -554,7 +556,7 @@ object WpIcons {
     }
 
     /** Trash can, for removing a title from the library. */
-    val Trash: ImageVector = wpIcon("wp-trash") {
+    val Trash: ImageVector by wpIcon("wp-trash") {
         p {
             moveTo(5.2f, 7.1f)
             lineTo(18.8f, 7.1f)

@@ -17,6 +17,7 @@ import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.data.Ipv4FirstDns
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -26,8 +27,8 @@ object PosterImageLoader {
     /**
      * Artwork is fetched through its own OkHttp client, so it can never evict catalog JSON from
      * the shared HTTP cache. Ten in flight, eight per host: the CDN is HTTP/2 and a rail of
-     * posters otherwise loads in four to six serialised waves. Decode parallelism stays bounded
-     * by Coil's own decoder pool, so this does not mean a dozen bitmaps at once.
+     * posters otherwise loads in four to six serialised waves. Decode two at a time to keep
+     * simultaneous disk hits and hardware uploads from competing with Discover's layout.
      */
     @OptIn(ExperimentalCoilApi::class)
     fun create(
@@ -51,6 +52,7 @@ object PosterImageLoader {
             .eventListenerFactory(ImageNetworkTiming.factory())
             .build()
         return ImageLoader.Builder(context.applicationContext)
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

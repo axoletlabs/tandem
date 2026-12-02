@@ -141,7 +141,11 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
             } finally {
                 android.os.Trace.endSection()
             }
+            observeConnectivity()
         }, "tandem-warmup").apply { isDaemon = true }.start()
+    }
+
+    private fun observeConnectivity() {
         val manager = getSystemService(ConnectivityManager::class.java)
         if (manager != null) {
             _online.value = manager.hasInternet()
