@@ -304,6 +304,32 @@ class AddonRepositoryTest {
     }
 
     @Test
+    fun searchPublishesTheFastCatalogAndDoesNotBurySeriesOrAliasMatches() = runBlocking {
+        val releaseMovies = CompletableDeferred<Unit>()
+        val firstResults = CompletableDeferred<List<MediaItem>>()
+        val transport = FakeHttpTransport { call ->
+            if (catalogType(call.url) == "series") {
+                jsonResponse("""{"metas":[{"id":"tt1","type":"series","name":"Scam 1992: The Harshad Mehta Story"}]}""")
+            } else {
+                releaseMovies.await()
+                jsonResponse("""{"metas":[
+                    {"id":"tt2","name":"Breaking the Scam"},
+                    {"id":"tt3","name":"The Big Bull"}
+                ]}""")
+            }
+        }
+        val repository = AddonRepository(temp.root, transport, clock = { start }, installed = ::storedDefaultSet)
+
+        withTimeout(5_000) {
+            val search = async { repository.search("Scam 1992") { firstResults.complete(it) } }
+            assertEquals(listOf("tt1"), firstResults.await().map { it.id })
+            assertFalse(search.isCompleted)
+            releaseMovies.complete(Unit)
+            assertEquals(listOf("tt1", "tt2", "tt3"), search.await().map { it.id })
+        }
+    }
+
+    @Test
     fun staleCatalogsAreServedWithAnExplicitExplanation() {
         val cacheRoot = temp.newFolder("addons")
         val online = FakeHttpTransport { call ->

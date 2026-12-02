@@ -1,3 +1,10 @@
+Tandem 0.1.32
+
+- Search keeps matching posters visible as you type and moves them smoothly when their rank changes. Search also handles title punctuation and alternate names more reliably.
+- Trailers open in a bottom sheet with fullscreen playback. Mark as watched is now in the title action bar and the Discover long-press menu.
+- Continue watching shows one card per series and resumes the most recently watched episode. After you close the player, tapping that card again opens details with a Continue button. You’ll also see Continue when you open the same title from Search or Discover.
+- On Android 14 and later, predictive Back previews the screen beneath details, the player, menus, and sheets. Release the gesture to go back or cancel it to stay where you are.
+
 Tandem 0.1.31
 
 - Press and hold an unsaved movie you aren’t watching to add it to Watch Later. Saved titles offer Remove from list.

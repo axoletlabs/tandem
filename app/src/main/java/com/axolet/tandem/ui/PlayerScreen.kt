@@ -3,7 +3,6 @@
 
 package com.axolet.tandem.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -99,7 +98,7 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
  * chrome. Controls auto-hide while playing, and everything but the video hides in PiP.
  */
 @Composable
-fun PlayerScreen(model: TandemModel, state: UiState) {
+fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShowTracks: (Boolean) -> Unit) {
     val playback = state.playback
     // The clock is a small separate flow: only this screen redraws while a film plays.
     val progress by model.progress.collectAsState()
@@ -110,10 +109,7 @@ fun PlayerScreen(model: TandemModel, state: UiState) {
     val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
-    var showTracks by remember { mutableStateOf(false) }
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
-
-    BackHandler(enabled = playback.visible && !inPip && !state.sourceSheet && !showTracks) { model.minimizePlayer() }
 
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
@@ -181,13 +177,13 @@ fun PlayerScreen(model: TandemModel, state: UiState) {
                     fit = fit,
                     isGuest = isGuest,
                     onCycleFit = { fit = fit.next() },
-                    onOpenTracks = { showTracks = true },
+                    onOpenTracks = { onShowTracks(true) },
                     onOpenRoom = { model.showRoom(true) },
                 )
             }
         }
         if (showTracks && !inPip) {
-            TrackSheet(model, state, onDismiss = { showTracks = false })
+            TrackSheet(model, state, onDismiss = { onShowTracks(false) })
         }
     }
 }
@@ -701,7 +697,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
     WpSheet(
         onDismiss = onDismiss,
         modal = false,
-        onInlineBack = if (customizingSubtitles) ({ customizingSubtitles = false }) else null,
+        onBackToParent = if (customizingSubtitles) ({ customizingSubtitles = false }) else null,
     ) { sheet ->
         if (customizingSubtitles) {
             SubtitleCustomizerBody(

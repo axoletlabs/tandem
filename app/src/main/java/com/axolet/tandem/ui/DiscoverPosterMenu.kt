@@ -1,7 +1,6 @@
 package com.axolet.tandem.ui
 
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -88,6 +87,8 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
     val insets = WindowInsets.safeDrawing
     val doubleTapTimeout = LocalViewConfiguration.current.doubleTapTimeoutMillis
     val reveal = remember(selection) { Animatable(0f) }
+    val backPreview = remember(selection) { Animatable(0f) }
+    val visibleFraction = { reveal.value * (1f - 0.8f * backPreview.value) }
     var dismissal by remember(selection) { mutableStateOf<MenuDismissal?>(null) }
     fun close(action: (() -> Unit)? = null, outsideTap: Boolean = false) {
         if (dismissal != null) return
@@ -108,7 +109,12 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
             closing.action?.invoke()
         }
     }
-    BackHandler { close() }
+    GestureBack(
+        enabled = true,
+        onProgress = { if (dismissal == null) backPreview.snapTo(it) },
+        onCancel = { backPreview.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) },
+        onCommit = { close() },
+    )
 
     Box(Modifier.fillMaxSize().zIndex(3f).semantics {
         paneTitle = "Actions for ${selection.title}"
@@ -120,12 +126,12 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = reveal.value }
+                .graphicsLayer { alpha = visibleFraction() }
                 .background(Wp.Canvas.copy(alpha = 0.69f))
                 .pointerInput(selection) { detectTapGestures { close(outsideTap = true) } },
         )
         Canvas(Modifier.fillMaxSize()) {
-            val progress = reveal.value
+            val progress = visibleFraction()
             val bounds = selection.visibleBounds
             val origin = selection.origin
             val layerSize = selection.layer.size
@@ -158,7 +164,7 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
                 Column(
                     Modifier
                         .width(224.dp)
-                        .graphicsLayer { alpha = reveal.value }
+                        .graphicsLayer { alpha = visibleFraction() }
                         .clip(MenuShape)
                         .background(Wp.Raised)
                         .verticalScroll(rememberScrollState()),

@@ -32,7 +32,24 @@ fun progressKey(mediaId: String, episode: Episode?): String =
 internal data class ContinueWatchingSnapshot(
     val rail: List<ContinueItem> = emptyList(),
     val inProgressIds: Set<String> = emptySet(),
+    val entriesByTitle: Map<String, ContinueItem> = emptyMap(),
 )
+
+internal fun continueWatchingSnapshot(
+    progress: List<ContinueItem>,
+    dismissed: Set<String>,
+    railLimit: Int,
+): ContinueWatchingSnapshot {
+    val unfinished = progress.filter { it.fraction < 0.95f }
+    val entries = unfinished.sortedByDescending { it.at }
+        .distinctBy { it.item.id }
+        .filterNot { it.key in dismissed }
+    return ContinueWatchingSnapshot(
+        rail = entries.take(railLimit),
+        inProgressIds = unfinished.mapTo(HashSet()) { it.item.id },
+        entriesByTitle = entries.associateBy { it.item.id },
+    )
+}
 
 /**
  * Local library, watched marks and resume points, stored as JSON in SharedPreferences.
@@ -214,10 +231,17 @@ class LibraryStore(context: Context) {
         return next
     }
 
-    fun removeProgress(key: String): List<ContinueItem> {
-        val next = progress().filterNot { it.key == key }
+    fun finishProgress(key: String) {
+        val progress = progress()
+        val title = key.substringBeforeLast('|')
+        val next = progress.filterNot { it.key == key }
+        val newest = progress.filter { it.item.id == title && it.fraction < 0.95f }.maxByOrNull { it.at }
+        if (newest?.key == key) {
+            // Keep individual episode offsets, but finishing the latest episode ends this card.
+            val olderKeys = next.asSequence().filter { it.item.id == title }.map { it.key }
+            writeDismissedContinueWatching(dismissedContinueWatching() + olderKeys)
+        }
         writeList(KEY_PROGRESS, next)
-        return next
     }
 
     /** Hides this card on this device while keeping its resume point and account state. */
@@ -226,14 +250,8 @@ class LibraryStore(context: Context) {
         if (key !in dismissed) writeDismissedContinueWatching(dismissed + key)
     }
 
-    internal fun continueWatching(): ContinueWatchingSnapshot {
-        val dismissed = dismissedContinueWatching()
-        val unfinished = progress().filter { it.fraction < 0.95f }
-        return ContinueWatchingSnapshot(
-            rail = unfinished.filterNot { it.key in dismissed }.sortedByDescending { it.at }.take(MAX_RAIL),
-            inProgressIds = unfinished.mapTo(HashSet()) { it.item.id },
-        )
-    }
+    internal fun continueWatching(): ContinueWatchingSnapshot =
+        continueWatchingSnapshot(progress(), dismissedContinueWatching(), MAX_RAIL)
 
     private fun dismissedContinueWatching(): Set<String> =
         preferences.getStringSet(KEY_DISMISSED, emptySet()).orEmpty()

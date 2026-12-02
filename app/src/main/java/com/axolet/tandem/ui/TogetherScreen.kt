@@ -752,7 +752,7 @@ fun RoomSheet(model: TandemModel, state: UiState) {
         WpSheet(
             onDismiss = if (confirming) closePanel else dismiss,
             modal = !state.playback.visible,
-            onInlineBack = if (showQr) closePanel else null,
+            onBackToParent = if (showQr) closePanel else null,
         ) { sheet ->
             if (confirming) {
                 RoomSheetBody {

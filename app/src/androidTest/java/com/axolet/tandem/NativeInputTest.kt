@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +20,7 @@ import com.axolet.tandem.ui.AppTab
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 
 /** Exercises actual touch/text entry, including the field's inner editor and route changes. */
@@ -40,9 +42,40 @@ class NativeInputTest {
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
         screenshot("detail-input")
         compose.runOnIdle { model.selectTab(AppTab.SETTINGS) }
-        compose.onNodeWithText("Profile").assertIsDisplayed()
+        compose.onNodeWithText("Stremio account").assertIsDisplayed()
         compose.waitForIdle()
         screenshot("settings")
+    }
+
+    @Test fun catalogSearchHandlesTypingFranchiseAndIndianTitles() {
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[TandemViewModel::class.java] }
+        compose.onNodeWithText("Search").performClick()
+        val field = compose.onNode(hasSetTextAction())
+        val examples = listOf(
+            Triple("Mission Impossible", "Mission: Impossible", "mission-impossible"),
+            Triple("Panchayat", "Panchayat", "panchayat"),
+            Triple("Scam 1992", "Scam 1992: The Harshad Mehta Story", "scam-1992"),
+            Triple("Laapataa Ladies", "Lost Ladies", "laapataa-ladies"),
+        )
+        for ((query, expected, image) in examples) {
+            field.performTextClearance()
+            query.forEachIndexed { index, letter ->
+                field.performTextInput(letter.toString())
+                field.assertTextContains(query.take(index + 1))
+                Thread.sleep(if (index % 4 == 2) 350 else 55)
+            }
+            compose.waitUntil(30_000) {
+                val state = model.state.value
+                state.query == query && !state.searching && state.searchResults.take(6).any { it.name == expected }
+            }
+            if (query == "Mission Impossible") {
+                val films = setOf("tt0117060", "tt0120755", "tt0317919", "tt1229238", "tt2381249", "tt4912910", "tt9603212", "tt9603208")
+                val ids = model.state.value.searchResults.take(12).map { it.id }.toSet()
+                assertTrue("Missing franchise films: ${films - ids}", ids.containsAll(films))
+                assertTrue(model.state.value.searchResults.take(3).all { it.id in films })
+            }
+            screenshot(image)
+        }
     }
 
     private fun screenshot(name: String) {

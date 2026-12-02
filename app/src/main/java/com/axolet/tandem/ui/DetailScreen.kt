@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,6 +35,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -70,11 +70,29 @@ import com.axolet.tandem.sync.RoomRole
 
 @Composable
 fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
-    Column(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        if (detail == null && state.loadingDetail) {
-            DetailSkeleton(onBack = model::closeDetail)
-        } else if (detail != null) {
-            DetailContent(model, state, detail)
+    var trailerOpen by remember(detail?.id) { mutableStateOf(false) }
+    // A film that takes the whole screen ends the trailer, and it must not come back afterwards.
+    LaunchedEffect(state.playback.visible) {
+        if (state.playback.visible) trailerOpen = false
+    }
+    val trailers = remember(detail?.id, detail?.trailer, detail?.alternateTrailers) {
+        detail?.let { listOfNotNull(it.trailer) + it.alternateTrailers }.orEmpty()
+    }
+    Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
+        Column(Modifier.fillMaxSize()) {
+            if (detail == null && state.loadingDetail) {
+                DetailSkeleton(onBack = model::closeDetail)
+            } else if (detail != null) {
+                DetailContent(
+                    model = model,
+                    state = state,
+                    detail = detail,
+                    onOpenTrailer = if (trailers.isEmpty()) null else ({ trailerOpen = true }),
+                )
+            }
+        }
+        if (trailerOpen && detail != null && state.detail?.id == detail.id && trailers.isNotEmpty() && !state.playback.visible) {
+            TrailerFlyout(trailers, detail.name, onDismiss = { trailerOpen = false })
         }
     }
 }
@@ -104,7 +122,12 @@ private fun DetailControls(
 }
 
 @Composable
-private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem) {
+private fun DetailContent(
+    model: TandemModel,
+    state: UiState,
+    detail: MediaItem,
+    onOpenTrailer: (() -> Unit)?,
+) {
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase == RoomPhase.LIVE
     val seasons = detail.videos.map { it.season }.distinct().sorted()
     val seasonEpisodes = detail.videos.filter { it.season == state.selectedSeason }.sortedBy { it.episode }
@@ -116,32 +139,37 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
     } else {
         "Season ${state.selectedSeason}"
     }
-    var trailerOpen by remember(detail.id) { mutableStateOf(false) }
     var episodeMenu by remember(detail.id) { mutableStateOf<Episode?>(null) }
     var panel by remember(detail.id) { mutableStateOf<DetailPanel?>(null) }
     val selectedEpisode = state.selectedEpisode
-    val watchedKey = progressKey(detail.id, selectedEpisode.takeIf { detail.type == "series" })
-    val isWatched = watchedKey in state.watched
+    val continueEntry = state.continueEntries[detail.id]
+    // The bar mark is the title's own, so it means the same thing as the Discover menu's mark;
+    // single episodes keep their own action in the episode menu.
+    val titleWatchedKey = progressKey(detail.id, null)
+    val isWatched = titleWatchedKey in state.watched
     val inLibrary = state.library.any { it.id == detail.id }
-    val trailers = remember(detail.trailer, detail.alternateTrailers) {
-        listOfNotNull(detail.trailer) + detail.alternateTrailers
-    }
-    val showTrailer = trailerOpen && state.detail?.id == detail.id && !state.playback.visible && trailers.isNotEmpty()
 
     val bannerActions: @Composable () -> Unit = {
         Row(
             Modifier.clip(CircleShape).background(Wp.Canvas.copy(alpha = 0.72f)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (trailers.isNotEmpty()) {
+            if (onOpenTrailer != null) {
                 IconButtonPlain(
-                    icon = if (showTrailer) WpIcons.Xmark else WpIcons.Trailer,
-                    contentDescription = if (showTrailer) "Close trailer" else "Watch trailer",
+                    icon = WpIcons.Trailer,
+                    contentDescription = "Watch trailer",
                     tint = Wp.Label,
-                    onClick = { trailerOpen = !showTrailer },
+                    onClick = onOpenTrailer,
                     size = WpMetrics.MinTouch,
                     glyph = 20.dp,
                 )
+            }
+            DetailToggle(
+                selected = isWatched,
+                label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                onClick = { model.toggleWatched(titleWatchedKey, detail) },
+            ) {
+                WatchedIcon(isWatched)
             }
             DetailToggle(
                 selected = inLibrary,
@@ -152,36 +180,27 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
             }
         }
     }
-    if (showTrailer) {
-        // Keep the WebView outside the lazy list's clipped, scrolling layer.
-        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
-            TrailerPlayer(
-                videoIds = trailers,
-                title = detail.name,
-                modifier = Modifier.fillMaxWidth().height(minOf(maxWidth * 9f / 16f, maxHeight * 0.7f)),
-            )
-        }
-        DetailControls(onBack = model::closeDetail, actions = bannerActions)
-    }
-    val listState = key(detail.id, showTrailer) { rememberLazyListState() }
+    // The trailer is a flyout of its own, so this list keeps its scroll while it is open.
+    val listState = key(detail.id) { rememberLazyListState() }
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = listState) {
-        if (!showTrailer) {
-            item(key = "banner") {
-                DetailBanner(detail, onBack = model::closeDetail, actions = bannerActions)
-            }
+        item(key = "banner") {
+            DetailBanner(detail, onBack = model::closeDetail, actions = bannerActions)
         }
         item(key = "hero") {
             DetailPlaybackActions(
                 detail = detail,
-                showTitle = showTrailer,
                 seasons = seasons,
                 isGuest = isGuest,
+                canContinue = continueEntry != null,
                 selectedEpisode = selectedEpisode,
                 selectedSeason = state.selectedSeason,
                 onSelectSeason = model::selectSeason,
             ) {
-                trailerOpen = false
-                if (isGuest) model.requestMovie(detail) else model.showSources()
+                when {
+                    isGuest -> model.requestMovie(detail)
+                    continueEntry != null -> model.resumeContinue(continueEntry)
+                    else -> model.showSources()
+                }
             }
         }
         if (state.detailError != null) {
@@ -230,8 +249,6 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
         item(key = "details") {
             DetailMetadata(
                 detail = detail,
-                watched = isWatched,
-                onWatched = { model.toggleWatched(watchedKey, detail) },
                 onImdb = { model.openImdb(detail.id) },
             )
         }
@@ -259,10 +276,7 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
                         episode = episode,
                         watched = progressKey(detail.id, episode) in state.watched,
                         selected = selectedEpisode?.id == episode.id,
-                        onPlay = {
-                            trailerOpen = false
-                            model.selectEpisode(episode)
-                        },
+                        onPlay = { model.selectEpisode(episode) },
                         onLongPress = { episodeMenu = episode },
                     )
                 }
@@ -404,13 +418,14 @@ private fun detailRowShape(index: Int, count: Int): Shape = when {
 }
 
 @Composable
-private fun DetailMetadata(detail: MediaItem, watched: Boolean, onWatched: () -> Unit, onImdb: () -> Unit) {
+private fun DetailMetadata(detail: MediaItem, onImdb: () -> Unit) {
     val hasImdb = detail.id.startsWith("tt")
     val facts = buildList {
         detail.runtime?.takeIf { it.isNotBlank() }?.let { add("Runtime" to it) }
         detail.releaseInfo?.takeIf { it.isNotBlank() }?.let { add("Release year" to it) }
         if (!hasImdb) detail.imdbRating?.takeIf { it.isNotBlank() }?.let { add("IMDb rating" to it) }
     }
+    if (facts.isEmpty() && !hasImdb) return
     InsetGroup(header = "Details", modifier = Modifier.padding(bottom = 18.dp)) {
         facts.forEachIndexed { index, (label, value) ->
             if (index > 0) GroupDivider()
@@ -428,10 +443,6 @@ private fun DetailMetadata(detail: MediaItem, watched: Boolean, onWatched: () ->
                 Spacer(Modifier.width(8.dp))
                 Icon(WpIcons.ArrowUpRight, contentDescription = "Open IMDb", tint = Wp.Accent, modifier = Modifier.size(14.dp))
             }
-        }
-        if (facts.isNotEmpty() || hasImdb) GroupDivider()
-        GroupRow(onClick = onWatched, modifier = Modifier.semantics { role = Role.Button }) {
-            WpText(if (watched) "Mark as unwatched" else "Mark as watched", WpType.Body, Wp.Accent)
         }
     }
 }
@@ -620,9 +631,9 @@ private fun BannerTitle(detail: MediaItem, modifier: Modifier) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun DetailPlaybackActions(
     detail: MediaItem,
-    showTitle: Boolean,
     seasons: List<Int>,
     isGuest: Boolean,
+    canContinue: Boolean,
     selectedEpisode: Episode?,
     selectedSeason: Int,
     onSelectSeason: (Int) -> Unit,
@@ -630,18 +641,16 @@ private fun DetailPlaybackActions(
 ) {
     val playLabel = when {
         isGuest -> "Ask host to play"
+        canContinue -> "Continue"
         detail.videos.isEmpty() || selectedEpisode == null -> "Play"
         else -> "Play S${selectedEpisode.season}E${selectedEpisode.episode}"
     }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 16.dp),
     ) {
-        if (showTitle) {
-            WpText(detail.name, WpType.RailTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
         if (detail.genres.isNotEmpty()) {
             FlowRow(
-                modifier = Modifier.padding(top = if (showTitle) 10.dp else 0.dp, bottom = 14.dp),
+                modifier = Modifier.padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -715,6 +724,25 @@ private fun LibraryIcon(saved: Boolean) {
                 modifier = Modifier.size(9.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun WatchedIcon(watched: Boolean) {
+    val progress by animateFloatAsState(
+        targetValue = if (watched) 1f else 0f,
+        animationSpec = tween(200),
+        label = "Watched mark",
+    )
+    Box(Modifier.size(21.dp), contentAlignment = Alignment.Center) {
+        // A bare check while unmarked, an accent badge with a canvas check once marked.
+        Box(Modifier.size(20.dp).clip(CircleShape).background(Wp.Accent.copy(alpha = progress)))
+        Icon(
+            WpIcons.Check,
+            contentDescription = null,
+            tint = lerp(Wp.Label, Wp.Canvas, progress),
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 

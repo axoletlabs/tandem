@@ -6,7 +6,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
@@ -85,40 +87,54 @@ class AddonRepository internal constructor(
         else loadRails(targets, onRail, knownTargets.zip(knownRails).toMap())
     }
 
-    /** Searches every catalog that advertises the `search` extra, and merges the results. */
-    suspend fun search(query: String): List<MediaItem> = coroutineScope {
-        val term = query.trim()
+    /** Publish matching catalogs as they finish, then return the full ranked set. */
+    suspend fun search(
+        query: String,
+        onPartial: suspend (List<MediaItem>) -> Unit = {},
+    ): List<MediaItem> = coroutineScope {
+        val term = cleanSearchInput(query)
         if (term.isEmpty()) return@coroutineScope emptyList()
 
         val entries = manifestsFor("catalog")
-        val targets = entries.flatMap { entry ->
-            entry.catalogs
-                .filter { it.supportsSearch && it.type in MEDIA_TYPES }
-                .map { catalog -> SearchTarget(entry, catalog) }
+        val targets = entries.flatMap { manifest ->
+            manifest.catalogs.mapNotNull { catalog ->
+                if (!catalog.supportsSearch || catalog.type !in MEDIA_TYPES) return@mapNotNull null
+                val extras = searchExtras(catalog, term) ?: return@mapNotNull null
+                SearchTarget(manifest, catalog, extras)
+            }
         }
         if (targets.isEmpty()) return@coroutineScope emptyList()
 
-        val outcomes = targets.map { target ->
-            async(Dispatchers.IO) { searchOne(target, term) }
-        }.awaitAll()
-
-        val merged = LinkedHashMap<String, MediaItem>()
-        var failures = 0
-        var firstError: AddonException? = null
-        for (outcome in outcomes) {
-            if (outcome.error != null) {
-                failures++
-                if (firstError == null) firstError = outcome.error
-                continue
-            }
-            for (item in outcome.items) {
-                merged.putIfAbsent(item.type + "|" + item.id, item)
+        val completed = Channel<Pair<Int, SearchOutcome>>(Channel.BUFFERED)
+        targets.forEachIndexed { index, target ->
+            launch(Dispatchers.IO) {
+                completed.send(index to searchOne(target))
             }
         }
-        if (failures == outcomes.size && firstError != null && merged.isEmpty()) {
-            throw firstError
+        val outcomes = arrayOfNulls<SearchOutcome>(targets.size)
+        val ranker = CatalogSearch(term)
+        var results = emptyList<MediaItem>()
+        repeat(targets.size) {
+            val (index, outcome) = completed.receive()
+            outcomes[index] = outcome
+            if (outcome.items.isNotEmpty()) {
+                results = withContext(Dispatchers.Default) {
+                    ranker.rankCatalogs(outcomes.filterNotNull().map { it.items })
+                }
+                if (it < targets.lastIndex) onPartial(results)
+            }
         }
-        rankSearchResults(term, merged.values.toList())
+        if (results.isEmpty()) {
+            // An empty movie catalog cannot stand in for a failed series catalog (or vice versa).
+            val failures = targets.indices.filter { outcomes[it]?.error != null }
+            val unavailable = failures.firstOrNull { index ->
+                targets.indices.none {
+                    targets[it].catalog.type == targets[index].catalog.type && outcomes[it]?.error == null
+                }
+            }
+            if (unavailable != null) throw checkNotNull(outcomes[unavailable]?.error)
+        }
+        results
     }
 
     suspend fun meta(type: String, id: String): MediaItem = withContext(Dispatchers.IO) {
@@ -422,39 +438,42 @@ class AddonRepository internal constructor(
     // Search
     // ---------------------------------------------------------------------------------------
 
-    private data class SearchTarget(val manifest: AddonManifest, val catalog: AddonCatalog)
+    private data class SearchTarget(
+        val manifest: AddonManifest,
+        val catalog: AddonCatalog,
+        val extras: Map<String, String>,
+    )
 
     private data class SearchOutcome(val items: List<MediaItem>, val error: AddonException?)
 
-    private suspend fun searchOne(target: SearchTarget, term: String): SearchOutcome {
+    private fun searchExtras(catalog: AddonCatalog, term: String): Map<String, String>? {
+        val extras = mutableMapOf("search" to term)
+        for (required in catalog.extraRequired) {
+            if (required == "search") continue
+            extras[required] = when (required) {
+                "skip" -> "0"
+                else -> catalog.extraOptions[required]?.firstOrNull() ?: return null
+            }
+        }
+        return extras
+    }
+
+    private suspend fun searchOne(target: SearchTarget): SearchOutcome {
         return try {
             val url = AddonProtocol.catalogUrl(
                 target.manifest.baseUrl,
                 target.catalog,
-                mapOf("search" to term),
+                target.extras,
             )
             val response = fetchRaw(url, CATALOG_TTL_MS, CATALOG_TIMEOUT_MS)
             SearchOutcome(
                 AddonProtocol.parseCatalog(response.body, target.catalog.type),
-                null,
+                response.error?.let { AddonException(it) },
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             SearchOutcome(emptyList(), asAddonException(e))
-        }
-    }
-
-    private fun rankSearchResults(query: String, items: List<MediaItem>): List<MediaItem> {
-        val needle = query.trim().lowercase()
-        return items.sortedBy { item ->
-            val name = item.name.lowercase()
-            when {
-                name == needle -> 0
-                name.startsWith(needle) -> 1
-                name.contains(needle) -> 2
-                else -> 3
-            }
         }
     }
 

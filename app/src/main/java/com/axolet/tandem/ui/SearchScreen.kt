@@ -1,5 +1,9 @@
 package com.axolet.tandem.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,19 +18,24 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.MediaItem
+import com.axolet.tandem.data.cleanSearchInput
 import kotlinx.coroutines.delay
 
 @Composable
@@ -57,6 +66,10 @@ fun SearchScreen(model: TandemModel, state: UiState) {
             onValueChange = model::search,
             modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
             focusRequester = focusRequester,
+            onSubmit = {
+                keyboard?.hide()
+                if (state.searchError != null) model.search(state.query)
+            },
         )
         if (state.requestingTitle) {
             WpText(
@@ -67,36 +80,77 @@ fun SearchScreen(model: TandemModel, state: UiState) {
             )
         }
 
-        when {
-            state.query.isBlank() -> SearchHint()
-            state.searching && state.searchResults.isEmpty() -> Box(
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            ResultsGrid(state.searchResults, onOpen = model::openMedia)
+            SearchFeedback(state, onRetry = { model.search(state.query) })
+        }
+    }
+}
+
+private enum class SearchFeedback { PROMPT, WAITING, LOADING, FAILED, EMPTY }
+
+@Composable
+private fun SearchFeedback(state: UiState, onRetry: () -> Unit) {
+    val waiting = state.searching && state.searchResults.isEmpty()
+    var showSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) {
+        showSpinner = false
+        if (waiting) {
+            delay(240)
+            showSpinner = true
+        }
+    }
+    val feedback = when {
+        cleanSearchInput(state.query).length < 2 -> SearchFeedback.PROMPT
+        state.searchResults.isNotEmpty() -> SearchFeedback.WAITING
+        waiting -> if (showSpinner) SearchFeedback.LOADING else SearchFeedback.WAITING
+        state.searchError != null -> SearchFeedback.FAILED
+        else -> SearchFeedback.EMPTY
+    }
+    Crossfade(feedback, animationSpec = tween(130), label = "Search feedback") { current ->
+        when (current) {
+            SearchFeedback.PROMPT -> Box(
+                Modifier.fillMaxWidth().padding(top = 64.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Find movies and series to watch.", WpType.Sub, Wp.SecondaryLabel)
+            }
+            SearchFeedback.LOADING -> Box(
                 Modifier.fillMaxWidth().padding(top = 48.dp),
                 contentAlignment = Alignment.Center,
-            ) { Spinner(size = 24.dp) }
-            state.searchError != null && state.searchResults.isEmpty() -> StateMessage(
+            ) {
+                Spinner(size = 24.dp)
+            }
+            SearchFeedback.FAILED -> StateMessage(
                 message = state.searchError ?: "Search failed.",
                 actionLabel = "Try again",
-                onAction = { model.search(state.query) },
+                onAction = onRetry,
             )
-            state.searchResults.isEmpty() && !state.searching -> StateMessage(
-                message = "No results for \"${state.query}\". Check the spelling or try a shorter phrase.",
-            )
-            else -> ResultsGrid(state.searchResults, onOpen = model::openMedia)
+            SearchFeedback.EMPTY -> StateMessage("No results. Check the spelling or try a shorter phrase.")
+            SearchFeedback.WAITING -> Unit
         }
     }
 }
 
 @Composable
-private fun SearchHint() {
-    Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        WpText("Find movies and series to watch.", WpType.Sub, Wp.SecondaryLabel)
+internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
+    val listState = rememberLazyGridState()
+    val lastResults = remember { mutableStateOf(results) }
+    SideEffect {
+        val previous = lastResults.value
+        if (previous != results) {
+            lastResults.value = results
+            // Hold the top of the grid in place while the first card moves to another row.
+            // A completely new set starts at the top even if the old query was scrolled.
+            val newSearch = previous.isEmpty() && results.isNotEmpty()
+            if (newSearch || (!listState.canScrollBackward && !listState.isScrollInProgress)) {
+                listState.requestScrollToItem(0)
+            }
+        }
     }
-}
-
-@Composable
-private fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = WpMetrics.ScreenMargin,
@@ -107,8 +161,14 @@ private fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        items(results, key = { it.id }) { item ->
-            Column {
+        items(results, key = { "${it.type}|${it.id}" }) { item ->
+            Column(
+                Modifier.animateItem(
+                    fadeInSpec = tween(150),
+                    placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                    fadeOutSpec = tween(120),
+                ),
+            ) {
                 PosterCell(item, onClick = { onOpen(item) })
                 val meta = listOfNotNull(item.releaseInfo, item.imdbRating?.let { "IMDb $it" })
                 if (meta.isNotEmpty()) {

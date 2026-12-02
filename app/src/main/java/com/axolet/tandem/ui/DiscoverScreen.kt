@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.CatalogRail
 import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.MediaItem
+import com.axolet.tandem.data.progressKey
 
 @Composable
 internal fun DiscoverScreen(
@@ -108,20 +109,33 @@ private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.c
             else -> DiscoverMenuAction("Add to library", WpIcons.Plus) { model.addToLibrary(item) }
         }
     }
+    // A poster marks its whole title: `id|movie` also stands for a series, which is the flag
+    // Stremio keeps for the show. Single episodes keep their own mark in the detail page.
+    val titleActions: (MediaItem) -> List<DiscoverMenuAction> = { item ->
+        val key = progressKey(item.id, null)
+        val watched = key in state.watched
+        listOfNotNull(
+            DiscoverMenuAction(
+                if (watched) "Mark as unwatched" else "Mark as watched",
+                if (watched) WpIcons.Xmark else WpIcons.Check
+            ) { model.toggleWatched(key, item) },
+            watchlistAction(item),
+        )
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("discover-feed"), contentPadding = rememberTabBarPadding()) {
         if (state.continueWatching.isNotEmpty()) {
             item(key = "continue-watching") {
-                ContinueRail(state.continueWatching, model, watchlistAction, menu)
+                ContinueRail(state.continueWatching, state.continueDetailsOnTap, model, titleActions, menu)
             }
         }
         if (state.library.isNotEmpty()) {
             item(key = "library") {
-                LibraryRail(state.library, model, watchlistAction, menu)
+                LibraryRail(state.library, model, titleActions, menu)
             }
         }
         state.rails.forEach { rail ->
             item(key = rail.key) {
-                RailSection(rail, model, watchlistAction, menu)
+                RailSection(rail, model, titleActions, menu)
             }
         }
         if (state.rails.isEmpty() && !state.loadingHome) {
@@ -141,8 +155,9 @@ private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.c
 @Composable
 private fun ContinueRail(
     entries: List<ContinueItem>,
+    detailsOnTap: Set<String>,
     model: TandemModel,
-    watchlistAction: (MediaItem) -> DiscoverMenuAction?,
+    titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
@@ -151,17 +166,22 @@ private fun ContinueRail(
             contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(entries, key = { it.key }) { entry ->
-                val onResume = { model.openContinue(entry) }
-                DiscoverPoster(item = entry.item, resume = entry, menu = menu, onOpen = onResume) {
-                    listOfNotNull(
-                        DiscoverMenuAction("Resume", WpIcons.Play, run = onResume),
-                        DiscoverMenuAction("View details", WpIcons.Info) { model.openContinueDetails(entry) },
-                        watchlistAction(entry.item),
-                        DiscoverMenuAction("Remove", WpIcons.Xmark, destructive = true) {
+            items(entries, key = { it.item.id }) { entry ->
+                DiscoverPoster(
+                    item = entry.item,
+                    resume = entry,
+                    menu = menu,
+                    onOpen = { model.openContinue(entry) },
+                    openLabel = if (entry.item.id in detailsOnTap) "View details" else "Resume",
+                ) {
+                    buildList {
+                        add(DiscoverMenuAction("Resume", WpIcons.Play) { model.resumeContinue(entry) })
+                        add(DiscoverMenuAction("View details", WpIcons.Info) { model.openContinueDetails(entry) })
+                        addAll(titleActions(entry.item))
+                        add(DiscoverMenuAction("Remove", WpIcons.Xmark, destructive = true) {
                             model.removeFromContinueWatching(entry.key)
-                        },
-                    )
+                        })
+                    }
                 }
             }
         }
@@ -175,6 +195,7 @@ private fun DiscoverPoster(
     onOpen: () -> Unit,
     menu: DiscoverPosterMenuState,
     resume: ContinueItem? = null,
+    openLabel: String = "View details",
     menuActions: () -> List<DiscoverMenuAction>,
 ) {
     var cardOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -195,7 +216,7 @@ private fun DiscoverPoster(
                 interactionSource = null,
                 indication = null,
                 role = Role.Button,
-                onClickLabel = if (resume == null) "View details" else "Resume",
+                onClickLabel = openLabel,
                 onLongClickLabel = "Show actions",
                 onLongClick = {
                     if (menu.active == null && !visibleBounds.isEmpty) {
@@ -255,7 +276,7 @@ internal fun DiscoverArtwork(
 private fun LibraryRail(
     items: List<MediaItem>,
     model: TandemModel,
-    watchlistAction: (MediaItem) -> DiscoverMenuAction?,
+    titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
@@ -279,7 +300,7 @@ private fun LibraryRail(
                 WpText("See all", WpType.SubMedium, Wp.Accent)
             }
         }
-        BrowsePosters(items, model, watchlistAction, menu)
+        BrowsePosters(items, model, titleActions, menu)
     }
 }
 
@@ -288,7 +309,7 @@ private fun LibraryRail(
 private fun RailSection(
     rail: CatalogRail,
     model: TandemModel,
-    watchlistAction: (MediaItem) -> DiscoverMenuAction?,
+    titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
@@ -315,7 +336,7 @@ private fun RailSection(
                 WpText("Try again", WpType.SubMedium, Wp.Accent)
             }
         } else {
-            BrowsePosters(rail.items, model, watchlistAction, menu)
+            BrowsePosters(rail.items, model, titleActions, menu)
         }
     }
 }
@@ -324,7 +345,7 @@ private fun RailSection(
 private fun BrowsePosters(
     titles: List<MediaItem>,
     model: TandemModel,
-    watchlistAction: (MediaItem) -> DiscoverMenuAction?,
+    titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
 ) {
     LazyRow(
@@ -334,10 +355,7 @@ private fun BrowsePosters(
         items(titles, key = { it.id }) { item ->
             val onOpen = { model.openMedia(item) }
             DiscoverPoster(item = item, onOpen = onOpen, menu = menu) {
-                listOfNotNull(
-                    DiscoverMenuAction("View details", WpIcons.Info, run = onOpen),
-                    watchlistAction(item),
-                )
+                listOf(DiscoverMenuAction("View details", WpIcons.Info, run = onOpen)) + titleActions(item)
             }
         }
     }

@@ -86,6 +86,7 @@ internal class StremioSync(
                 )
             }
 
+            val titleKey = progressKey(mediaId, null)
             if (record.type == "series") {
                 val ids = episodeIds[mediaId].orEmpty()
                 if (ids.isNotEmpty() && (!keepLocal || state.watched != null)) {
@@ -96,13 +97,14 @@ internal class StremioSync(
                     // A first-sign-in pull unions: an episode marked here while signed out must
                     // survive long enough for pushAll to upload it. Routine pulls let the
                     // account's bitfield win, so an unwatch on another device propagates.
-                    if (!keepLocal) watched.removeAll { key -> key.startsWith("$mediaId|") }
+                    if (!keepLocal) watched.removeAll { key -> key != titleKey && key.startsWith("$mediaId|") }
                     watched.addAll(decoded)
                 }
-            } else if (state.flaggedWatched > 0) {
-                watched.add("$mediaId|movie")
+            }
+            if (state.flaggedWatched > 0) {
+                watched.add(titleKey)
             } else if (!keepLocal) {
-                watched.remove("$mediaId|movie")
+                watched.remove(titleKey)
             }
         }
 
@@ -273,7 +275,7 @@ internal class StremioSync(
                 flaggedWatched = maxOf(1, state.flaggedWatched),
                 timesWatched = maxOf(1, state.timesWatched),
             )
-        } else if (item.type != "series") {
+        } else {
             state = state.copy(flaggedWatched = 0)
         }
         if (item.type == "series") {

@@ -19,12 +19,19 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,9 +45,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -53,6 +62,48 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
+
+/**
+ * The trailer as a flyout over the detail page: a 16:9 player in the app's sheet, so the page
+ * behind keeps its scroll position. The sheet is a modal one on purpose: its window owns Back, so
+ * a press closes the trailer instead of leaving the detail page, and the WebView's own fullscreen
+ * view can sit above it.
+ */
+@Composable
+internal fun TrailerFlyout(videoIds: List<String>, title: String, onDismiss: () -> Unit) {
+    WpSheet(onDismiss = onDismiss) { sheet ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = WpMetrics.ScreenMargin, end = 6.dp)
+                .padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                WpText("Trailer", WpType.Micro, Wp.SecondaryLabel)
+                WpText(title, WpType.SubMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButtonPlain(
+                icon = WpIcons.Xmark,
+                contentDescription = "Close trailer",
+                tint = Wp.Label,
+                onClick = { sheet.close() },
+                size = WpMetrics.MinTouch,
+                glyph = 17.dp,
+            )
+        }
+        // Square media block: a WebView is a real view and does not follow Compose's rounded clip.
+        // 16:9 unless the sheet is too short to hold it whole, then it shortens rather than clip.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            TrailerPlayer(
+                videoIds,
+                title,
+                Modifier.fillMaxWidth().height(minOf(maxWidth * 9f / 16f, maxHeight * 0.62f)),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
 
 @Composable
 internal fun TrailerPlayer(videoIds: List<String>, title: String, modifier: Modifier = Modifier) {
@@ -198,6 +249,18 @@ private fun TrailerFullscreen(video: View, title: String, onDismiss: () -> Unit)
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val backPreview = remember { Animatable(0f) }
+        DialogBackDispatcher {
+            GestureBack(
+                enabled = true,
+                onProgress = { backPreview.snapTo(it) },
+                onCancel = { backPreview.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) },
+                onCommit = {
+                    backPreview.animateTo(1f, tween(150, easing = FastOutSlowInEasing))
+                    onDismiss()
+                },
+            )
+        }
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(activity, window) {
             val previousOrientation = activity?.requestedOrientation
@@ -209,7 +272,7 @@ private fun TrailerFullscreen(video: View, title: String, onDismiss: () -> Unit)
                     }
                 }
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                window.setDimAmount(1f)
+                window.setDimAmount(0.55f)
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
                 bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 bars.hide(WindowInsetsCompat.Type.systemBars())
@@ -231,7 +294,12 @@ private fun TrailerFullscreen(video: View, title: String, onDismiss: () -> Unit)
                 }
             },
             onRelease = { it.removeAllViews() },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val progress = backPreview.value
+                scaleX = 1f - 0.12f * progress
+                scaleY = scaleX
+                alpha = 1f - 0.6f * progress
+            },
         )
     }
 }

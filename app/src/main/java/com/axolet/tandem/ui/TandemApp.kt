@@ -1,6 +1,5 @@
 package com.axolet.tandem.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -104,27 +103,32 @@ fun TandemApp(model: TandemModel) {
         }
 
         val playerFullscreen = state.playback.visible
+        var showTracks by remember(playerFullscreen) { mutableStateOf(false) }
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
-        key(state.tab) { AnimatedVisibility(
+        key(state.tab) { PredictiveVisibility(
             visible = detailVisible,
+            backEnabled = !state.sourceSheet && !state.roomSheet,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } +
                 fadeIn(tween(200)),
             exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
                 fadeOut(tween(180)),
+            onBack = model::closeDetail,
         ) {
             DetailScreen(model, state, state.detail ?: lastDetail)
         } }
 
-        AnimatedVisibility(
+        PredictiveVisibility(
             visible = playerFullscreen,
+            backEnabled = !inPip && !state.sourceSheet && !state.roomSheet && !showTracks,
             enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
                 fadeIn(tween(160)),
             exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } +
                 fadeOut(tween(180)),
+            onBack = model::minimizePlayer,
         ) {
-            PlayerScreen(model, state)
+            PlayerScreen(model, state, showTracks, onShowTracks = { showTracks = it })
         }
 
         // Screen-level sheets share the same chrome and scrim from any tab.
@@ -166,9 +170,6 @@ fun TandemApp(model: TandemModel) {
             onOpen = { model.showUpdateSheet(true) },
             modifier = Modifier.align(Alignment.TopCenter),
         )
-
-        // Sheets handle Back through their own exit transition.
-        BackHandler(enabled = detailVisible && !state.sourceSheet && !state.roomSheet) { model.closeDetail() }
 
         discoverMenu.active?.let { selection ->
             DiscoverPosterMenu(selection, onDismiss = { discoverMenu.active = null })

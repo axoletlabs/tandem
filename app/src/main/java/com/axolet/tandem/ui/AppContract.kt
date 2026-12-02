@@ -173,6 +173,8 @@ data class UiState(
     val library: List<MediaItem> = emptyList(),
     val watched: Set<String> = emptySet(),
     val continueWatching: List<ContinueItem> = emptyList(),
+    val continueEntries: Map<String, ContinueItem> = emptyMap(),
+    val continueDetailsOnTap: Set<String> = emptySet(),
     val inProgressIds: Set<String> = emptySet(),
     val storage: List<StorageBucket> = emptyList(),
     val storageTotal: Long = 0,
@@ -275,6 +277,7 @@ interface TandemModel {
     fun addToLibrary(item: MediaItem)
     fun toggleWatched(key: String, item: MediaItem? = null)
     fun openContinue(entry: ContinueItem)
+    fun resumeContinue(entry: ContinueItem)
     fun openContinueDetails(entry: ContinueItem)
     fun removeFromContinueWatching(key: String)
     fun refreshStorage()

@@ -2,8 +2,8 @@
 
 package com.axolet.tandem.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -123,6 +124,7 @@ fun WpText(
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: TextAlign? = null,
     letterSpacing: TextUnit = style.letterSpacing,
+    minLines: Int = 1,
 ) {
     Text(
         text = text,
@@ -130,6 +132,7 @@ fun WpText(
         color = color,
         style = style,
         maxLines = maxLines,
+        minLines = minLines,
         overflow = overflow,
         textAlign = textAlign,
         letterSpacing = letterSpacing,
@@ -575,6 +578,7 @@ fun PlainTextField(
     enabled: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     contentType: ContentType? = null,
+    autoCorrectEnabled: Boolean? = null,
 ) {
     BasicTextField(
         value = value,
@@ -589,7 +593,11 @@ fun PlainTextField(
         cursorBrush = SolidColor(Wp.Accent),
         singleLine = singleLine,
         visualTransformation = visualTransformation,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            autoCorrectEnabled = autoCorrectEnabled,
+        ),
         keyboardActions = keyboardActions,
         decorationBox = { inner ->
             if (placeholder != null && value.isEmpty()) {
@@ -707,6 +715,7 @@ fun SearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "Search",
     focusRequester: FocusRequester? = null,
+    onSubmit: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -725,6 +734,9 @@ fun SearchField(
             placeholder = placeholder,
             style = WpType.Body,
             imeAction = ImeAction.Search,
+            autoCorrectEnabled = false,
+            keyboardActions = onSubmit?.let { submit -> KeyboardActions(onSearch = { submit() }) }
+                ?: KeyboardActions.Default,
             modifier = Modifier
                 .weight(1f)
                 .then(
@@ -788,7 +800,7 @@ fun Poster(
     }
 }
 
-/** One poster cell with its name below, used in rails and the search grid. */
+/** Search poster with room for a title and its subtitle on separate lines. */
 @Composable
 fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifier, showName: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
@@ -811,7 +823,7 @@ fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifi
         }
         if (showName) {
             Spacer(Modifier.height(7.dp))
-            WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            WpText(item.name, WpType.Micro, Wp.Label, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -933,7 +945,7 @@ internal fun WpSheet(
      * while a film is playing.
      */
     modal: Boolean = true,
-    onInlineBack: (() -> Unit)? = null,
+    onBackToParent: (() -> Unit)? = null,
     content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -952,7 +964,7 @@ internal fun WpSheet(
             windowHeightDp = windowHeightDp,
             safeTop = safeTop,
             modifier = modifier,
-            onBack = onInlineBack,
+            onBack = onBackToParent,
             content = content,
         )
         return
@@ -961,6 +973,7 @@ internal fun WpSheet(
     val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(240.dp)
     val scope = rememberCoroutineScope()
     val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val backPreview = remember { Animatable(0f) }
     var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
     var finished by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(
@@ -987,20 +1000,34 @@ internal fun WpSheet(
     ModalBottomSheet(
         onDismissRequest = finish,
         // A second tap or drag on the panel must not interrupt a confirmed action in flight.
-        modifier = if (pendingClose != null) modifier.pointerInput(Unit) {
+        modifier = modifier.graphicsLayer {
+            val progress = backPreview.value
+            // Material places the sheet below this modifier. Use its visible bottom as the pivot.
+            if (progress > 0f && size.height > 0f) {
+                transformOrigin = TransformOrigin(0.5f, 1f + sheetState.requireOffset() / size.height)
+            }
+            scaleX = 1f - 0.06f * progress
+            scaleY = 1f - 0.04f * progress
+            translationY = size.height * 0.08f * progress
+        }.then(if (pendingClose != null) Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                 }
             }
-        } else modifier,
+        } else Modifier),
         sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible && pendingClose == null),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         shape = WpSheetShape,
         containerColor = Wp.Raised,
         contentColor = Wp.Label,
         dragHandle = { SheetHandle() },
         content = {
+            DialogBackDispatcher {
+                SheetBack(dismissible, backPreview, onBackToParent) {
+                    if (pendingClose == null && !finished) sheet.close()
+                }
+            }
             Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)) {
                 CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
             }
@@ -1025,6 +1052,7 @@ private fun InlineSheet(
         if (pendingClose == null) pendingClose = action
     }
     val hiddenFraction = remember { Animatable(1f) }
+    val backPreview = remember { Animatable(0f) }
     LaunchedEffect(pendingClose) {
         val action = pendingClose
         hiddenFraction.animateTo(
@@ -1033,10 +1061,8 @@ private fun InlineSheet(
         )
         action?.invoke()
     }
-    BackHandler(enabled = dismissible) {
-        if (pendingClose == null) {
-            if (onBack != null) onBack() else sheet.close()
-        }
+    SheetBack(dismissible, backPreview, onBack) {
+        if (pendingClose == null) sheet.close()
     }
 
     val maxHeight = minOf(
@@ -1047,7 +1073,7 @@ private fun InlineSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f - hiddenFraction.value }
+                .graphicsLayer { alpha = (1f - hiddenFraction.value) * (1f - 0.38f * backPreview.value) }
                 .background(Color(0x99000000))
                 .then(if (dismissible) Modifier.clickableNoRipple(sheet::close) else Modifier),
         )
@@ -1056,7 +1082,10 @@ private fun InlineSheet(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
-                .graphicsLayer { translationY = size.height * hiddenFraction.value }
+                .graphicsLayer {
+                    val hidden = hiddenFraction.value
+                    translationY = size.height * (hidden + (1f - hidden) * 0.24f * backPreview.value)
+                }
                 .clip(WpSheetShape)
                 .background(Wp.Raised)
                 // Swallow taps on the panel so the video behind it never toggles controls.
@@ -1070,6 +1099,31 @@ private fun InlineSheet(
             CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
         }
     }
+}
+
+@Composable
+private fun SheetBack(
+    enabled: Boolean,
+    preview: Animatable<Float, AnimationVector1D>,
+    onBackToParent: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val reset: suspend () -> Unit = {
+        preview.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+    }
+    GestureBack(
+        enabled = enabled,
+        onProgress = { preview.snapTo(it) },
+        onCancel = reset,
+        onCommit = {
+            if (onBackToParent == null) {
+                onDismiss()
+            } else {
+                onBackToParent()
+                reset()
+            }
+        },
+    )
 }
 
 /** Row used inside a group as a radio choice: label + subline + blue check. */

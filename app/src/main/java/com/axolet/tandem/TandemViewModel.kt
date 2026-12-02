@@ -27,6 +27,7 @@ import com.axolet.tandem.data.normalizeAddonUrl
 import com.axolet.tandem.data.AddonProtocol
 import com.axolet.tandem.data.AccountStore
 import com.axolet.tandem.data.CatalogRail
+import com.axolet.tandem.data.CatalogSearch
 import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.ContinueWatchingSnapshot
 import com.axolet.tandem.data.Episode
@@ -45,6 +46,7 @@ import com.axolet.tandem.data.StremioAccountClient
 import com.axolet.tandem.data.StremioApiException
 import com.axolet.tandem.data.StremioSync
 import com.axolet.tandem.data.SubtitleOption
+import com.axolet.tandem.data.cleanSearchInput
 import com.axolet.tandem.data.progressKey
 import com.axolet.tandem.engine.EngineException
 import com.axolet.tandem.engine.EngineMedia
@@ -164,6 +166,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var lastProgressPushAt = 0L
     private val rememberLock = Mutex()
     private val continueWatchingLock = Mutex()
+    private var continuePlaybackTitle: String? = null
     private val libraryMembershipLock = Mutex()
 
     /** Addon configuration happens in a browser; the manifest is re-read on the way back. */
@@ -300,6 +303,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     library = loaded.library,
                     watched = loaded.watched,
                     continueWatching = loaded.continueWatching.rail,
+                    continueEntries = loaded.continueWatching.entriesByTitle,
                     inProgressIds = loaded.continueWatching.inProgressIds,
                     settingsLoaded = true,
                 )
@@ -596,43 +600,60 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun search(query: String) {
-        searchJob?.cancel()
-        val term = query.trim()
-        // What is already on the phone answers instantly; the network only adds to it.
-        val local = if (term.length >= 2) localSearch(term) else emptyList()
-        mutableState.update {
-            it.copy(
-                query = query,
-                searching = term.length >= 2,
-                searchError = null,
-                searchResults = when {
-                    term.isBlank() -> emptyList()
-                    local.isNotEmpty() -> local
-                    else -> it.searchResults
-                },
-            )
+        val previous = state.value
+        val term = cleanSearchInput(query)
+        if (previous.query != query && cleanSearchInput(previous.query) == term) {
+            mutableState.update { it.copy(query = query) }
+            return
         }
-        if (term.length < 2) return
+        searchJob?.cancel()
+        val retry = previous.query == query
+        val ranker = term.takeIf { it.length >= 2 }?.let(::CatalogSearch)
+        // Keep still-matching visible results in place as the user extends a query.
+        val visibleMatches = when {
+            ranker == null -> emptyList()
+            retry -> previous.searchResults
+            else -> previous.searchResults.filter(ranker::matches)
+        }
+        mutableState.update { it.copy(
+            query = query,
+            searching = ranker != null,
+            searchError = null,
+            searchResults = visibleMatches,
+        ) }
+        if (ranker == null) return
         searchJob = viewModelScope.launch {
-            delay(300)
+            val local = withContext(Dispatchers.Default) {
+                val known = previous.searchResults.asSequence() + previous.rails.asSequence().flatMap { it.items } +
+                    previous.library.asSequence() + previous.continueWatching.asSequence().map { it.item }
+                val matches = ranker.rank(known.distinctBy { it.type to it.id }.filter(ranker::matches).toList())
+                (visibleMatches + matches.take(60)).distinctBy { it.type to it.id }
+            }
+            if (visibleMatches.isEmpty() && local.isNotEmpty() && !retry) {
+                mutableState.update { it.copy(searchResults = local) }
+            }
+            if (!retry) delay(225)
+            var partial: List<MediaItem> = emptyList()
+            var publishPartial: Job? = null
             try {
                 val repo = withContext(Dispatchers.IO) { repository }
-                val results = repo.search(term)
+                val remote = repo.search(term) { items ->
+                    partial = items
+                    if (publishPartial?.isActive != true) {
+                        publishPartial = launch {
+                            // Catalogs that finish close together should produce one placement pass.
+                            delay(100)
+                            val results = (local + partial).distinctBy { it.type to it.id }
+                            mutableState.update { it.copy(searchResults = results) }
+                        }
+                    }
+                }
+                val results = (remote + local).distinctBy { it.type to it.id }
                 mutableState.update { it.copy(searching = false, searchResults = results) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(searching = false, searchError = friendlyError(e, "Search could not load.")) } }
+            finally { publishPartial?.cancel() }
         }
-    }
-
-    private fun localSearch(term: String): List<MediaItem> {
-        val needle = term.lowercase()
-        val known = state.value
-        return (known.rails.flatMap { it.items } + known.library + known.continueWatching.map { it.item })
-            .asSequence()
-            .filter { it.name.lowercase().contains(needle) }
-            .distinctBy { it.type + it.id }
-            .take(30)
-            .toList()
     }
 
     /**
@@ -661,9 +682,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    override fun openMedia(item: MediaItem) = openMedia(item, preferredEpisode = null)
+    override fun openMedia(item: MediaItem) = openMedia(item, state.value.continueEntries[item.id]?.episode)
 
-    override fun openContinueDetails(entry: ContinueItem) = openMedia(entry.item, entry.episode)
+    override fun openContinueDetails(entry: ContinueItem) {
+        val saved = state.value.continueEntries[entry.item.id] ?: return
+        openMedia(saved.item, saved.episode)
+    }
 
     private fun openMedia(item: MediaItem, preferredEpisode: Episode?) {
         // A guest in "request a title" mode is picking something for the host, not browsing.
@@ -676,7 +700,19 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
         detailJob?.cancel()
         sourcesJob?.cancel()
-        mutableState.update { it.copy(detail = item, loadingDetail = true, detailError = null, selectedEpisode = null, sourceSheet = false, sources = emptyList(), sourceEntries = emptyList(), sourceError = null) }
+        mutableState.update {
+            it.copy(
+                detail = item,
+                loadingDetail = true,
+                detailError = null,
+                selectedSeason = preferredEpisode?.season ?: 1,
+                selectedEpisode = preferredEpisode,
+                sourceSheet = false,
+                sources = emptyList(),
+                sourceEntries = emptyList(),
+                sourceError = null,
+            )
+        }
         detailJob = viewModelScope.launch {
             val meta = try {
                 val repo = withContext(Dispatchers.IO) { repository }
@@ -687,7 +723,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) }
                 return@launch
             }
-            val selected = preferredEpisode?.let { episode -> meta.videos.firstOrNull { it.id == episode.id } }
+            val selected = preferredEpisode?.let { episode ->
+                meta.videos.firstOrNull { it.id == episode.id || (it.season == episode.season && it.episode == episode.episode) }
+                    ?: episode
+            }
                 ?: meta.videos.firstOrNull { it.season > 0 }
             mutableState.update {
                 it.copy(
@@ -1166,6 +1205,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun closePlayer() {
         playbackJob?.cancel()
         subtitleJob?.cancel()
+        recordContinueClosure()
         saveProgressIfNeeded(force = true)
         player.stop()
         if (room.session.value.role == RoomRole.HOST) room.leave()
@@ -1204,6 +1244,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun minimizePlayer() {
         playbackJob?.cancel()
         subtitleJob?.cancel()
+        recordContinueClosure()
         saveProgressIfNeeded(force = true)
         player.stop()
         playerStartedAt = 0L
@@ -1736,12 +1777,23 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun toggleWatched(key: String, item: MediaItem?) {
-        val watched = libraryStore.toggleWatched(key)
-        mutableState.update { it.copy(watched = watched) }
-        val account = activeAccount() ?: return
-        val target = item ?: libraryStore.knownItem(key.substringBefore('|')) ?: return
-        libraryStore.remember(target)
-        pushToAccount { stremioSync.pushItem(account, target) }
+        val account = activeAccount()
+        viewModelScope.launch {
+            settingsLoaded.await()
+            val target = continueWatchingLock.withLock {
+                val (watched, target) = withContext(Dispatchers.IO) {
+                    val watched = libraryStore.toggleWatched(key)
+                    val target = if (account == null) null else item ?: libraryStore.knownItem(key.substringBefore('|'))
+                    if (target != null) rememberLock.withLock { libraryStore.remember(target) }
+                    watched to target
+                }
+                mutableState.update { it.copy(watched = watched) }
+                target
+            }
+            if (account != null && target != null && activeAccount() == account) {
+                pushToAccount { stremioSync.pushItem(account, target) }
+            }
+        }
     }
 
     override fun openLibrary() {
@@ -2220,16 +2272,41 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             change()
             libraryStore.continueWatching()
         }
-        mutableState.update { update(it).copy(continueWatching = progress.rail, inProgressIds = progress.inProgressIds) }
+        mutableState.update {
+            update(it).copy(
+                continueWatching = progress.rail,
+                continueEntries = progress.entriesByTitle,
+                inProgressIds = progress.inProgressIds,
+            )
+        }
     }
 
-    /**
-     * Continue watching opens the exact spot: the item is bookmarked from its saved progress,
-     * the first usable source is resolved, and the player starts at the stored position.
-     */
     override fun openContinue(entry: ContinueItem) {
-        val item = entry.item
-        val episode = entry.episode
+        if (entry.item.id in state.value.continueDetailsOnTap) {
+            openContinueDetails(entry)
+        } else {
+            resumeContinue(entry)
+        }
+    }
+
+    private fun recordContinueClosure() {
+        val title = continuePlaybackTitle ?: return
+        continuePlaybackTitle = null
+        mutableState.update { it.copy(continueDetailsOnTap = it.continueDetailsOnTap + title) }
+    }
+
+    override fun resumeContinue(entry: ContinueItem) {
+        val saved = state.value.continueEntries[entry.item.id] ?: return
+        val detail = state.value.detail?.takeIf { it.id == saved.item.id }
+        val item = detail ?: saved.item
+        if (isGuest()) {
+            requestMovie(item)
+            return
+        }
+        val episode = saved.episode?.let { remembered ->
+            item.videos.firstOrNull { it.id == remembered.id } ?: remembered
+        }
+        continuePlaybackTitle = item.id
         currentItem = item
         rememberItem(item)
         currentSource = null
@@ -2240,12 +2317,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         guestSourceKey = null
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
+        tapStartedAt = SystemClock.elapsedRealtime()
+        mutableProgress.value = PlayerProgress()
         val title = if (episode != null) "${item.name} · S${episode.season} E${episode.episode}" else item.name
         val (hasPrevious, hasNext) = episodeBounds(item, episode)
         mutableState.update {
             it.copy(
-                tab = AppTab.DISCOVER,
-                detail = null,
                 sourceSheet = false,
                 selectedSeason = episode?.season ?: 1,
                 selectedEpisode = episode,
@@ -2277,15 +2354,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 val media = resolveSource(
                     source,
                     state.value.settings.engineMode,
-                    startOffsetMs = entry.positionMs,
-                    durationMs = entry.durationMs,
+                    startOffsetMs = saved.positionMs,
+                    durationMs = saved.durationMs,
                 )
                 currentMedia = media
                 rememberSource(memoryKey, source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
                     withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
                 activeSubtitle = null
-                startPlayer(media.url, title, item.poster, entry.positionMs, true)
+                startPlayer(media.url, title, item.poster, saved.positionMs, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -2344,8 +2421,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val key = progressKey(item.id, episode)
         val account = activeAccount()
         viewModelScope.launch {
-            val watched = withContext(Dispatchers.IO) { libraryStore.markWatched(key) }
-            updateContinueWatching(change = { libraryStore.removeProgress(key) }) {
+            var watched = emptySet<String>()
+            updateContinueWatching(change = {
+                watched = libraryStore.markWatched(key)
+                libraryStore.finishProgress(key)
+            }) {
                 it.copy(watched = watched)
             }
             if (account != null) {

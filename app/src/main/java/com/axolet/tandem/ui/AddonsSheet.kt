@@ -67,7 +67,12 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     // dismiss the wrong one, so the per-addon detail and the community list replace the list
     // in place, with the back chevron returning to it.
     val detail = actionsFor?.let { target -> state.addons.firstOrNull { it.transportUrl == target } }
-    WpSheet(onDismiss = onDismiss) { sheet ->
+    val backToAddons: (() -> Unit)? = when {
+        detail != null -> ({ actionsFor = null })
+        state.addonHubVisible -> ({ model.showAddonHub(false) })
+        else -> null
+    }
+    WpSheet(onDismiss = onDismiss, onBackToParent = backToAddons) { sheet ->
         if (detail != null) {
             AddonDetailBody(
                 addon = detail,
