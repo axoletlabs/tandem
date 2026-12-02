@@ -63,8 +63,7 @@ object PosterImageLoader {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDirectory.toOkioPath())
-                    // LRU, hard cap: artwork can never grow into the multi-gigabyte range.
-                    .maxSizeBytes(250L * 1024 * 1024)
+                    .maxSizeBytes(64L * 1024 * 1024)
                     .build()
             }
             // Coil skips this transition for decoded memory-cache hits.

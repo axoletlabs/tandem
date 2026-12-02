@@ -14,7 +14,7 @@ class AddonProtocolTest {
             "movie",
         ).single()
         assertEquals("tt33764258", item.id)
-        assertEquals("https://images.metahub.space/poster/medium/tt33764258/img", item.poster)
+        assertEquals("https://images.metahub.space/poster/small/tt33764258/img", item.poster)
     }
 
     @Test
@@ -148,8 +148,8 @@ class AddonProtocolTest {
         val matrix = items.first()
         assertEquals("tt0133093", matrix.id)
         assertEquals("movie", matrix.type)
-        assertEquals("https://images.example/poster/medium/abc.jpg", matrix.poster)
-        assertEquals("https://images.example/background/medium/def.jpg", matrix.background)
+        assertEquals("https://images.example/poster/small/abc.jpg", matrix.poster)
+        assertEquals("https://images.example/background/small/def.jpg", matrix.background)
         assertEquals("8.7", matrix.imdbRating)
         assertEquals(listOf("Action", "Sci-Fi"), matrix.genres)
         assertEquals("series", items[1].type)
@@ -179,7 +179,7 @@ class AddonProtocolTest {
             "series",
         )!!
 
-        assertEquals("https://images.example/poster/large/bb.jpg", item.poster)
+        assertEquals("https://images.example/poster/medium/bb.jpg", item.poster)
         assertEquals(listOf("Bryan Cranston", "Aaron Paul"), item.cast)
         assertEquals(listOf("Vince Gilligan"), item.director)
         assertEquals(3, item.videos.size)
@@ -258,22 +258,5 @@ class AddonProtocolTest {
         assertEquals("A & B", movie.name)
         assertEquals("\"Hello\" 🎬", movie.description)
         assertEquals(listOf("Judith O'Dea", "François"), movie.cast)
-    }
-
-    @Test
-    fun resizeHelpersOnlyTouchKnownCinemetaPaths() {
-        assertEquals(
-            "https://x/poster/medium/a.jpg",
-            AddonProtocol.posterVariant("https://x/poster/small/a.jpg", "medium"),
-        )
-        assertEquals(
-            "https://x/poster/large/a.jpg",
-            AddonProtocol.posterVariant("https://x/poster/medium/a.jpg", "large"),
-        )
-        assertEquals(
-            "https://cdn.example/a.jpg",
-            AddonProtocol.posterVariant("https://cdn.example/a.jpg", "large"),
-        )
-        assertNull(AddonProtocol.posterVariant("", "large"))
     }
 }

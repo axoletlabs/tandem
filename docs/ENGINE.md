@@ -94,31 +94,44 @@ Range: bytes=start-end
 * Connections are capped at 32; the server closes each connection after one response.
 
 `prepare()` returns a loopback URL for stable local playback when Wi-Fi changes. The room layer
-advertises the host's LAN proxy on 11473 to guests. `stop`/`close` remove the torrent. `stop()` keeps downloaded data;
-`close()` removes only this engine instance's private cache folder, so a newer engine created
-during a mode switch cannot have its cache deleted by an older instance.
+advertises the host's LAN proxy on 11473 to guests. `stop`/`close` remove the torrent and delete the
+download folder of the session that was active, so playback never leaves a film behind. The only
+thing kept for reuse is the torrent descriptor (`meta/<hash>.torrent`, oldest first, 32 entries or
+12 MiB), which lets a replay skip peer discovery for metadata. A start-up sweep clears abandoned
+session folders and descriptor overflow.
 
 ### Piece verification and seeking
 
 Each 256 KiB response chunk:
 
 1. maps its byte range to torrent pieces;
-2. marks the window plus eight pieces of read-ahead as `TOP_PRIORITY` and calls
-   `setSequentialRange(windowStart)`;
-3. polls `havePiece` until every piece covering the chunk is verified;
+2. marks an 8 MiB read-ahead window as `TOP_PRIORITY` and drops pieces outside every reader's
+   window to `IGNORE`, so the whole torrent is never downloaded behind the player;
+3. watches `havePiece` until every piece covering the chunk is verified, polling every 20 ms;
 4. only then opens the file and reads the bytes.
 
-A changed read position (a seek) clears priority outside the new window and raises the new one.
-A stall without verified-piece progress for 120 seconds fails the request with an explicit
-message instead of hanging forever. A cancelled `stop()`/`close()` unblocks in-flight reads.
+A changed read position (a seek) raises the new window and sets a 2-second piece deadline on its
+first pieces, which makes libtorrent ask another peer instead of waiting on a slow one. The first
+4 MiB of the file and the last 2 MiB stay wanted: the head holds the container, the tail holds a
+non-faststart MP4's `moov` atom. Guests reading over the LAN add their own windows. A stall
+without verified-piece progress for 25 seconds fails the request with an explicit message instead
+of hanging forever. A cancelled `stop()`/`close()` unblocks in-flight reads.
+
+Metadata arrives through the `METADATA_RECEIVED` alert on a latch, not a poll: the wait wakes the
+moment the descriptor exists, and the descriptor is cached for replay. A preload warms only
+metadata and peers; files stay at `IGNORE` until a play selects one, and a matching preload is
+adopted instead of re-added.
 
 ## Stremio engine
 
 * `probe()` checks `GET /settings` and requires a recognisable settings body. It then confirms
   the server with `/stats.json` or `/network-info`.
+* `probe()` caches success for 10 seconds, so a play does not re-detect the server a probe just
+  found.
 * `prepare()` posts to `/{infoHash}/create` with `announce`, and, when known, `fileMustInclude`
-  plus `guessFileIdx`. It polls `/{infoHash}/stats.json` for the real file list, resolves the
-  file index with `FileSelection`, and returns `/{infoHash}/{fileIndex}`.
+  plus `guessFileIdx`, while polling `/{infoHash}/stats.json` in parallel. Whichever reports a
+  usable file list first wins, so a slow create response cannot hold up a torrent that is
+  already receiving metadata.
 * Stats monitoring uses `/{infoHash}/{fileIndex}/stats.json` (the form that carries stream
   progress) and accepts the field aliases used by Stremio's `EngineStats`.
 * `stop()` calls `/{infoHash}/remove`; `close()` does the same on a short-lived daemon thread so
@@ -128,14 +141,17 @@ message instead of hanging forever. A cancelled `stop()`/`close()` unblocks in-f
 
 `AddonRepository` is manifest-driven and capability-scoped:
 
-* Home/search load only catalog-capable built-ins (Cinemeta); opening Home never downloads
-  Torrentio's manifest.
+* Home paints from the installed descriptor plus cached catalogues immediately, and refreshes
+  the manifest alongside the first catalog requests instead of before them. Opening Home never
+  downloads Torrentio's manifest.
 * Streams load only stream-capable built-ins (Torrentio); metadata loads only meta-capable ones.
 * The fetched manifest is authoritative. The embedded manifest is an offline/first-run fallback.
 * The "New" rails pass `genre=<newest year available in the live manifest, not in the future>`;
   a manifest that omits options falls back to the current calendar year.
-* Responses are memory + disk cached, parallel in-flight calls for one URL are de-duplicated,
-  and stale disk data is returned with a visible "Showing saved results" explanation.
+* Responses are memory + disk cached with their fetch time, parallel in-flight calls for one
+  URL share one network call, and stale disk data is returned with a visible "Showing saved
+  results" explanation. Caches are bounded: 16 MiB of addon JSON, 64 MiB of artwork, 16 MiB of
+  HTTP responses.
 * There is no invented catalog data.
 
 ## Limitations and open issues
@@ -149,12 +165,12 @@ message instead of hanging forever. A cancelled `stop()`/`close()` unblocks in-f
   behaviour, but Android 15 emulator networking (DHT/UDP, NAT) is not representative of a phone
   on Wi-Fi.
 * **Sparse early playback** depends on peer availability at the requested offset. A seek to an
-  unseeded region can wait until the 120-second stall timeout.
+  unseeded region can wait until the 25-second stall timeout.
 * **Stremio stats shape drift.** Parsing accepts the documented aliases and ignores unknown
   fields, but a future server version that renames `streamProgress`/`files` would need an
   update. There is currently no version handshake beyond `/settings`.
-* **No persisted resume data.** A killed process rechecks existing torrent data on the next
-  start instead of restoring libtorrent resume data. `stop()` intentionally keeps data, so a
-  recheck is fast for the selected file.
+* **No persisted resume data.** Video data is deleted when playback stops, so a replay downloads
+  the pieces it needs again. Only the torrent descriptor survives, which restores the file list
+  without peer discovery.
 * **Tracker quality.** The built-in tracker list is a fallback, not a maintained service; DHT
   is the primary discovery mechanism for magnet-only frames.

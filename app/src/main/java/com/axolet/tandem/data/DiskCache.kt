@@ -74,15 +74,14 @@ internal class DiskCache(
      * catalog page, meta response and search stayed on disk forever.
      *
      * The scan lists and sums the whole directory, so it must not run on every write: a cold
-     * home open writes about eight bodies. Once every 32 writes is often enough, and it can
-     * overshoot the cap by at most 32 small files.
+     * home open writes about eight bodies. Trim once per batch.
      */
     private fun maybePrune() {
         if (writes.incrementAndGet() % PRUNE_EVERY != 0) return
-        prune()
+        trim()
     }
 
-    private fun prune() {
+    fun trim() {
         val files = root.listFiles()?.filter { it.isFile && it.extension == "cache" } ?: return
         if (files.size <= MAX_FILES && files.sumOf { it.length() } <= MAX_BYTES) return
         val ordered = files.sortedBy { it.lastModified() }
@@ -124,7 +123,7 @@ internal class DiskCache(
     private companion object {
         const val HEADER_PREFIX = "v1:"
         const val MAX_FILES = 300
-        const val MAX_BYTES = 24L * 1024 * 1024
-        const val PRUNE_EVERY = 32
+        const val MAX_BYTES = 16L * 1024 * 1024
+        const val PRUNE_EVERY = 8
     }
 }

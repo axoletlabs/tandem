@@ -27,7 +27,7 @@ data class EngineStatus(
 
 interface TorrentEngine : AutoCloseable {
     val status: StateFlow<EngineStatus>
-    suspend fun probe(): Boolean
+    suspend fun probe(force: Boolean = false): Boolean
     suspend fun prepare(request: EngineRequest): EngineMedia
     suspend fun stop()
 

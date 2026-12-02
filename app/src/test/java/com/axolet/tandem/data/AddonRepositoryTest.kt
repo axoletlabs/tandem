@@ -1,6 +1,10 @@
 package com.axolet.tandem.data
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,10 +73,7 @@ class AddonRepositoryTest {
     private fun catalogType(url: String): String =
         if (url.contains("/catalog/series/")) "series" else "movie"
 
-    /**
-     * The app always keeps the manifest it fetched at install time, which is the offline copy the
-     * repository falls back to. These fixtures make that same contract explicit here.
-     */
+    /** The app keeps the installed descriptors locally so it can resolve resource URLs. */
     private fun storedDefaultSet(): List<InstalledAddon> = listOf(
         InstalledAddon(
             transportUrl = "https://v3-cinemeta.strem.io",
@@ -124,6 +125,65 @@ class AddonRepositoryTest {
     }
 
     @Test
+    fun coldHomePublishesKnownCatalogsWhileTheManifestRefreshIsPending() = runBlocking {
+        val allowManifest = CompletableDeferred<Unit>()
+        val firstRail = CompletableDeferred<CatalogRail>()
+        val transport = FakeHttpTransport { call ->
+            when {
+                call.url.endsWith("/manifest.json") -> {
+                    allowManifest.await()
+                    jsonResponse(cinemetaManifest)
+                }
+                call.url.contains("/catalog/") -> jsonResponse(catalogResponse(catalogType(call.url)))
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val repository = AddonRepository(temp.root, transport, clock = { start }, installed = ::storedDefaultSet)
+
+        withTimeout(5_000) {
+            val home = async {
+                repository.home { _, rail -> firstRail.complete(rail) }
+            }
+            assertEquals(1, firstRail.await().items.size)
+            assertFalse(home.isCompleted)
+            allowManifest.complete(Unit)
+            assertEquals(6, home.await().size)
+            assertEquals(6, transport.callsTo("/catalog/").size)
+        }
+    }
+
+    @Test
+    fun coldHomeUsesThePreviouslyRefreshedCatalogParameters() = runBlocking {
+        val now = java.time.Instant.parse("2027-01-01T00:00:00Z").toEpochMilli()
+        val updated = cinemetaManifest.replace(
+            "\"2026\", \"2025\"",
+            "\"2027\", \"2026\", \"2025\"",
+        )
+        val online = FakeHttpTransport { call ->
+            when {
+                call.url.endsWith("/manifest.json") -> jsonResponse(updated)
+                call.url.contains("genre=2027") -> jsonResponse(
+                    catalogResponse(catalogType(call.url)).replace("\"2026\"", "\"2027\""),
+                )
+                call.url.contains("/catalog/") -> jsonResponse(catalogResponse(catalogType(call.url)))
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val installed = ::storedDefaultSet
+        AddonRepository(temp.root, online, clock = { now }, installed = installed).home()
+
+        val offline = FakeHttpTransport { throw IOException("offline") }
+        val reloaded = AddonRepository(temp.root, offline, clock = { now }, installed = installed)
+        val shownYears = mutableListOf<String?>()
+        reloaded.home { _, rail ->
+            if (rail.key.startsWith("new-")) shownYears += rail.items.single().releaseInfo
+        }
+
+        assertEquals(listOf("2027", "2027"), shownYears)
+        assertTrue(offline.urls().isEmpty())
+    }
+
+    @Test
     fun streamsLoadOnlyTheStreamAddon() {
         val transport = FakeHttpTransport { call ->
             when {
@@ -164,12 +224,9 @@ class AddonRepositoryTest {
     }
 
     @Test
-    fun metaLoadsOnlyTheMetaAddon() {
+    fun metaUsesTheInstalledDescriptorWithoutRefreshingTheManifest() {
         val transport = FakeHttpTransport { call ->
             when {
-                call.url.startsWith("https://v3-cinemeta.strem.io/manifest.json") ->
-                    jsonResponse(cinemetaManifest)
-
                 call.url.endsWith("/meta/movie/tt0133093.json") -> jsonResponse(
                     """
                     {"meta":{"id":"tt0133093","type":"movie","name":"The Matrix",
@@ -180,13 +237,13 @@ class AddonRepositoryTest {
                 else -> throw IOException("unexpected request ${call.url}")
             }
         }
-        val repository = AddonRepository(temp.root, transport, clock = { start })
+        val repository = AddonRepository(temp.root, transport, clock = { start }, installed = ::storedDefaultSet)
 
         val item = kotlinx.coroutines.runBlocking { repository.meta("movie", "tt0133093") }
 
         assertEquals("The Matrix", item.name)
         assertEquals("136 min", item.runtime)
-        assertFalse(transport.urls().any { it.contains("torrentio") })
+        assertEquals(listOf("https://v3-cinemeta.strem.io/meta/movie/tt0133093.json"), transport.urls())
     }
 
     @Test
@@ -241,7 +298,7 @@ class AddonRepositoryTest {
         val first = AddonRepository(cacheRoot, online, clock = { start })
         assertEquals(6, kotlinx.coroutines.runBlocking { first.home() }.size)
 
-        var now = start + 11 * 60 * 1000L // Catalog TTL expired, manifest still fresh.
+        val now = start + 11 * 60 * 1000L // Catalog TTL expired, manifest still fresh.
         val offline = FakeHttpTransport { throw IOException("offline") }
         val second = AddonRepository(cacheRoot, offline, clock = { now }, installed = ::storedDefaultSet)
 
@@ -467,15 +524,15 @@ class AddonRepositoryTest {
             clock = { start + 30 * 60 * 1000L },
             installed = ::storedDefaultSet,
         )
-        // The fetch callbacks land on IO threads, so collect into a synchronized list.
-        val painted = java.util.Collections.synchronizedList(mutableListOf<CatalogRail>())
+        val painted = mutableListOf<CatalogRail>()
         val rails = kotlinx.coroutines.runBlocking {
             repository.home { _, rail -> painted += rail }
         }
 
         assertEquals(6, rails.size)
-        assertTrue("saved rails must paint first", painted.size >= 6)
-        assertTrue(painted.take(6).all { it.items.size == 1 && it.error == null })
+        assertEquals(12, painted.size)
+        val firstByKey = painted.groupBy { it.key }.values.map { it.first() }
+        assertTrue(firstByKey.all { it.items.size == 1 && it.error == null })
         assertTrue(rails.all { it.items.size == 1 && it.error?.contains("Showing saved results") == true })
     }
 

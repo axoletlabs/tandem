@@ -209,7 +209,7 @@ internal object AddonProtocol {
         val out = ArrayList<MediaItem>(metas.size)
         for (element in metas) {
             val raw = element as? JsonObject ?: continue
-            val item = toMediaItem(raw, fallbackType, largePoster = false) ?: continue
+            val item = toMediaItem(raw, fallbackType, includeEpisodes = false) ?: continue
             if (seen.add(item.type + "|" + item.id)) out.add(item)
         }
         return out
@@ -222,7 +222,7 @@ internal object AddonProtocol {
             throw AddonException("The addon sent an unreadable response.")
         } ?: throw AddonException("The addon sent an unreadable response.")
         val meta = root["meta"]?.jsonObjectOrNull() ?: root
-        return toMediaItem(meta, fallbackType, largePoster = true)
+        return toMediaItem(meta, fallbackType, includeEpisodes = true)
     }
 
     fun parseStreams(body: String): List<StreamOption> {
@@ -302,7 +302,7 @@ internal object AddonProtocol {
     private fun toMediaItem(
         raw: JsonObject,
         fallbackType: String,
-        largePoster: Boolean,
+        includeEpisodes: Boolean,
     ): MediaItem? {
         val id = raw.string("id") ?: raw.string("imdb_id") ?: return null
         val name = raw.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -312,17 +312,15 @@ internal object AddonProtocol {
             "series" -> "series"
             else -> if (fallbackType == "series") "series" else "movie"
         }
-        val poster = posterVariant(raw.string("poster"), if (largePoster) "large" else "medium")
-        val background = backgroundVariant(raw.string("background"))
         val genres = raw.stringList("genres")
             .ifEmpty { raw.stringList("genre") }
-        val videos = if (largePoster) parseEpisodes(id, raw.array("videos")) else emptyList()
+        val videos = if (includeEpisodes) parseEpisodes(id, raw.array("videos")) else emptyList()
         return MediaItem(
             id = id,
             name = displayText(name),
             type = type,
-            poster = poster,
-            background = background,
+            poster = raw.string("poster")?.takeIf { it.isNotBlank() },
+            background = raw.string("background")?.takeIf { it.isNotBlank() },
             description = raw.text("description")?.let(::displayText),
             releaseInfo = raw.text("releaseInfo") ?: raw.text("year"),
             imdbRating = raw.text("imdbRating"),
@@ -386,23 +384,6 @@ internal object AddonProtocol {
         }
         out.sortWith(compareBy<Episode>({ it.season }, { it.episode }))
         return out
-    }
-
-    /** Catalogs use medium posters; the detail sheet uses the largest available. */
-    internal fun posterVariant(url: String?, variant: String): String? {
-        if (url.isNullOrBlank()) return null
-        return when (variant) {
-            "medium" -> url.replace("/poster/small/", "/poster/medium/")
-            "large" -> url
-                .replace("/poster/small/", "/poster/large/")
-                .replace("/poster/medium/", "/poster/large/")
-            else -> url
-        }
-    }
-
-    internal fun backgroundVariant(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        return url.replace("/background/small/", "/background/medium/")
     }
 
     private fun parseObject(body: String, kind: String): JsonObject {

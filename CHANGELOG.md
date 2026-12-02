@@ -1,3 +1,11 @@
+Tandem 0.1.25
+
+- Discover paints from the catalogues already on the phone and refreshes addon manifests alongside them, so the first row no longer waits for the network.
+- The built-in player wakes the moment metadata lands, reads further ahead around seeks, and deletes its temporary video when playback stops.
+- Stremio sources start as soon as the torrent or its stats answer, and a known-good engine is not re-checked on every play.
+- Playback engine is one choice with a live status row and a single Check action, instead of a test row that looked like a server setting.
+- Storage shows free space and what each cache holds; Clear unused files leaves playback and downloads alone.
+
 Tandem 0.1.24
 
 - The source picker opens immediately: release details are parsed once in the background while the title screen loads.

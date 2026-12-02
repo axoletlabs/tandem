@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -172,68 +176,7 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
         }
 
         item {
-            // The radio sublines already say what each server choice does, so the group carries
-            // no footer of its own. Only a failed test keeps its footer: the row's trailing
-            // "Working" needs no explanation, but "No answer" does.
-            InsetGroup(
-                header = "Server",
-                footer = if (state.engineAvailable == false) state.engineTestMessage else null,
-            ) {
-                RadioRow(
-                    title = "This phone's Stremio app",
-                    subline = "Borrows Stremio's downloader. Fastest start; needs Stremio installed.",
-                    selected = settings.enginePreset == EnginePreset.STREMIO_APP,
-                    onClick = { model.selectEnginePreset(EnginePreset.STREMIO_APP) },
-                )
-                GroupDivider()
-                RadioRow(
-                    title = "Built-in engine",
-                    subline = "Tandem downloads the torrent itself. No Stremio needed.",
-                    selected = settings.enginePreset == EnginePreset.BUILT_IN,
-                    onClick = { model.selectEnginePreset(EnginePreset.BUILT_IN) },
-                )
-                GroupDivider()
-                RadioRow(
-                    title = "Custom URL",
-                    subline = "A Stremio server running elsewhere on your network.",
-                    selected = settings.enginePreset == EnginePreset.CUSTOM,
-                    onClick = { model.selectEnginePreset(EnginePreset.CUSTOM) },
-                )
-                if (settings.enginePreset == EnginePreset.CUSTOM) {
-                    GroupDivider()
-                    GroupRow(onClick = null, modifier = Modifier.heightIn64()) {
-                        WpText("Address", WpType.Body, Wp.Label)
-                        Spacer(Modifier.width(16.dp))
-                        CommitTextField(
-                            value = settings.stremioUrl,
-                            onCommit = { model.updateSettings(settings.copy(stremioUrl = it.trim())) },
-                            modifier = Modifier.weight(1f),
-                            placeholder = "http://192.168.1.10:11470",
-                            style = WpType.Sub,
-                            keyboardType = KeyboardType.Uri,
-                            alignment = TextAlign.End,
-                            ellipsize = true,
-                        )
-                    }
-                }
-                GroupDivider()
-                GroupRow(onClick = model::probeEngine) {
-                    WpText("Test", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                    EngineAvailabilityLabel(state)
-                }
-                if (settings.enginePreset == EnginePreset.STREMIO_APP) {
-                    GroupDivider()
-                    GroupRow(onClick = model::openStremio) {
-                        WpText("Open Stremio", WpType.Body, Wp.Label, Modifier.weight(1f))
-                        Icon(
-                            WpIcons.ArrowUpRight,
-                            contentDescription = null,
-                            tint = Wp.SecondaryLabel,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            PlaybackEngineSettings(model, state)
             Spacer(Modifier.height(18.dp))
         }
 
@@ -273,11 +216,10 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
         }
 
         item {
-            // The sheet is the breakdown. This row is only the total.
             InsetGroup(header = "Storage") {
                 GroupRow(onClick = { storageOpen = true }) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                        WpText("Storage used", WpType.Body, Wp.Label)
+                        WpText("Tandem cache", WpType.Body, Wp.Label)
                         val total = state.storageTotal
                         WpText(
                             if (state.storage.isEmpty()) "Measuring…" else StorageAudit.format(total),
@@ -407,9 +349,9 @@ private fun updateStatus(update: UpdateState): String = when (update.phase) {
     UpdatePhase.ERROR -> "Tap to try again."
 }
 
-/** Every cache the app owns. Sizes share one column. Clear keeps its own slot. */
 @Composable
 private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
+    LaunchedEffect(state.update.phase, state.playback.visible) { model.refreshStorage() }
     WpSheet(onDismiss = onDismiss) { sheet ->
         SheetTitleRow("Storage", onDismiss = sheet::close)
         val buckets = state.storage
@@ -421,24 +363,48 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
                 Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
             )
         } else {
-            Row(
+            Column(
                 Modifier
                     .padding(horizontal = WpMetrics.GroupTextInset)
                     .padding(top = 4.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 WpText(
-                    StorageAudit.format(state.storageTotal),
+                    "${StorageAudit.format(state.storageTotal)} in temporary files",
                     WpType.Title.copy(fontFeatureSettings = "tnum"),
                     Wp.Label,
                 )
-                Spacer(Modifier.width(8.dp))
-                WpText("used", WpType.Sub, Wp.SecondaryLabel)
+                WpText(
+                    "${StorageAudit.format(state.storageFree)} free on this phone",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 3.dp),
+                )
             }
-            InsetGroup(footer = "Clearing does not stop playback.") {
+            InsetGroup(footer = "Stremio manages its own cache.") {
                 buckets.forEachIndexed { index, bucket ->
                     if (index > 0) GroupDivider()
-                    StorageBucketRow(bucket, onClear = { model.clearStorage(bucket.id) })
+                    StorageBucketRow(
+                        bucket,
+                        canClear = !state.storageClearing && bucket.clearableBytes > 0,
+                        onClear = { model.clearStorage(bucket.id) },
+                    )
+                }
+            }
+            val clearable = buckets.sumOf { it.clearableBytes }
+            if (clearable > 0 || state.storageClearing) {
+                Spacer(Modifier.height(12.dp))
+                InsetGroup {
+                    GroupRow(
+                        onClick = if (state.storageClearing) null else ({ model.clearStorage(StorageAudit.ALL) }),
+                    ) {
+                        WpText(
+                            if (state.storageClearing) "Clearing…" else "Clear unused files",
+                            WpType.Body,
+                            if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
+                            Modifier.weight(1f),
+                        )
+                        WpText(StorageAudit.format(clearable), WpType.Sub, Wp.SecondaryLabel)
+                    }
                 }
             }
         }
@@ -451,7 +417,7 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
  * The slot stays when there is nothing to clear, so a 0 B row cannot shift the figures.
  */
 @Composable
-private fun StorageBucketRow(bucket: StorageBucket, onClear: () -> Unit) {
+private fun StorageBucketRow(bucket: StorageBucket, canClear: Boolean, onClear: () -> Unit) {
     GroupRow(onClick = null) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             WpText(bucket.label, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -482,11 +448,13 @@ private fun StorageBucketRow(bucket: StorageBucket, onClear: () -> Unit) {
                 .width(52.dp)
                 .heightIn(min = WpMetrics.MinTouch)
                 .then(
-                    if (bucket.bytes > 0L) Modifier.clickableNoRipple(onClear) else Modifier,
+                    if (canClear) {
+                        Modifier.clickableNoRipple(onClear).semantics { contentDescription = "Clear ${bucket.label}" }
+                    } else Modifier,
                 ),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            if (bucket.bytes > 0L) {
+            if (canClear) {
                 WpText("Clear", WpType.SubMedium, Wp.Accent)
             }
         }
@@ -525,16 +493,98 @@ private fun ArtworkRow() {
 }
 
 @Composable
-private fun EngineAvailabilityLabel(state: UiState) {
-    when {
-        state.engineChecking -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Spinner(size = 16.dp)
-            Spacer(Modifier.width(8.dp))
-            WpText("Checking…", WpType.Sub, Wp.SecondaryLabel)
+private fun PlaybackEngineSettings(model: TandemModel, state: UiState) {
+    val settings = state.settings
+    val preset = settings.enginePreset
+    val custom = preset == EnginePreset.CUSTOM
+    val needsAddress = custom && settings.stremioUrl.isBlank()
+    var address by remember(settings.stremioUrl, preset) { mutableStateOf(settings.stremioUrl) }
+    val editing = custom && address.trim() != settings.stremioUrl
+    val focus = LocalFocusManager.current
+    val applyAddress: () -> Unit = {
+        focus.clearFocus()
+        model.updateSettings(settings.copy(stremioUrl = address.trim()))
+    }
+
+    InsetGroup(header = "Playback engine") {
+        RadioRow("Stremio on this phone", "Uses the Stremio app.", preset == EnginePreset.STREMIO_APP) {
+            model.selectEnginePreset(EnginePreset.STREMIO_APP)
         }
-        state.engineAvailable == true -> WpText("Working", WpType.Sub, Wp.Accent)
-        state.engineAvailable == false -> WpText("No answer", WpType.Sub, Wp.Red)
-        else -> WpText("Not tested", WpType.Sub, Wp.SecondaryLabel)
+        GroupDivider()
+        RadioRow("Built-in engine", "Streams directly in Tandem.", preset == EnginePreset.BUILT_IN) {
+            model.selectEnginePreset(EnginePreset.BUILT_IN)
+        }
+        GroupDivider()
+        RadioRow("Custom server", "Connects to a Stremio server by address.", custom) {
+            model.selectEnginePreset(EnginePreset.CUSTOM)
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    InsetGroup(footer = if (!editing && !state.engineChecking) state.engineTestMessage else null) {
+        if (custom) {
+            GroupRow {
+                Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+                    WpText("Server address", WpType.Micro, Wp.SecondaryLabel)
+                    PlainTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            .semantics { contentDescription = "Server address" },
+                        placeholder = "http://192.168.1.10:11470",
+                        keyboardType = KeyboardType.Uri,
+                        keyboardActions = KeyboardActions(onDone = { if (editing) applyAddress() }),
+                        style = WpType.Sub,
+                    )
+                }
+            }
+            GroupDivider()
+        }
+        val status = when {
+            editing -> "Unsaved address"
+            needsAddress -> "Enter a server address"
+            state.engineChecking -> "Checking…"
+            state.engineAvailable == true -> "Engine ready"
+            state.engineAvailable == false -> "Unavailable"
+            else -> "Not checked"
+        }
+        GroupRow(
+            onClick = when {
+                editing -> applyAddress
+                needsAddress || state.engineChecking || !state.settingsLoaded -> null
+                else -> model::probeEngine
+            },
+        ) {
+            if (state.engineChecking && !editing) {
+                Spinner(size = 14.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            WpText(
+                status,
+                WpType.SubMedium,
+                when {
+                    editing -> Wp.SecondaryLabel
+                    state.engineAvailable == true -> Wp.Label
+                    state.engineAvailable == false -> Wp.Red
+                    else -> Wp.SecondaryLabel
+                },
+                Modifier.weight(1f),
+            )
+            if (editing || (!state.engineChecking && !needsAddress)) {
+                Spacer(Modifier.width(10.dp))
+                WpText(
+                    if (editing) "Save & check" else "Check",
+                    WpType.SubMedium,
+                    Wp.Accent,
+                )
+            }
+        }
+        if (preset == EnginePreset.STREMIO_APP && state.engineAvailable != true) {
+            GroupDivider()
+            GroupRow(onClick = model::openStremio) {
+                WpText("Open Stremio", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 

@@ -1,10 +1,9 @@
 package com.axolet.tandem.data
 
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -57,25 +56,11 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
             (contentType ?: "application/json").toMediaType(),
         )
         builder.method(method.uppercase(), requestBody)
-        val response = try {
-            withTimeout(timeoutMs) { await(builder.build()) }
-        } catch (e: TimeoutCancellationException) {
-            throw HttpTransportException("The request timed out. Check your connection.", e)
+        val result = try {
+            withTimeoutOrNull(timeoutMs) { await(builder.build()) }
         } catch (e: IOException) {
             throw HttpTransportException(friendlyNetworkMessage(e), e)
-        }
-        val result = try {
-            response.use {
-                HttpResult(
-                    code = it.code,
-                    body = it.body?.string().orEmpty(),
-                    contentType = it.header("Content-Type"),
-                    finalUrl = it.request.url.toString(),
-                )
-            }
-        } catch (e: IOException) {
-            throw HttpTransportException("The connection dropped. Check your connection and try again.", e)
-        }
+        } ?: throw HttpTransportException("The request timed out. Check your connection.")
         if (result.code !in 200..299) throw HttpStatusException(result.code, result.body)
         result
     }
@@ -99,7 +84,7 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
         else "The connection dropped. Check your connection and try again."
     }
 
-    private suspend fun await(request: Request): Response =
+    private suspend fun await(request: Request): HttpResult =
         suspendCancellableCoroutine { continuation ->
             val call: Call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -109,11 +94,21 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (continuation.isActive) {
-                        continuation.resume(response) { _, value, _ -> value.close() }
-                    } else {
-                        response.close()
+                    val result = try {
+                        response.use {
+                            if (!continuation.isActive) return
+                            HttpResult(
+                                code = it.code,
+                                body = it.body?.string().orEmpty(),
+                                contentType = it.header("Content-Type"),
+                                finalUrl = it.request.url.toString(),
+                            )
+                        }
+                    } catch (e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                        return
                     }
+                    continuation.resume(result)
                 }
             })
         }

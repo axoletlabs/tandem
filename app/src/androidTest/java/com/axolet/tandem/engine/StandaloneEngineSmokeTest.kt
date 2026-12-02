@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -50,7 +51,8 @@ class StandaloneEngineSmokeTest {
         val hash = magnet?.let(::infoHashOf) ?: filmHash
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val engine = StandaloneEngine(context)
+        val cache = Files.createTempDirectory(context.cacheDir.toPath(), "torrent-smoke-").toFile()
+        val engine = StandaloneEngine(cache, port = 0)
         try {
             assertTrue(
                 "Engine probe failed: ${engine.status.value.message}",
@@ -90,9 +92,14 @@ class StandaloneEngineSmokeTest {
             assertEquals((seekEnd - seekStart + 1).toInt(), second.bytes)
 
             assertEquals(EnginePhase.READY, engine.status.value.phase)
+            val storage = TorrentStorage(cache)
+            assertTrue(storage.usage().active > 0L)
+            engine.stop()
+            assertEquals(0L, storage.usage().active)
         } finally {
             engine.stop()
             engine.close()
+            cache.deleteRecursively()
         }
     }
 

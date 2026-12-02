@@ -36,9 +36,11 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     val online: StateFlow<Boolean> = _online.asStateFlow()
 
     /** One HTTP cache, so Settings can size and clear exactly what OkHttp keeps. */
-    val httpCache: Cache by lazy { Cache(File(cacheDir, "http"), 32L * 1024 * 1024) }
+    val httpCache: Cache by lazy { Cache(File(cacheDir, "http"), 16L * 1024 * 1024) }
 
-    val storageAudit: StorageAudit by lazy { StorageAudit(this, httpCache) }
+    val storageAudit: StorageAudit by lazy {
+        StorageAudit(this, httpCache) { imageLoader.diskCache?.clear() }
+    }
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -151,16 +153,10 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
                 })
             }
         }
-        // A crash or a force-stop can leave a torrent folder behind. No engine is running yet,
-        // so every instance folder at startup is stale and safe to delete. It runs behind the
-        // first frame: deleting a big folder competes with the feed for disk.
+        // Reclaim abandoned playback and old cache files after the first frame.
         Thread({
             Thread.sleep(1_500)
-            runCatching {
-                File(cacheDir, "standalone").listFiles()
-                    ?.filter { it.isDirectory && it.name.startsWith("instance-") }
-                    ?.forEach { it.deleteRecursively() }
-            }
+            runCatching { storageAudit.maintain() }
         }, "tandem-cache-sweep").apply { isDaemon = true }.start()
     }
 

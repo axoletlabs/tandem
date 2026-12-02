@@ -15,24 +15,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.ErrorCode
 import org.libtorrent4j.Priority
+import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.StorageMode
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.FilePrioAlert
 import org.libtorrent4j.alerts.MetadataReceivedAlert
-import org.libtorrent4j.alerts.SaveResumeDataAlert
+import org.libtorrent4j.swig.error_code
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -58,21 +63,14 @@ class StandaloneEngine internal constructor(
         port = HttpRangeServer.DEFAULT_PORT,
     )
 
-    private val cacheRoot: File = cacheRoot
-
-    /**
-     * Pieces live under one stable folder per info hash, not under a random per-instance folder:
-     * that is what lets a later app run (or a rejoin) reuse what was already downloaded. The
-     * folders are bounded by [pruneCache] and cleared from Settings.
-     */
-    private val dataRoot: File = File(cacheRoot, "data")
-    private val metaRoot: File = File(cacheRoot, "meta")
-    private val resumeRoot: File = File(cacheRoot, "resume")
+    private val storage = TorrentStorage(cacheRoot)
+    private var sessionDirectory: File? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val changeLock = Mutex()
+    private val serverLock = Any()
     private val generation = AtomicInteger(0)
     private val activeRef = AtomicReference<ActiveStream?>(null)
-    private val preloadRef = AtomicReference<Preload?>(null)
+    private val preloadRef = AtomicReference<Download?>(null)
 
     /** Wake-up latches so metadata arrival is an event, not a poll. */
     private val metadataSignals = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -92,7 +90,7 @@ class StandaloneEngine internal constructor(
     @Volatile
     private var closed = false
 
-    override suspend fun probe(): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun probe(force: Boolean): Boolean = withContext(Dispatchers.IO) {
         if (closed) return@withContext false
         try {
             ensureSession()
@@ -120,7 +118,6 @@ class StandaloneEngine internal constructor(
                     val token = generation.incrementAndGet()
                     if (closed) throw EngineException("The built-in engine has been closed.")
 
-                    ensureSession()
                     ensureServer()
 
                     val existing = activeRef.get()
@@ -132,43 +129,15 @@ class StandaloneEngine internal constructor(
                             requestedName = request.fileName,
                         ) ?: existing.fileIndex
                         if (index == existing.fileIndex) return@withLock media(existing)
-
-                        val replacement = buildStream(
-                            hash = hash,
-                            index = index,
-                            handle = existing.handle,
-                            info = existing.info,
-                            dir = existing.dir,
-                        )
-                        applyFilePriorities(replacement)
-                        activeRef.set(replacement)
-                        existing.close()
-                        prioritizeAt(replacement, request)
-                        prioritizeTail(replacement)
-                        mutableStatus.value = EngineStatus(
-                            phase = EnginePhase.READY,
-                            message = replacement.name,
-                            progress = progressOf(replacement),
-                        )
-                        startMonitor()
-                        return@withLock media(replacement)
                     }
 
-                    // A different torrent: stop serving the previous one before switching. A
-                    // preload for another hash is dropped at the same time; a preload for this
-                    // hash is exactly the warm handle this prepare wants to reuse.
+                    // Switch files as well as torrents, so previous episodes in a season pack
+                    // do not build up on disk. A matching metadata preload is still reusable.
                     monitor?.cancel()
                     monitor = null
                     activeRef.getAndSet(null)?.let { old ->
                         old.close()
-                        requestMetadataSave(old.handle)
-                        // Let the alert write the resume file before the handle goes away.
-                        delay(RESUME_SAVE_GRACE_MS)
                         removeTorrent(old.handle)
-                    }
-                    preloadRef.get()?.takeIf { it.hash != hash }?.let { stale ->
-                        preloadRef.compareAndSet(stale, null)
-                        removeTorrent(stale.handle)
                     }
 
                     mutableStatus.value = EngineStatus(
@@ -177,34 +146,23 @@ class StandaloneEngine internal constructor(
                     )
 
                     val session = ensureSession()
-                    pruneCache(keep = hash)
-                    val dir = File(dataRoot, hash).apply { mkdirs() }
-                    val cached = cachedInfo(hash)
-                    val magnet = MagnetBuilder.build(
-                        hash,
-                        Trackers.withDefaults(request.trackers),
-                    )
-
-                    var pending: TorrentHandle? = null
+                    val warm = preloadRef.getAndSet(null)
+                    var pending = warm?.takeIf { it.hash == hash }
                     var committed = false
                     try {
-                        if (cached != null) {
-                            // A .torrent from a previous session: no DHT round for metadata. The
-                            // resume file, when libtorrent wrote one, also skips the hash check.
-                            val resume = File(resumeRoot, "$hash.fastresume").takeIf { it.isFile }
-                            if (resume == null || !addWithResume(session, cached, dir, resume)) {
-                                session.download(cached, dir, null, null, null, torrentFlags())
-                            }
-                        } else {
-                            session.download(magnet, dir, torrentFlags())
+                        if (warm != null && pending == null) removeTorrent(warm.handle)
+                        if (!storage.hasSpace()) {
+                            storage.maintain()
+                            if (!storage.hasSpace()) throw EngineException(LOW_STORAGE_MESSAGE)
                         }
-                        val handle = awaitHandle(session, hash, token)
-                        pending = handle
+                        val cached = cachedInfo(hash)
+                        val download = pending ?: addTorrent(session, hash, request.trackers, cached).also {
+                            pending = it
+                        }
+                        val handle = download.handle
                         runCatching { handle.resume() }
 
-                        val info = if (cached != null && cached.isValid) {
-                            cached
-                        } else {
+                        val info = cached ?: readInfo(handle) ?: run {
                             mutableStatus.value = EngineStatus(
                                 phase = EnginePhase.METADATA,
                                 message = "Looking for peers…",
@@ -222,12 +180,10 @@ class StandaloneEngine internal constructor(
                         )
 
                         ensureCurrent(token)
-                        val active = buildStream(hash, index, handle, info, dir)
-                        applyFilePriorities(active)
+                        val active = buildStream(hash, index, handle, info, download.directory)
                         activeRef.set(active)
+                        applyFilePriorities(active)
                         prioritizeAt(active, request)
-                        prioritizeTail(active)
-                        requestMetadataSave(handle)
                         committed = true
 
                         mutableStatus.value = EngineStatus(
@@ -249,7 +205,10 @@ class StandaloneEngine internal constructor(
                         throw EngineException(message, e)
                     } finally {
                         if (!committed) {
-                            pending?.let { removeTorrent(it) }
+                            pending?.let { download ->
+                                if (activeRef.get()?.handle === download.handle) activeRef.getAndSet(null)?.close()
+                                removeTorrent(download.handle)
+                            }
                         }
                     }
                 }
@@ -264,41 +223,19 @@ class StandaloneEngine internal constructor(
 
     /**
      * Warm only the metadata and peer discovery for a hash the user is likely to pick. Files stay
-     * at IGNORE, so this costs a few hundred KB of DHT chatter, not video data. The handle is
-     * reused by the next [prepare] through `SessionManager.download`'s find-by-hash short circuit.
+     * at IGNORE until [prepare] selects a file, and the next play can reuse the handle.
      */
     override suspend fun preload(infoHash: String, trackers: List<String>) =
         withContext(Dispatchers.IO) {
             if (closed) return@withContext
             val hash = normalizeHash(infoHash) ?: return@withContext
-            val active = activeRef.get()
-            if (active?.hash == hash || preloadRef.get()?.hash == hash) return@withContext
-            // Never disturb a stream that is already running.
-            if (active != null) return@withContext
-
             try {
-                val session = ensureSession()
-                val dir = File(dataRoot, hash).apply { mkdirs() }
-                session.download(
-                    MagnetBuilder.build(hash, Trackers.withDefaults(trackers)),
-                    dir,
-                    torrentFlags(),
-                )
-                val sha = runCatching { Sha1Hash.parseHex(hash) }.getOrNull() ?: return@withContext
-                val handle = session.find(sha) ?: return@withContext
-                val warm = Preload(hash, handle)
-                preloadRef.set(warm)
-
-                // Metadata only. Wait for the alert, then mark every file IGNORE so a warm-up
-                // never downloads a byte of video; the handle stays for the real prepare.
-                val signal = metadataSignals.getOrPut(hash) { CompletableDeferred() }
-                if (readInfo(handle) == null) withTimeoutOrNull(METADATA_TIMEOUT_MS) { signal.await() }
-                val info = readInfo(handle) ?: return@withContext
-                if (preloadRef.get() === warm && activeRef.get()?.hash != hash) {
-                    runCatching {
-                        handle.prioritizeFiles(Priority.array(Priority.IGNORE, info.numFiles()))
-                        handle.pause()
-                    }
+                changeLock.withLock {
+                    if (closed || activeRef.get() != null || preloadRef.get()?.hash == hash) return@withLock
+                    if (!storage.hasSpace()) return@withLock
+                    preloadRef.getAndSet(null)?.let { removeTorrent(it.handle) }
+                    val warm = addTorrent(ensureSession(), hash, trackers, cachedInfo(hash))
+                    preloadRef.set(warm)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -310,54 +247,51 @@ class StandaloneEngine internal constructor(
         }
 
     override fun cancelPreload() {
-        val stale = preloadRef.getAndSet(null) ?: return
-        if (activeRef.get()?.handle === stale.handle) return
-        removeTorrent(stale.handle)
+        val stale = preloadRef.get() ?: return
+        scope.launch {
+            changeLock.withLock {
+                if (preloadRef.compareAndSet(stale, null)) removeTorrent(stale.handle)
+            }
+        }
     }
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
         generation.incrementAndGet()
-        monitor?.cancel()
-        monitor = null
-        val active = activeRef.getAndSet(null)
-        if (active != null) {
-            active.close()
-            requestMetadataSave(active.handle)
-            // Give the save_resume_data alert a moment to reach the listener before the handle
-            // goes away; without it the next add re-checks every piece on disk.
-            delay(RESUME_SAVE_GRACE_MS)
-            removeTorrent(active.handle)
+        changeLock.withLock {
+            monitor?.cancel()
+            monitor = null
+            activeRef.getAndSet(null)?.close()
+            preloadRef.set(null)
+            stopSession()
+            mutableStatus.value = EngineStatus(phase = EnginePhase.IDLE)
         }
-        preloadRef.getAndSet(null)?.let { removeTorrent(it.handle) }
-        mutableStatus.value = EngineStatus(phase = EnginePhase.IDLE)
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        val serving = synchronized(serverLock) {
+            if (closed) return
+            closed = true
+            server.also { server = null }
+        }
         generation.incrementAndGet()
         monitor?.cancel()
         monitor = null
         val active = activeRef.getAndSet(null)
         active?.close()
         preloadRef.set(null)
-        server?.stop()
-        server = null
+        serving?.stop()
         scope.cancel()
-        val session = manager
-        manager = null
         mutableStatus.value = EngineStatus(phase = EnginePhase.IDLE)
 
         Thread({
-            if (active != null && session != null) {
-                runCatching { active.handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
-                // The listener writes the resume file; the folder itself stays so the next
-                // session can reuse the pieces instead of downloading them again.
-                Thread.sleep(RESUME_SAVE_GRACE_MS)
-                runCatching { session.remove(active.handle) }
+            runBlocking {
+                changeLock.withLock {
+                    activeRef.getAndSet(null)?.close()
+                    preloadRef.set(null)
+                    stopSession()
+                }
             }
-            runCatching { session?.stop() }
-        }, "wp-standalone-close").apply { isDaemon = true }.start()
+        }, "tandem-standalone-close").apply { isDaemon = true }.start()
     }
 
     // -------------------------------------------------------------------------------------------
@@ -423,12 +357,13 @@ class StandaloneEngine internal constructor(
         var position = start
         var remaining = length
         var file: RandomAccessFile? = null
+        val reader = Any()
         val buffer = ByteArray(CHUNK_BYTES)
         try {
             while (remaining > 0) {
                 checkActive(active)
                 val chunk = minOf(remaining, CHUNK_BYTES.toLong()).toInt()
-                prioritizeWindow(active, position, position + chunk - 1)
+                prioritizeWindow(active, position, position + chunk - 1, reader)
                 awaitRange(active, position, position + chunk)
 
                 if (file == null) file = openWithRetry(active.path)
@@ -447,6 +382,9 @@ class StandaloneEngine internal constructor(
             }
         } finally {
             runCatching { file?.close() }
+            synchronized(active.priorityLock) {
+                if (active.readerWindows.remove(reader) != null && !active.closed) updateWantedPieces(active)
+            }
         }
     }
 
@@ -460,6 +398,7 @@ class StandaloneEngine internal constructor(
 
         while (true) {
             checkActive(active)
+            if (active.pausedForStorage) throw IOException(LOW_STORAGE_MESSAGE)
             var verified = 0
             var missing = false
             for (piece in first..last) {
@@ -497,44 +436,58 @@ class StandaloneEngine internal constructor(
         }
     }
 
-    private fun prioritizeWindow(active: ActiveStream, start: Long, endInclusive: Long) {
+    private fun prioritizeWindow(active: ActiveStream, start: Long, endInclusive: Long, reader: Any? = null) {
         if (active.closed) return
         val windowStart = active.pieceAt(start)
         val windowEnd = minOf(
             active.lastPiece,
             active.pieceAt(endInclusive.coerceAtLeast(start)) + readAheadPieces(active),
         )
+        val window = windowStart..windowEnd
         synchronized(active.priorityLock) {
             if (active.closed) return
-            val previous = active.prioritized
-            if (previous == (windowStart..windowEnd) && active.sequentialStart == windowStart) {
-                return
-            }
-            if (previous != null) {
-                for (piece in previous) {
-                    if (piece < windowStart || piece > windowEnd) {
-                        runCatching { active.handle.piecePriority(piece, Priority.DEFAULT) }
-                    }
-                }
-            }
-            for (piece in windowStart..windowEnd) {
-                runCatching { active.handle.piecePriority(piece, Priority.TOP_PRIORITY) }
-            }
+            if (reader != null && active.readerWindows.put(reader, window) == window) return
+            val previous = active.latestWindow
+            active.latestWindow = window
+            updateWantedPieces(active)
             // A jump is a seek (or the first window): a deadline makes libtorrent ask another
             // peer instead of waiting on a slow one for the pieces the player is about to read.
-            val jumped = previous == null || windowStart - previous.first > readAheadPieces(active)
+            val jumped = previous == null || windowStart !in previous
             if (jumped) {
                 val deadlineEnd = minOf(windowEnd, windowStart + SEEK_DEADLINE_PIECES - 1)
                 for (piece in windowStart..deadlineEnd) {
                     runCatching { active.handle.setPieceDeadline(piece, SEEK_DEADLINE_MS) }
                 }
             }
-            if (active.sequentialStart != windowStart) {
-                runCatching { active.handle.setSequentialRange(windowStart) }
-                active.sequentialStart = windowStart
-            }
-            active.prioritized = windowStart..windowEnd
         }
+    }
+
+    /** Keep container headers and each reader's window wanted, including guests on the LAN. */
+    private fun updateWantedPieces(active: ActiveStream, reset: Boolean = false) {
+        val wanted = buildSet {
+            addAll(active.firstPiece..active.pieceAt(initialWindow(active)))
+            if (active.fileSize > TAIL_BYTES) {
+                addAll(active.pieceAt(active.fileSize - TAIL_BYTES)..active.lastPiece)
+            }
+            active.latestWindow?.let { addAll(it) }
+            active.readerWindows.values.forEach { addAll(it) }
+        }
+        if (reset || active.wantedPieces.isEmpty()) {
+            val priorities = Priority.array(Priority.IGNORE, active.info.numPieces())
+            for (piece in wanted) priorities[piece] = Priority.TOP_PRIORITY
+            runCatching { active.handle.prioritizePieces(priorities) }
+        } else {
+            for (piece in active.wantedPieces) {
+                if (piece !in wanted) runCatching {
+                    active.handle.resetPieceDeadline(piece)
+                    active.handle.piecePriority(piece, Priority.IGNORE)
+                }
+            }
+            for (piece in wanted) {
+                if (piece !in active.wantedPieces) runCatching { active.handle.piecePriority(piece, Priority.TOP_PRIORITY) }
+            }
+        }
+        active.wantedPieces = wanted
     }
 
     /** Read ahead by roughly a fixed byte window, not a fixed piece count. */
@@ -560,15 +513,6 @@ class StandaloneEngine internal constructor(
         }
     }
 
-    private fun prioritizeTail(active: ActiveStream) {
-        if (active.fileSize <= TAIL_BYTES) return
-        val first = active.pieceAt(active.fileSize - TAIL_BYTES)
-        for (piece in first..active.lastPiece) {
-            runCatching { active.handle.piecePriority(piece, Priority.TOP_PRIORITY) }
-        }
-        // Do not touch sequentialStart: the head must stay first in the picker.
-    }
-
     // -------------------------------------------------------------------------------------------
     // Torrent lifecycle
     // -------------------------------------------------------------------------------------------
@@ -579,6 +523,22 @@ class StandaloneEngine internal constructor(
             while (isActive && !closed) {
                 val active = activeRef.get() ?: break
                 try {
+                    if (!storage.hasSpace()) {
+                        if (!active.pausedForStorage) {
+                            active.handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                            active.handle.pause()
+                            active.pausedForStorage = true
+                            fail(LOW_STORAGE_MESSAGE)
+                        }
+                        delay(1_000)
+                        continue
+                    }
+                    if (active.pausedForStorage) {
+                        active.handle.setFlags(TorrentFlags.AUTO_MANAGED)
+                        active.handle.resume()
+                        active.pausedForStorage = false
+                        mutableStatus.value = EngineStatus(phase = EnginePhase.READY, message = active.name)
+                    }
                     val torrentStatus = active.handle.status()
                     val progress = active.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
                         .getOrNull(active.fileIndex)
@@ -604,25 +564,6 @@ class StandaloneEngine internal constructor(
                 delay(1_000)
             }
         }
-    }
-
-    private suspend fun awaitHandle(
-        session: SessionManager,
-        hash: String,
-        token: Int,
-    ): TorrentHandle {
-        val sha = try {
-            Sha1Hash.parseHex(hash)
-        } catch (e: Exception) {
-            throw EngineException("That source has an invalid info hash.", e)
-        }
-        val deadline = System.currentTimeMillis() + HANDLE_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            ensureCurrent(token)
-            session.find(sha)?.let { return it }
-            delay(15)
-        }
-        throw EngineException("The torrent couldn't be added.")
     }
 
     private fun readInfo(handle: TorrentHandle): TorrentInfo? = try {
@@ -712,7 +653,6 @@ class StandaloneEngine internal constructor(
             fileIndex = index,
             handle = handle,
             info = info,
-            dir = dir,
             path = canonical,
             name = files.fileName(index),
             fileSize = size,
@@ -748,21 +688,9 @@ class StandaloneEngine internal constructor(
     private fun initialWindow(active: ActiveStream): Long =
         minOf(active.fileSize - 1, INITIAL_WINDOW_BYTES)
 
-    private fun progressOf(active: ActiveStream): Float = try {
-        val done = active.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
-            .getOrNull(active.fileIndex)
-            ?: 0L
-        if (active.fileSize > 0) {
-            (done.toDouble() / active.fileSize).toFloat().coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-    } catch (e: Exception) {
-        0f
-    }
-
     @Synchronized
     private fun ensureSession(): SessionManager {
+        if (closed) throw EngineException("The built-in engine has been closed.")
         val current = manager
         if (current != null && current.isRunning) return current
 
@@ -815,43 +743,28 @@ class StandaloneEngine internal constructor(
         return created
     }
 
-    /**
-     * Writes the `.torrent` and the resume data for every torrent the session is asked to save.
-     * Both live beside the pieces, so the next session adds by `TorrentInfo` (no metadata round)
-     * and lets libtorrent skip the re-check of data it already verified.
-     */
+    /** Keep the descriptor so replay can skip peer discovery for metadata. */
     private val cacheListener = object : AlertListener {
-        override fun types(): IntArray = intArrayOf(
-            AlertType.SAVE_RESUME_DATA.swig(),
-            AlertType.METADATA_RECEIVED.swig(),
-        )
+        override fun types(): IntArray = intArrayOf(AlertType.METADATA_RECEIVED.swig(), AlertType.FILE_PRIO.swig())
 
         override fun alert(alert: Alert<*>) {
+            if (alert is FilePrioAlert) {
+                val active = activeRef.get() ?: return
+                if (alert.handle().infoHash()?.toHex()?.lowercase() != active.hash) return
+                synchronized(active.priorityLock) {
+                    // File priorities update asynchronously and can reset every piece's priority.
+                    if (!active.closed) updateWantedPieces(active, reset = true)
+                }
+                return
+            }
+            val metadata = alert as? MetadataReceivedAlert ?: return
             try {
-                if (alert is MetadataReceivedAlert) {
-                    val handle = alert.handle()
-                    val hash = handle.infoHash()?.toHex()?.lowercase() ?: return
-                    val info = readInfo(handle)
-                    if (info != null) writeTorrent(hash, info)
-                    metadataSignals[hash]?.complete(Unit)
-                    return
-                }
-                val save = alert as? SaveResumeDataAlert ?: return
-                val hash = save.handle().infoHash()?.toHex()?.lowercase() ?: return
-                val params = save.params()
-                val torrentBytes = Vectors.byte_vector2bytes(
-                    org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params.swig()),
-                )
-                if (torrentBytes.isNotEmpty()) {
-                    File(metaRoot, "$hash.torrent").apply { parentFile?.mkdirs() }
-                        .writeBytes(torrentBytes)
-                }
-                val resumeBytes = AddTorrentParams.writeResumeDataBuf(params)
-                if (resumeBytes.isNotEmpty()) {
-                    File(resumeRoot, "$hash.fastresume").apply { parentFile?.mkdirs() }
-                        .writeBytes(resumeBytes)
-                }
-            } catch (e: Throwable) {
+                val handle = metadata.handle()
+                val hash = handle.infoHash()?.toHex()?.let(::normalizeHash) ?: return
+                val info = readInfo(handle)
+                metadataSignals[hash]?.complete(Unit)
+                if (info != null) writeTorrent(hash, info)
+            } catch (e: Exception) {
                 android.util.Log.w("TandemPlayback", "torrent cache write failed: ${e.message}")
             }
         }
@@ -864,51 +777,45 @@ class StandaloneEngine internal constructor(
             val bytes = Vectors.byte_vector2bytes(
                 org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params.swig()),
             )
-            if (bytes.isNotEmpty()) {
-                File(metaRoot, "$hash.torrent").apply { parentFile?.mkdirs() }.writeBytes(bytes)
-            }
+            storage.writeMetadata(hash, bytes)
         }
     }
 
-    private fun requestMetadataSave(handle: TorrentHandle) {
-        runCatching { handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
-    }
-
-    /**
-     * `SessionManager.download` accepts a resume file but ignores it. Adding through
-     * [org.libtorrent4j.AddTorrentParams] is what actually lets libtorrent skip re-hashing data
-     * it verified in a previous run, which is the difference between a two-second restart and a
-     * two-minute check.
-     */
-    private fun addWithResume(
+    private suspend fun addTorrent(
         session: SessionManager,
-        info: TorrentInfo,
-        dir: File,
-        resume: File,
-    ): Boolean = try {
-        val ec = org.libtorrent4j.swig.error_code()
-        val params = AddTorrentParams(
-            org.libtorrent4j.swig.libtorrent.read_resume_data_ex(
-                Vectors.bytes2byte_vector(resume.readBytes()),
-                ec,
-            ),
-        )
-        if (ec.value() != 0) {
-            false
-        } else {
-            params.torrentInfo = info
-            params.savePath = dir.absolutePath
-            params.flags = params.flags.or_(torrentFlags())
-            org.libtorrent4j.SessionHandle(session.swig()).asyncAddTorrent(params)
+        hash: String,
+        trackers: List<String>,
+        cached: TorrentInfo?,
+    ): Download {
+        val id = Sha1Hash.parseHex(hash)
+        // A new episode can share the previous torrent hash. libtorrent removes asynchronously.
+        val removed = withTimeoutOrNull(2_000) {
+            while (session.find(id)?.isValid == true) delay(20)
             true
         }
-    } catch (e: Throwable) {
-        android.util.Log.w("TandemPlayback", "resume data ignored: ${e.message}")
-        false
+        if (removed != true) throw EngineException("The previous torrent is still closing. Try again.")
+        val directory = sessionDirectory ?: storage.openSession().also { sessionDirectory = it }
+        val download = storage.newDownload(directory)
+        try {
+            val magnet = MagnetBuilder.build(hash, Trackers.withDefaults(trackers))
+            val params = AddTorrentParams.parseMagnetUri(magnet).apply {
+                if (cached != null) torrentInfo = cached
+                savePath = download.absolutePath
+                storageMode = StorageMode.STORAGE_MODE_SPARSE
+                flags = flags.or_(torrentFlags()).or_(TorrentFlags.DUPLICATE_IS_ERROR)
+            }
+            val error = ErrorCode(error_code())
+            val handle = SessionHandle(session.swig()).addTorrent(params, error)
+            if (!handle.isValid) throw EngineException("The torrent couldn't be added.")
+            return Download(hash, handle, download)
+        } catch (e: Exception) {
+            download.deleteRecursively()
+            throw e
+        }
     }
 
     private fun cachedInfo(hash: String): TorrentInfo? {
-        val file = File(metaRoot, "$hash.torrent")
+        val file = storage.metadataFile(hash)
         if (!file.isFile) return null
         return try {
             val info = TorrentInfo(file)
@@ -923,49 +830,30 @@ class StandaloneEngine internal constructor(
         }
     }
 
-    /**
-     * Keep the piece cache under [CACHE_LIMIT_BYTES], oldest first. [keep] is the hash that is
-     * about to be prepared and is never evicted. Old `instance-*` folders from earlier versions
-     * are removed too.
-     */
-    private fun pruneCache(keep: String) {
-        runCatching {
-            cacheRoot.listFiles()
-                ?.filter { it.isDirectory && it.name.startsWith("instance-") }
-                ?.forEach { it.deleteRecursively() }
-
-            val dirs = dataRoot.listFiles()
-                ?.filter { it.isDirectory && it.name != keep }
-                ?.sortedBy { it.lastModified() }
-                .orEmpty()
-            var total = dataRoot.listFiles()?.sumOf { sizeOf(it) } ?: 0L
-            for (dir in dirs) {
-                if (total <= CACHE_LIMIT_BYTES) break
-                val size = sizeOf(dir)
-                if (runCatching { dir.deleteRecursively() }.getOrDefault(false)) {
-                    total -= size
-                }
-            }
-        }
-    }
-
-    private fun sizeOf(file: File): Long =
-        if (file.isFile) file.length() else file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
-    @Synchronized
-    private fun ensureServer(): HttpRangeServer {
+    private fun ensureServer(): HttpRangeServer = synchronized(serverLock) {
+        if (closed) throw EngineException("The built-in engine has been closed.")
         val current = server
         if (current != null && current.boundPort > 0) return current
 
         val created = HttpRangeServer(port)
         created.start { request -> handleRequest(request) }
         server = created
-        return created
+        created
+    }
+
+    @Synchronized
+    private fun stopSession() {
+        val session = manager
+        if (runCatching { session?.stop() }.isSuccess) {
+            sessionDirectory?.let(storage::closeSession)
+        }
+        manager = null
+        sessionDirectory = null
     }
 
     private fun removeTorrent(handle: TorrentHandle) {
         try {
-            manager?.remove(handle)
+            manager?.remove(handle, SessionHandle.DELETE_FILES)
         } catch (e: Exception) {
             // Already gone, or the session is stopping.
         }
@@ -1068,7 +956,6 @@ class StandaloneEngine internal constructor(
         val fileIndex: Int,
         val handle: TorrentHandle,
         val info: TorrentInfo,
-        val dir: File,
         val path: File,
         val name: String,
         val fileSize: Long,
@@ -1080,9 +967,13 @@ class StandaloneEngine internal constructor(
         @Volatile
         var closed = false
 
+        @Volatile
+        var pausedForStorage = false
+
         val priorityLock = Any()
-        var prioritized: IntRange? = null
-        var sequentialStart: Int = -1
+        val readerWindows = HashMap<Any, IntRange>()
+        var latestWindow: IntRange? = null
+        var wantedPieces: Set<Int> = emptySet()
 
         fun close() {
             closed = true
@@ -1095,7 +986,7 @@ class StandaloneEngine internal constructor(
         }
     }
 
-    private class Preload(val hash: String, val handle: TorrentHandle)
+    private class Download(val hash: String, val handle: TorrentHandle, val directory: File)
 
     private companion object {
         const val CHUNK_BYTES = 256 * 1024
@@ -1105,13 +996,10 @@ class StandaloneEngine internal constructor(
         const val TAIL_BYTES = 2L * 1024 * 1024
         const val POLL_MS = 20L
         const val STALL_TIMEOUT_MS = 25_000L
-        const val HANDLE_TIMEOUT_MS = 15_000L
         const val METADATA_TIMEOUT_MS = 60_000L
         const val SEEK_DEADLINE_PIECES = 12
         const val SEEK_DEADLINE_MS = 2_000
-        const val RESUME_SAVE_GRACE_MS = 250L
-        /** Bound on reused torrent pieces across titles; Settings shows and clears it. */
-        const val CACHE_LIMIT_BYTES = 4L * 1024 * 1024 * 1024
+        const val LOW_STORAGE_MESSAGE = "Free some space on this phone to use the built-in player."
         val HASH = Regex("^[a-f0-9]{40}$")
     }
 }

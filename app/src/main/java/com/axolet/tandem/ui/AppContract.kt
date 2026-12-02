@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class AppTab { DISCOVER, SEARCH, PARTY, SETTINGS }
 
-/** The three shapes the one "Server" setting can take. */
+/** The playback engine selected in Settings. */
 enum class EnginePreset { STREMIO_APP, BUILT_IN, CUSTOM }
 
 /**
@@ -61,10 +61,7 @@ data class AppSettings(
     val relayUrl: String = "wss://stremio.imlucky.me/sync",
     /** True once the first-run Together name was set; the prompt cannot be skipped. */
     val namePrompted: Boolean = false,
-    /**
-     * The Custom preset needs its own flag: its first address is the loopback default, so URL
-     * alone cannot tell "this phone's Stremio app" from "a custom server not typed yet".
-     */
+    /** A custom server can also use the loopback address. */
     val engineCustom: Boolean = false,
     val subtitles: SubtitleStyle = SubtitleStyle(),
     /** The shelf source. Signing in turns this to [LibrarySource.STREMIO]. */
@@ -148,10 +145,10 @@ data class UiState(
     val sourceError: String? = null,
     val playback: PlaybackUi = PlaybackUi(),
     val engineStatus: EngineStatus = EngineStatus(),
-    /** True while the explicit Settings probe is running. */
+    /** True while the selected playback engine is being checked. */
     val engineChecking: Boolean = false,
     val engineAvailable: Boolean? = null,
-    /** Plain-language result of the last Test, shown under the Server setting. */
+    /** Next step when the selected playback engine is unavailable. */
     val engineTestMessage: String? = null,
     val settings: AppSettings = AppSettings(),
     /** False until the settings and library have been decoded off the main thread. */
@@ -174,6 +171,8 @@ data class UiState(
     val continueWatching: List<ContinueItem> = emptyList(),
     val storage: List<StorageBucket> = emptyList(),
     val storageTotal: Long = 0,
+    val storageFree: Long = 0,
+    val storageClearing: Boolean = false,
     /** The signed-in Stremio account; null keeps library state on this phone only. */
     val account: StremioAccount? = null,
     val accountSheet: Boolean = false,

@@ -37,6 +37,7 @@ import com.axolet.tandem.data.SettingsStore
 import com.axolet.tandem.data.SourceEntry
 import com.axolet.tandem.data.SourceIndex
 import com.axolet.tandem.data.SourceRanking
+import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.data.StreamOption
 import com.axolet.tandem.data.StremioAccount
 import com.axolet.tandem.data.StremioAccountClient
@@ -44,6 +45,7 @@ import com.axolet.tandem.data.StremioApiException
 import com.axolet.tandem.data.StremioSync
 import com.axolet.tandem.data.SubtitleOption
 import com.axolet.tandem.data.progressKey
+import com.axolet.tandem.engine.EngineException
 import com.axolet.tandem.engine.EngineMedia
 import com.axolet.tandem.engine.EngineMode
 import com.axolet.tandem.engine.EngineRequest
@@ -129,12 +131,18 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var engineMode: EngineMode? = null
     private var engineBase: String? = null
     private var engineStatusJob: Job? = null
+    private val engineLock = Any()
+    private var engineProbeJob: Job? = null
+    private var engineProbeSeq = 0
+    private var sourceWarmJob: Job? = null
+    private var preloadJob: Job? = null
     private var searchJob: Job? = null
     private var homeJob: Job? = null
     private var detailJob: Job? = null
     private var sourcesJob: Job? = null
     private var subtitleJob: Job? = null
     private var playbackJob: Job? = null
+    private var storageScanJob: Job? = null
     private var currentMedia: EngineMedia? = null
     private var activeSubtitle: SubtitleOption? = null
     private var currentSource: StreamOption? = null
@@ -171,9 +179,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     @Volatile
     private var clockOffsetMs = 0L
     private var clockSamples = 0
-
-    /** Set once so a phone without Stremio says so on the first play, not on every one. */
-    private var stremioFallbackNoticed = false
 
     /** Monotonic state sequence for this host session; guests drop reordered frames. */
     private var broadcastSeq = 0L
@@ -247,6 +252,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /** Room restore, update check and other binder work wait for the first content frame. */
     @Volatile private var startupDone = false
+    private var didPrefetchVisibleMeta = false
 
     init {
         viewModelScope.launch {
@@ -270,7 +276,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 )
             }
             settingsLoaded.complete(Unit)
-            refreshHome()
         }
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { accountStore.load() }
@@ -282,14 +287,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 }
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            // Reading the installed set touches assets and preferences; never on the main thread.
-            val installed = addonStore.addons()
+        viewModelScope.launch {
+            val installed = withContext(Dispatchers.IO) { addonStore.addons() }
             mutableState.update { it.copy(addons = installed) }
+            loadHome(force = false)
         }
-        // A loopback HTTP probe costs nothing; a native session start on every launch does. The
-        // built-in engine is probed when it is actually needed (first play or the Settings Test).
-        warmEngineVerdict()
         viewModelScope.launch { updater.state.collect { value -> mutableState.update { it.copy(update = value) } } }
         viewModelScope.launch { app.online.collect { online -> mutableState.update { it.copy(online = online) } } }
         viewModelScope.launch {
@@ -356,12 +358,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         startupDone = true
         attachPlayerListeners(player)
         resumeRoomIfNeeded()
+        warmSelectedEngine()
         // The update card is not urgent; a launch that only lasts a second still gets it next time.
         viewModelScope.launch {
             delay(2_000)
             updater.check()
         }
-        prefetchVisibleMeta()
     }
 
     private class LoadedStartup(
@@ -473,41 +475,47 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun refreshHome() = loadHome(force = true)
 
-    /**
-     * [force] is the difference between a user asking for fresh rails and the addon sync arriving
-     * a moment after launch: the first restarts the feed, the second must not throw away requests
-     * that are already in flight.
-     */
+    /** Restart an active load on retry or after the installed addon set changes. */
     private fun loadHome(force: Boolean) {
-        if (!force && homeJob?.isActive == true) return
-        homeJob?.cancel()
+        val previous = homeJob
+        if (!force && previous?.isActive == true) return
+        previous?.cancel()
         val hadRails = state.value.rails.isNotEmpty()
         homeJob = viewModelScope.launch {
+            previous?.join()
             if (!hadRails) mutableState.update { it.copy(loadingHome = true, homeError = null) }
             com.axolet.tandem.util.Startup.mark("home started")
             val arrived = LinkedHashMap<String, CatalogRail>()
-            var order: List<String> = emptyList()
+            // Rails resolve in parallel, so the arrival map is shared state, not a local one.
+            val arrivedLock = Any()
             var firstRail = true
-            fun publish() {
-                val feed = synchronized(arrived) { buildFeed(order, arrived) }
-                if (feed.isNotEmpty()) {
-                    if (firstRail) {
-                        firstRail = false
-                        com.axolet.tandem.util.Startup.mark("first rails")
-                        prefetchPosters(feed)
-                    }
-                    mutableState.update { it.copy(rails = feed, homeError = null) }
-                }
-            }
             try {
                 val repo = withContext(Dispatchers.IO) { repository }
                 // Rails paint as they land: the skeleton waits for the first one, not the slowest.
                 val rails = repo.home { keys, rail ->
-                    synchronized(arrived) {
-                        order = keys
+                    val feed = synchronized(arrivedLock) {
                         arrived[rail.key] = rail
+                        val visible = keys.mapNotNull(arrived::get)
+                        if (visible.any { it.items.isNotEmpty() }) buildFeed(visible) else null
                     }
-                    publish()
+                    if (feed != null) {
+                        mutableState.update { it.copy(rails = feed, homeError = null) }
+                        val first = synchronized(arrivedLock) {
+                            if (firstRail) {
+                                firstRail = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (first) {
+                            com.axolet.tandem.util.Startup.mark("first rails")
+                            if (!didPrefetchVisibleMeta) {
+                                didPrefetchVisibleMeta = true
+                                prefetchVisibleMeta()
+                            }
+                        }
+                    }
                 }
                 com.axolet.tandem.util.Startup.mark("home done")
                 val allFailed = rails.all { rail -> rail.items.isEmpty() }
@@ -527,11 +535,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     mutableState.update { it.copy(loadingHome = false, homeError = null) }
                     message("Couldn't refresh. Check your connection and try again.")
                 } else {
-                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                    mutableState.update { it.copy(rails = buildFeed(rails), loadingHome = false, homeError = null) }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (hadRails || synchronized(arrived) { arrived.isNotEmpty() }) {
+                if (state.value.rails.isNotEmpty()) {
                     mutableState.update { it.copy(loadingHome = false, homeError = null) }
                     message("Couldn't refresh. Check your connection and try again.")
                 } else {
@@ -543,33 +551,17 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    /** Warm the first screen of artwork so the rail fills without waiting for a scroll. */
-    private fun prefetchPosters(rails: List<CatalogRail>) {
-        val loader = runCatching { coil3.SingletonImageLoader.get(app) }.getOrNull() ?: return
-        rails.take(2)
-            .flatMap { rail -> rail.items.take(8) }
-            .mapNotNull { it.poster }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .forEach { url ->
-                runCatching {
-                    loader.enqueue(coil3.request.ImageRequest.Builder(app).data(url).build())
-                }
-            }
-    }
-
     /** Trending first, then every rail in the order the repository resolved, not arrival order. */
-    private fun buildFeed(order: List<String>, rails: Map<String, CatalogRail>): List<CatalogRail> {
-        val visible = order.mapNotNull { rails[it] }
-        val movies = rails["popular-movies"]?.items.orEmpty()
-        val series = rails["popular-series"]?.items.orEmpty()
+    private fun buildFeed(rails: List<CatalogRail>): List<CatalogRail> {
+        val movies = rails.firstOrNull { it.key == "popular-movies" }?.items.orEmpty()
+        val series = rails.firstOrNull { it.key == "popular-series" }?.items.orEmpty()
         val trending = (0 until 6)
             .flatMap { listOfNotNull(movies.getOrNull(it), series.getOrNull(it)) }
             .distinctBy { it.type + it.id }
         return if (trending.isNotEmpty()) {
-            listOf(CatalogRail("trending", "Trending now", "mixed", trending)) + visible
+            listOf(CatalogRail("trending", "Trending now", "mixed", trending)) + rails
         } else {
-            visible
+            rails
         }
     }
 
@@ -627,7 +619,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 .take(6)
             if (items.isEmpty()) return@launch
             val repo = withContext(Dispatchers.IO) { repository }
-            items.forEach { item -> runCatching { repo.meta(item.type, item.id) } }
+            for (item in items) {
+                try {
+                    repo.meta(item.type, item.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The title can still be fetched on demand.
+                }
+            }
         }
     }
 
@@ -644,36 +644,54 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         sourcesJob?.cancel()
         mutableState.update { it.copy(detail = item, loadingDetail = true, detailError = null, selectedEpisode = null, sourceSheet = false, sources = emptyList(), sourceEntries = emptyList(), sourceError = null) }
         detailJob = viewModelScope.launch {
-            try {
+            val meta = try {
                 val repo = withContext(Dispatchers.IO) { repository }
-                val meta = repo.meta(item.type, item.id)
-                val remoteWatched = if (meta.type == "series" && activeAccount() != null) {
-                    stremioSync.watchedFromRemote(meta)
-                } else {
-                    emptySet()
+                repo.meta(item.type, item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) }
+                return@launch
+            }
+            val first = meta.videos.firstOrNull { it.season > 0 }
+            mutableState.update {
+                it.copy(
+                    detail = meta,
+                    loadingDetail = false,
+                    selectedSeason = first?.season ?: 1,
+                    selectedEpisode = first,
+                )
+            }
+            warmSources(meta, first)
+            try {
+                withContext(Dispatchers.IO) {
+                    rememberLock.withLock {
+                        libraryStore.remember(meta)
+                        libraryStore.rememberEpisodes(meta.id, meta.videos)
+                    }
                 }
-                val mergedWatched = withContext(Dispatchers.IO) {
-                    libraryStore.remember(meta)
-                    libraryStore.rememberEpisodes(meta.id, meta.videos)
-                    if (remoteWatched.isNotEmpty()) libraryStore.addWatched(remoteWatched) else null
+                val account = activeAccount()
+                if (meta.type == "series" && account != null) {
+                    val remoteWatched = withContext(Dispatchers.IO) { stremioSync.watchedFromRemote(meta) }
+                    if (remoteWatched.isNotEmpty() && activeAccount() == account) {
+                        val watched = withContext(Dispatchers.IO) { libraryStore.addWatched(remoteWatched) }
+                        mutableState.update { it.copy(watched = watched) }
+                    }
                 }
-                val first = meta.videos.filter { it.season > 0 }.minWithOrNull(compareBy<Episode> { it.season }.thenBy { it.episode })
-                mutableState.update {
-                    it.copy(
-                        detail = meta,
-                        loadingDetail = false,
-                        selectedSeason = first?.season ?: 1,
-                        selectedEpisode = first,
-                        watched = mergedWatched ?: it.watched,
-                    )
-                }
-                warmSources(meta, first)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(PLAYBACK_TAG, "Could not update the library for ${meta.id}", e)
+            }
         }
     }
 
-    override fun closeDetail() { detailJob?.cancel(); sourcesJob?.cancel(); mutableState.update { it.copy(detail = null, sourceSheet = false, loadingDetail = false) } }
+    override fun closeDetail() {
+        detailJob?.cancel()
+        sourcesJob?.cancel()
+        cancelSourceWarmup()
+        mutableState.update { it.copy(detail = null, sourceSheet = false, loadingDetail = false) }
+    }
     override fun selectSeason(season: Int) { mutableState.update { state -> state.copy(selectedSeason = season, selectedEpisode = state.detail?.videos?.filter { it.season == season }?.minByOrNull { it.episode }) } }
     override fun selectEpisode(episode: Episode) { mutableState.update { it.copy(selectedEpisode = episode, selectedSeason = episode.season) }; showSources() }
 
@@ -788,7 +806,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun dismissSources() {
         sourcesJob?.cancel()
-        engine?.cancelPreload()
+        cancelSourceWarmup()
         mutableState.update { it.copy(sourceSheet = false, loadingSources = false) }
     }
 
@@ -801,9 +819,16 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (state.value.settings.engineMode != EngineMode.STANDALONE) return
         val warm = entries.firstOrNull { !it.source.infoHash.isNullOrBlank() && it.source.url.isNullOrBlank() } ?: return
         val hash = warm.source.infoHash ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { getEngine(EngineMode.STANDALONE).preload(hash, warm.source.sources) }
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch {
+            getEngine().preload(hash, warm.source.sources)
         }
+    }
+
+    private fun cancelSourceWarmup() {
+        sourceWarmJob?.cancel()
+        preloadJob?.cancel()
+        engine?.cancelPreload()
     }
 
     /** A fresh, already-parsed list for this title/episode, if the detail warm-up built one. */
@@ -842,10 +867,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
      * as soon as the detail is known and the top torrent warms its metadata in the background.
      */
     private fun warmSources(item: MediaItem, episode: Episode?) {
-        viewModelScope.launch {
+        sourceWarmJob?.cancel()
+        sourceWarmJob = viewModelScope.launch {
             try {
                 val id = episode?.id ?: item.id
-                preloadTopSource(rankedSources(item.type, id, progressKey(item.id, episode)))
+                val entries = rankedSources(item.type, id, progressKey(item.id, episode))
+                val current = state.value
+                if (current.detail?.id == item.id && current.selectedEpisode?.id == episode?.id) {
+                    preloadTopSource(entries)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -885,8 +915,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             try {
                 player.stop()
                 mutableCues.value = emptyList()
-                // Keep `currentMedia` until the new source resolves: resolveSource uses it to
-                // decide whether the running torrent can be reused instead of stopped.
                 val saved = withContext(Dispatchers.IO) {
                     libraryStore.entryFor(item.id, episode)?.takeIf { it.fraction < 0.95f }
                 }
@@ -918,14 +946,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     ): EngineMedia {
         val startedAt = SystemClock.elapsedRealtime()
         source.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let {
+            engine?.stop()
             android.util.Log.i(PLAYBACK_TAG, "direct stream resolved in ${SystemClock.elapsedRealtime() - startedAt} ms")
             return EngineMedia(it, "", 0)
         }
         val hash = source.infoHash ?: error("This source cannot be played here. Choose another source.")
-        val provider = playbackEngine(mode)
-        // Re-picking another file from the torrent already running would throw away a warm
-        // session and re-fetch metadata (tens of seconds). prepare() switches a different
-        // torrent itself, so stopping here would only kill a preloaded handle.
+        val provider = getEngine()
         val resolved = provider.prepare(
             EngineRequest(
                 hash,
@@ -941,21 +967,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             "${mode.name.lowercase()} prepared in ${SystemClock.elapsedRealtime() - startedAt} ms",
         )
         return resolved
-    }
-
-    /**
-     * The engine for playback, using the verdict the startup probe already paid for. A phone
-     * without Stremio must not burn 2.5-7.5 s on a loopback detect before falling back.
-     */
-    private suspend fun playbackEngine(mode: EngineMode): TorrentEngine {
-        if (mode == EngineMode.STREMIO && state.value.engineAvailable == false) {
-            if (!stremioFallbackNoticed) {
-                stremioFallbackNoticed = true
-                message("Stremio isn't running, so the built-in engine is playing this.")
-            }
-            return getEngine(EngineMode.STANDALONE)
-        }
-        return getEngine(mode)
     }
 
     private companion object {
@@ -993,17 +1004,31 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         const val AUTO_SYNC_INTERVAL_MS = 3 * 60_000L
     }
 
-    private fun getEngine(mode: EngineMode): TorrentEngine {
-        val base = state.value.settings.stremioUrl
-        if (engine == null || engineMode != mode || (mode == EngineMode.STREMIO && engineBase != base)) {
-            engineStatusJob?.cancel()
-            engine?.close()
-            engine = if (mode == EngineMode.STREMIO) StremioEngine(app.client, base) else StandaloneEngine(app)
-            engineMode = mode
-            engineBase = base
-            engineStatusJob = viewModelScope.launch { engine!!.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } } }
+    /**
+     * Engine ownership stays on Main and is serialised: a probe and a play can ask at the same
+     * moment, and two instances would fight over the same local server port.
+     */
+    private fun getEngine(): TorrentEngine {
+        val settings = state.value.settings
+        val mode = settings.engineMode
+        val base = if (mode == EngineMode.STANDALONE) "" else settings.stremioUrl
+        if (mode == EngineMode.STREMIO && base.isBlank()) {
+            throw EngineException("Enter a server address in Playback engine settings.")
         }
-        return engine!!
+        synchronized(engineLock) {
+            if (engine == null || engineMode != mode || (mode == EngineMode.STREMIO && engineBase != base)) {
+                engineStatusJob?.cancel()
+                engine?.close()
+                val provider = if (mode == EngineMode.STREMIO) StremioEngine(app.client, base) else StandaloneEngine(app)
+                engine = provider
+                engineMode = mode
+                engineBase = base
+                engineStatusJob = viewModelScope.launch {
+                    provider.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } }
+                }
+            }
+            return engine!!
+        }
     }
 
     private fun startPlayer(url: String, title: String, poster: String?, position: Long, playing: Boolean) {
@@ -1079,15 +1104,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (room.session.value.role == RoomRole.HOST) room.leave()
         if (room.session.value.role == RoomRole.GUEST) room.leave()
         streamProxy.close()
-        viewModelScope.launch {
-            engine?.stop()
-            // Playback is over for the session: close the engine so its private download
-            // folder is deleted now rather than lingering until the next app start.
-            engine?.close()
-            engine = null
-            engineMode = null
-            engineBase = null
-        }
+        cancelSourceWarmup()
+        engineProbeJob?.cancel()
+        engineStatusJob?.cancel()
+        engine?.close()
+        engine = null
+        engineMode = null
+        engineBase = null
         currentMedia = null
         activeSubtitle = null
         mutableCues.value = emptyList()
@@ -1096,6 +1119,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         mutableState.update {
             it.copy(
                 playback = PlaybackUi(),
+                engineChecking = false,
+                engineStatus = EngineStatus(),
                 roomSheet = false,
                 addonSubtitles = emptyList(),
                 selectedSubtitle = null,
@@ -1115,7 +1140,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         saveProgressIfNeeded(force = true)
         player.stop()
         playerStartedAt = 0L
-        viewModelScope.launch { engine?.stop() }
+        val previous = engine
+        viewModelScope.launch { previous?.stop() }
         streamProxy.close()
         currentMedia = null
         activeSubtitle = null
@@ -1378,15 +1404,17 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                                 url.newBuilder().host(session.hostAddress).build().toString()
                             else raw
                         }
-                    val media = if (direct != null) EngineMedia(direct, snapshot.infoHash, snapshot.fileIdx) else {
-                        var mode = state.value.settings.engineMode
-                        if (mode == EngineMode.STREMIO && !getEngine(mode).probe()) { mode = EngineMode.STANDALONE; message("Using the built-in engine for this room.") }
-                        getEngine(mode).prepare(
+                    val media = if (direct != null) {
+                        engine?.stop()
+                        EngineMedia(direct, snapshot.infoHash, snapshot.fileIdx)
+                    } else {
+                        getEngine().prepare(
                             EngineRequest(
                                 infoHash = snapshot.infoHash,
                                 fileIndex = snapshot.fileIdx,
                                 fileName = snapshot.filename,
                                 trackers = snapshot.trackers,
+                                startOffsetMs = targetPosition(snapshot),
                             ),
                         )
                     }
@@ -2010,10 +2038,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             val installed = withContext(Dispatchers.IO) { addonStore.addons() }
             mutableState.update { it.copy(addons = installed) }
-            // A running home load already has the new addons in `installed()`; cancelling it
-            // just to start the same seven requests again doubled every signed-in launch.
-            // A removal changes the rails too, so it refreshes the same way.
-            if (merge.added > 0 || merge.removed > 0) loadHome(force = false)
+            if (merge.added > 0 || merge.removed > 0) refreshHome()
             merge.added
         } catch (e: CancellationException) {
             throw e
@@ -2235,17 +2260,47 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     // ------------------------------------------------------------------ storage
 
     override fun refreshStorage() {
-        viewModelScope.launch {
-            val buckets = withContext(Dispatchers.IO) { storageAudit.scan() }
-            mutableState.update { it.copy(storage = buckets, storageTotal = buckets.sumOf { bucket -> bucket.bytes }) }
-        }
+        if (state.value.storageClearing) return
+        storageScanJob?.cancel()
+        storageScanJob = viewModelScope.launch { scanStorage() }
     }
 
     override fun clearStorage(bucketId: String) {
+        if (state.value.storageClearing) return
+        val targets = state.value.storage.filter {
+            it.clearableBytes > 0 && (it.id == bucketId || bucketId == StorageAudit.ALL)
+        }
+        if (targets.isEmpty()) return
+        storageScanJob?.cancel()
+        mutableState.update { it.copy(storageClearing = true) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { storageAudit.clear(bucketId) }
-            refreshStorage()
-            message("Cleared.")
+            try {
+                var cleared = true
+                for (bucket in targets) {
+                    val removed = if (bucket.id == StorageAudit.UPDATES) {
+                        updater.clearCache()
+                    } else {
+                        withContext(Dispatchers.IO) { storageAudit.clear(bucket.id) }
+                    }
+                    if (!removed) cleared = false
+                }
+                scanStorage()
+                message(if (cleared) "Unused files cleared." else "Some files couldn't be cleared.")
+            } finally {
+                mutableState.update { it.copy(storageClearing = false) }
+            }
+        }
+    }
+
+    private suspend fun scanStorage() {
+        val protectUpdate = updater.cacheInUse
+        val snapshot = withContext(Dispatchers.IO) { storageAudit.scan(protectUpdate) }
+        mutableState.update {
+            it.copy(
+                storage = snapshot.buckets,
+                storageTotal = snapshot.buckets.sumOf { bucket -> bucket.bytes },
+                storageFree = snapshot.freeBytes,
+            )
         }
     }
 
@@ -2259,12 +2314,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 stremioUrl = AppSettings.DEFAULT_STREMIO_URL,
                 engineCustom = false,
             )
-            EnginePreset.BUILT_IN -> settings.copy(engineMode = EngineMode.STANDALONE, engineCustom = false)
+            EnginePreset.BUILT_IN -> settings.copy(
+                engineMode = EngineMode.STANDALONE,
+                stremioUrl = AppSettings.DEFAULT_STREMIO_URL,
+                engineCustom = false,
+            )
             EnginePreset.CUSTOM -> settings.copy(
                 engineMode = EngineMode.STREMIO,
-                // The remembered address is the whole point of the preset; a first use starts
-                // from the loopback default so the field is editable rather than empty.
-                stremioUrl = settings.customStremioUrl.ifBlank { AppSettings.DEFAULT_STREMIO_URL },
+                stremioUrl = settings.customStremioUrl,
                 engineCustom = true,
             )
         }
@@ -2273,25 +2330,34 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun updateSettings(settings: AppSettings) {
         val previous = state.value.settings
-        val engineChanged = settings.engineMode != previous.engineMode || settings.stremioUrl != previous.stremioUrl
+        val engineChanged = settings.enginePreset != previous.enginePreset || settings.stremioUrl != previous.stremioUrl
         // A failed session is a dead end; let the user switch engines from Settings to recover.
         if (engineChanged && state.value.playback.visible && state.value.playback.error == null) {
             message("Close playback before changing the streaming engine."); return
         }
         try {
             val saved = settingsStore.save(settings)
+            if (engineChanged) {
+                engineProbeJob?.cancel()
+                cancelSourceWarmup()
+                engineStatusJob?.cancel()
+                engine?.close()
+                engine = null
+            }
             mutableState.update { current ->
                 current.copy(
                     settings = saved,
                     engineAvailable = if (engineChanged) null else current.engineAvailable,
                     engineTestMessage = if (engineChanged) null else current.engineTestMessage,
+                    engineChecking = !engineChanged && current.engineChecking,
+                    engineStatus = if (engineChanged) EngineStatus() else current.engineStatus,
                 )
             }
             if (engineChanged && state.value.playback.visible) {
                 // The player is showing a failure; restart it on the new engine right away.
                 retryPlayback()
             }
-            if (engineChanged) probeEngine()
+            if (engineChanged) checkSelectedEngine(force = true)
         }
         catch (e: Exception) { message(e.message ?: "Check your settings.") }
     }
@@ -2313,106 +2379,49 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    override fun probeEngine() {
-        if (state.value.engineChecking) return
-        viewModelScope.launch {
-            val settings = state.value.settings
-            mutableState.update { it.copy(engineChecking = true, engineTestMessage = null) }
-            var provider: TorrentEngine? = null
-            var adopted = false
+    override fun probeEngine() = checkSelectedEngine(force = true)
+
+    private fun checkSelectedEngine(force: Boolean) {
+        val current = state.value
+        val settings = current.settings
+        if (!current.settingsLoaded || current.engineChecking) return
+        if (settings.enginePreset == EnginePreset.CUSTOM && settings.stremioUrl.isBlank()) return
+        if (!force && current.engineAvailable == true && engine != null) return
+
+        val seq = ++engineProbeSeq
+        mutableState.update { it.copy(engineChecking = true, engineTestMessage = null) }
+        engineProbeJob = viewModelScope.launch {
             try {
-                provider = withContext(Dispatchers.IO) {
-                    if (settings.engineMode == EngineMode.STREMIO) StremioEngine(app.client, settings.stremioUrl)
-                    else StandaloneEngine(app)
+                val available = try {
+                    getEngine().probe(force)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
                 }
-                val available = withContext(Dispatchers.IO) { provider.probe() }
-                withContext(Dispatchers.IO) {
-                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, available)
-                }
-                // The probe already paid for a live session or a bound server: keep it instead
-                // of closing it and starting the identical object on the first play.
-                val ready = provider
-                if (available && ready != null && !state.value.playback.visible) {
-                    adopted = adoptEngine(ready, settings.engineMode, settings.stremioUrl)
-                }
-                val explanation = when {
-                    available && settings.engineMode == EngineMode.STREMIO ->
-                        "Working: Stremio answered at ${settings.stremioUrl}."
-                    available -> "Working: the built-in engine is ready on this phone."
-                    settings.engineMode == EngineMode.STREMIO ->
-                        "No answer from ${settings.stremioUrl}. Open Stremio on this phone and keep it running, or choose the built-in engine."
-                    else -> "The built-in engine could not start on this phone. Try this phone's Stremio app instead."
-                }
-                mutableState.update { it.copy(engineChecking = false, engineAvailable = available, engineTestMessage = explanation) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                withContext(Dispatchers.IO) {
-                    settingsStore.saveVerdict(settings.engineMode, settings.stremioUrl, false)
+                val explanation = if (available) null else when (settings.enginePreset) {
+                    EnginePreset.STREMIO_APP -> "Open Stremio on this phone, then check again."
+                    EnginePreset.BUILT_IN -> "Tandem couldn't start its built-in engine. Check again to retry."
+                    EnginePreset.CUSTOM -> "Check the address and whether this phone can reach the server."
                 }
                 mutableState.update {
-                    it.copy(
-                        engineChecking = false,
-                        engineAvailable = false,
-                        engineTestMessage = "The test could not finish. Check the address and try again.",
-                    )
+                    it.copy(engineChecking = false, engineAvailable = available, engineTestMessage = explanation)
                 }
             } finally {
-                if (!adopted) {
-                    withContext(kotlinx.coroutines.NonCancellable) { runCatching { provider?.close() } }
-                }
+                // A cancelled check must not leave Settings spinning forever.
+                if (engineProbeSeq == seq) mutableState.update { it.copy(engineChecking = false) }
             }
         }
     }
 
-    /**
-     * Use a cached engine verdict when it is fresh, so a resume does not pay for a probe that
-     * said the same thing minutes ago. The Settings Test still forces a real probe.
-     */
-    private fun warmEngineVerdict() {
+    private fun warmSelectedEngine() {
         viewModelScope.launch {
-            val settings = state.value.settings
-            val cached = withContext(Dispatchers.IO) {
-                settingsStore.cachedVerdict(settings.engineMode, settings.stremioUrl)
-            }
-            when {
-                cached != null -> mutableState.update { it.copy(engineAvailable = cached) }
-                settings.engineMode == EngineMode.STREMIO -> probeEngine()
-            }
+            settingsLoaded.await()
+            checkSelectedEngine(force = false)
         }
     }
 
-    private fun adoptEngine(provider: TorrentEngine, mode: EngineMode, base: String): Boolean {
-        val settledBase = base.trim().trimEnd('/')
-        val current = engine
-        if (current === provider) return true
-        if (current != null && engineMode == mode && engineBase == settledBase) {
-            // A matching engine is already live; keep the probe's verdict, drop the extra session.
-            return false
-        }
-        engineStatusJob?.cancel()
-        engine?.close()
-        engine = provider
-        engineMode = mode
-        engineBase = settledBase
-        engineStatusJob = viewModelScope.launch {
-            provider.status.collect { status -> mutableState.update { it.copy(engineStatus = status) } }
-        }
-        return true
-    }
-
-    override fun useBuiltInEngine() {
-        val settings = state.value.settings.copy(engineMode = EngineMode.STANDALONE)
-        try {
-            val saved = settingsStore.save(settings)
-            mutableState.update { it.copy(settings = saved, engineAvailable = null) }
-        } catch (e: Exception) {
-            message(e.message ?: "Could not switch the engine.")
-            return
-        }
-        val source = currentSource
-        if (source != null) play(source) else probeEngine()
-    }
+    override fun useBuiltInEngine() = selectEnginePreset(EnginePreset.BUILT_IN)
 
     override fun openStremio() {
         val intent = listOf("com.stremio.one", "com.stremio.two").firstNotNullOfOrNull { app.packageManager.getLaunchIntentForPackage(it) }
@@ -2456,7 +2465,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun dismissUpdate() = updater.dismiss()
     fun onResume() {
         updater.onResume()
-        warmEngineVerdict()
+        warmSelectedEngine()
         resyncConfiguredAddon()
         autoSyncAccount()
         // The first frame does the restore; a later resume only re-checks if it never happened.

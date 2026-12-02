@@ -2,12 +2,12 @@ package com.axolet.tandem.data
 
 import android.content.Context
 import com.axolet.tandem.engine.EngineMode
+import com.axolet.tandem.engine.normalizeEngineAddress
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.EnginePreset
 import com.axolet.tandem.ui.LibrarySource
 import com.axolet.tandem.ui.SubtitleStyle
 import com.axolet.tandem.ui.SubtitleStyleCodec
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class SettingsStore(context: Context) {
     private val preferences = context.getSharedPreferences("tandem.settings", Context.MODE_PRIVATE)
@@ -35,8 +35,14 @@ class SettingsStore(context: Context) {
 
     fun save(settings: AppSettings): AppSettings {
         val name = settings.name.filter { it >= ' ' }.trim().take(24)
-        val engine = settings.stremioUrl.trim().trimEnd('/')
-        require(engine.toHttpUrlOrNull() != null) { "Use a full http:// or https:// engine address." }
+        val engine = when (settings.enginePreset) {
+            EnginePreset.STREMIO_APP, EnginePreset.BUILT_IN -> AppSettings.DEFAULT_STREMIO_URL
+            EnginePreset.CUSTOM -> if (settings.stremioUrl.isBlank()) "" else {
+                requireNotNull(normalizeEngineAddress(settings.stremioUrl)) {
+                    "Enter a server address like http://192.168.1.10:11470."
+                }
+            }
+        }
         val relay = settings.relayUrl.trim().replaceFirst(Regex("^https://"), "wss://").replaceFirst(Regex("^http://"), "ws://")
         require(relay.matches(Regex("wss?://[^\\s/]+(?:/[^\\s]*)?"))) { "Use a full ws:// or wss:// room address." }
         val subtitles = settings.subtitles.normalized()
@@ -63,25 +69,4 @@ class SettingsStore(context: Context) {
         preferences.edit().putString("librarySource", source.name).apply()
     }
 
-    /**
-     * The last time a mode/address pair answered, so a resume does not pay a fresh round trip and
-     * a phone without Stremio falls back immediately instead of after a timeout.
-     */
-    fun cachedVerdict(mode: EngineMode, url: String, now: Long = System.currentTimeMillis()): Boolean? {
-        val key = verdictKey(mode, url)
-        val at = preferences.getLong("$key.at", 0L)
-        if (at == 0L || now - at > VERDICT_TTL_MS) return null
-        return preferences.getBoolean("$key.ok", false)
-    }
-
-    fun saveVerdict(mode: EngineMode, url: String, available: Boolean, now: Long = System.currentTimeMillis()) {
-        val key = verdictKey(mode, url)
-        preferences.edit().putLong("$key.at", now).putBoolean("$key.ok", available).apply()
-    }
-
-    private fun verdictKey(mode: EngineMode, url: String) = "verdict.${mode.name}.${url.trim().trimEnd('/')}"
-
-    private companion object {
-        const val VERDICT_TTL_MS = 10 * 60 * 1000L
-    }
 }

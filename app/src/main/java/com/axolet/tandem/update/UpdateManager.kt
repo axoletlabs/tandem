@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -37,17 +39,31 @@ class UpdateManager(
     private var job: Job? = null
     private var readyFile: File? = null
     private var awaitingPermission = false
+    private var clearingCache = false
+    private val cacheDirectory: File get() = File(context.cacheDir, "updates")
+
+    val cacheInUse: Boolean
+        get() = job?.isActive == true || state.value.phase == UpdatePhase.INSTALLING
 
     fun check() {
-        if (job?.isActive == true) return
+        if (clearingCache || cacheInUse) return
         job = scope.launch {
             mutableState.value = mutableState.value.copy(phase = UpdatePhase.CHECKING, error = null)
             try {
+                withContext(Dispatchers.IO) {
+                    cacheDirectory.listFiles()?.filter { it != readyFile }?.forEach { it.delete() }
+                }
                 val manifest = fetchManifest()
                 val previous = mutableState.value
+                val ready = readyFile
+                val stillReady = withContext(Dispatchers.IO) {
+                    if (ready != null && previous.available != manifest) ready.delete()
+                    ready?.isFile == true && previous.available == manifest
+                }
+                if (!stillReady) readyFile = null
                 mutableState.value = if (manifest.versionCode > BuildConfig.VERSION_CODE) {
                     UpdateState(
-                        phase = if (readyFile?.exists() == true && previous.available == manifest) UpdatePhase.READY else UpdatePhase.AVAILABLE,
+                        phase = if (stillReady) UpdatePhase.READY else UpdatePhase.AVAILABLE,
                         available = manifest,
                         dismissed = previous.dismissed && previous.available?.versionCode == manifest.versionCode,
                     )
@@ -90,24 +106,28 @@ class UpdateManager(
     }
 
     fun download() {
-        if (job?.isActive == true) return
+        if (clearingCache || cacheInUse) return
         val manifest = state.value.available ?: return
         val (url, expectedSha) = UpdatePolicy.downloadFor(manifest, android.os.Build.SUPPORTED_ABIS)
         if (state.value.phase == UpdatePhase.READY && readyFile?.exists() == true) { install(); return }
         job = scope.launch {
-            val directory = File(context.cacheDir, "updates").apply { mkdirs() }
+            val directory = cacheDirectory
             val partial = File(directory, "update-${manifest.versionCode}.part")
             val target = File(directory, "update-${manifest.versionCode}.apk")
             mutableState.value = state.value.copy(phase = UpdatePhase.DOWNLOADING, progress = 0f, error = null, dismissed = false)
             try {
                 withContext(Dispatchers.IO) {
-                    directory.listFiles()?.filter { it != partial && it != target }?.forEach { it.delete() }
-                    val request = Request.Builder().url(url).build()
+                    directory.mkdirs()
+                    directory.listFiles()?.forEach { it.delete() }
+                    val request = Request.Builder().url(url)
+                        .cacheControl(CacheControl.Builder().noStore().build())
+                        .build()
                     client.newCall(request).awaitResponse().use { response ->
                         if (!response.isSuccessful || !response.request.url.isHttps) throw IOException("Could not download this update (${response.code}).")
                         val body = response.body ?: throw IOException("The update download was empty.")
                         val total = body.contentLength()
                         if (total > UpdatePolicy.MAX_APK_BYTES) throw IOException("The update is larger than expected.")
+                        if (total > directory.usableSpace) throw IOException("Free some space on this phone to download the update.")
                         val digest = MessageDigest.getInstance("SHA-256")
                         var received = 0L
                         var lastProgressAt = 0L
@@ -144,12 +164,30 @@ class UpdateManager(
                 // the system installer takes over, instead of it appearing behind their back.
                 mutableState.value = state.value.copy(phase = UpdatePhase.READY, progress = 1f)
             } catch (e: CancellationException) {
-                partial.delete()
+                withContext(NonCancellable + Dispatchers.IO) { partial.delete() }
                 throw e
             } catch (e: Exception) {
-                partial.delete()
+                withContext(Dispatchers.IO) { partial.delete() }
                 mutableState.value = state.value.copy(phase = UpdatePhase.ERROR, error = e.message ?: "Update download failed.")
             }
+        }
+    }
+
+    suspend fun clearCache(): Boolean {
+        if (clearingCache || cacheInUse) return false
+        clearingCache = true
+        return try {
+            val cleared = withContext(Dispatchers.IO) { cacheDirectory.deleteRecursively() }
+            if (cleared) {
+                readyFile = null
+                awaitingPermission = false
+                if (state.value.phase == UpdatePhase.READY) {
+                    mutableState.value = state.value.copy(phase = UpdatePhase.AVAILABLE, progress = 0f)
+                }
+            }
+            cleared
+        } finally {
+            clearingCache = false
         }
     }
 
@@ -169,6 +207,7 @@ class UpdateManager(
     }
 
     fun install() {
+        if (clearingCache) return
         val file = readyFile?.takeIf { it.exists() } ?: return
         try {
             if (!context.packageManager.canRequestPackageInstalls()) {

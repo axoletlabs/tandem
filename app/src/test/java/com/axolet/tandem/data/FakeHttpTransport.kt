@@ -4,7 +4,7 @@ import java.util.Collections
 
 /** Records calls and answers from a lambda, so repository/engine tests need no sockets. */
 internal class FakeHttpTransport(
-    private val handler: (Call) -> HttpResult,
+    private val handler: suspend (Call) -> HttpResult,
 ) : HttpTransport {
 
     data class Call(

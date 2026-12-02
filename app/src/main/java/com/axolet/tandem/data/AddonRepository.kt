@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The addon data source, driven entirely by the installed addons' manifests.
@@ -43,82 +44,45 @@ class AddonRepository internal constructor(
 
     private val disk = DiskCache(cacheRoot, clock)
 
-    private data class MemoryEntry(val body: String, val at: Long)
-
-    private val memory = object : LinkedHashMap<String, MemoryEntry>(32, 0.75f, true) {
+    private val memory = object : LinkedHashMap<String, DiskCache.Entry>(32, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, MemoryEntry>?,
+            eldest: MutableMap.MutableEntry<String, DiskCache.Entry>?,
         ): Boolean = size > MEMORY_ENTRIES
     }
     private val memoryLock = Any()
 
-    private val inflight = HashMap<String, CompletableDeferred<String>>()
+    private val inflight = HashMap<String, CompletableDeferred<CachedResponse>>()
     private val inflightLock = Any()
 
     /** Where a URL last landed after an upstream 307, so the hop is paid once, not every time. */
-    private val redirects = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val redirects = ConcurrentHashMap<String, String>()
+
+    private data class RefreshedManifest(val installed: InstalledAddon, val manifest: AddonManifest)
+
+    private val refreshedManifests = ConcurrentHashMap<String, RefreshedManifest>()
 
     private data class CachedResponse(val body: String, val stale: Boolean, val error: String?)
 
     /**
      * Popular movies and series, their top-rated counterparts, and the honestly-labelled "New"
      * catalogs. A rail is only present when the addon actually advertises that catalog.
+     * [onRail] runs serially on the caller's dispatcher.
      */
     suspend fun home(
         onRail: (order: List<String>, rail: CatalogRail) -> Unit = { _, _ -> },
     ): List<CatalogRail> = coroutineScope {
-        val relevant = installed().filter { it.enabled && it.provides("catalog") }
-        val stored = relevant.mapNotNull { addon -> addon.manifest?.let { ManifestEntry(it, clock()) } }
-        val painted = HashSet<String>()
-
-        /**
-         * Whatever is already on disk for these targets, at any age, painted before any network
-         * work. The screen never waits for the manifest round trip to show rows it already has.
-         */
-        suspend fun paintFromDisk(targets: List<RailTarget>) {
-            if (targets.isEmpty()) return
-            val order = targets.map { it.key }
-            for (target in targets) {
-                if (target.key in painted) continue
-                val cached = withContext(Dispatchers.IO) { cachedRail(target) } ?: continue
-                painted += target.key
-                onRail(order, cached)
-            }
-        }
-
-        // The manifest stored at install time already names the catalogs, so the disk paint does
-        // not wait for the network. The fetched manifest stays the authority below, so a catalog
-        // an addon started advertising since install still appears.
-        paintFromDisk(runCatching { resolveRails(stored) }.getOrDefault(emptyList()))
-
-        val entries = manifestsFor("catalog").ifEmpty { stored }
-        val targets = resolveRails(entries)
+        val relevant = withContext(Dispatchers.IO) { installedFor("catalog") }
+        val refresh = async(Dispatchers.IO) { loadManifests(relevant, refresh = true) }
+        // The installed descriptors already tell us where to ask for catalogs. Refresh them
+        // alongside those requests so a slow manifest cannot hold up the first rows.
+        val knownTargets = withContext(Dispatchers.IO) { resolveRails(relevant.mapNotNull(::knownManifest)) }
+        val knownRails = loadRails(knownTargets, onRail)
+        val targets = resolveRails(refresh.await())
         if (targets.isEmpty()) {
             throw AddonException("The addons don't offer any browsable catalogs right now.")
         }
-        paintFromDisk(targets)
-        val order = targets.map { it.key }
-        targets.map { target ->
-            async(Dispatchers.IO) {
-                val rail = loadRail(target)
-                onRail(order, rail)
-                rail
-            }
-        }.awaitAll()
-    }
-
-    /** A rail from disk with no TTL: the bytes to paint the screen are usually already here. */
-    private fun cachedRail(target: RailTarget): CatalogRail? {
-        val url = AddonProtocol.catalogUrl(target.manifest.baseUrl, target.catalog, target.extra)
-        val entry = disk.read(url) ?: return null
-        return runCatching {
-            CatalogRail(
-                key = target.key,
-                title = target.title,
-                type = target.type,
-                items = AddonProtocol.parseCatalog(entry.body, target.type),
-            )
-        }.getOrNull()
+        if (targets == knownTargets) knownRails
+        else loadRails(targets, onRail, knownTargets.zip(knownRails).toMap())
     }
 
     /** Searches every catalog that advertises the `search` extra, and merges the results. */
@@ -128,9 +92,9 @@ class AddonRepository internal constructor(
 
         val entries = manifestsFor("catalog")
         val targets = entries.flatMap { entry ->
-            entry.manifest.catalogs
+            entry.catalogs
                 .filter { it.supportsSearch && it.type in MEDIA_TYPES }
-                .map { catalog -> SearchTarget(entry.manifest, catalog) }
+                .map { catalog -> SearchTarget(entry, catalog) }
         }
         if (targets.isEmpty()) return@coroutineScope emptyList()
 
@@ -164,7 +128,7 @@ class AddonRepository internal constructor(
 
         val entries = manifestsFor("meta")
         val prefixId = mediaId.substringBefore(':')
-        val addons = entries.filter { it.manifest.supports("meta", mediaType, prefixId) }
+        val addons = entries.filter { it.supports("meta", mediaType, prefixId) }
         if (addons.isEmpty()) {
             throw AddonException("No addon can load details for this title.")
         }
@@ -173,7 +137,7 @@ class AddonRepository internal constructor(
         for (entry in addons) {
             try {
                 val response = fetchRaw(
-                    AddonProtocol.metaUrl(entry.manifest.baseUrl, mediaType, mediaId),
+                    AddonProtocol.metaUrl(entry.baseUrl, mediaType, mediaId),
                     META_TTL_MS,
                     META_TIMEOUT_MS,
                 )
@@ -205,13 +169,13 @@ class AddonRepository internal constructor(
 
         val entries = manifestsFor("stream")
         val prefixId = mediaId.substringBefore(':')
-        val addons = entries.filter { it.manifest.supports("stream", mediaType, prefixId) }
+        val addons = entries.filter { it.supports("stream", mediaType, prefixId) }
         if (addons.isEmpty()) {
             throw AddonException("No addon provides sources for this title.")
         }
 
         val outcomes = addons.map { entry ->
-            async(Dispatchers.IO) { streamsOne(entry.manifest, mediaType, mediaId) }
+            async(Dispatchers.IO) { streamsOne(entry, mediaType, mediaId) }
         }.awaitAll()
 
         val merged = LinkedHashMap<String, StreamOption>()
@@ -243,10 +207,10 @@ class AddonRepository internal constructor(
         if (mediaId.isEmpty()) return@coroutineScope emptyList()
         val entries = manifestsFor("subtitles")
         val prefixId = mediaId.substringBefore(':')
-        val addons = entries.filter { it.manifest.supports("subtitles", mediaType, prefixId) }
+        val addons = entries.filter { it.supports("subtitles", mediaType, prefixId) }
         if (addons.isEmpty()) return@coroutineScope emptyList()
         addons.map { entry ->
-            async(Dispatchers.IO) { subtitlesOne(entry.manifest, mediaType, mediaId) }
+            async(Dispatchers.IO) { subtitlesOne(entry, mediaType, mediaId) }
         }.awaitAll().flatten().distinctBy { it.id }
     }
 
@@ -271,44 +235,53 @@ class AddonRepository internal constructor(
     // Manifests
     // ---------------------------------------------------------------------------------------
 
-    private data class ManifestEntry(val manifest: AddonManifest, val at: Long)
+    private fun installedFor(resource: String): List<InstalledAddon> =
+        installed().filter { it.enabled && it.provides(resource) }
 
-    /**
-     * Loads only the manifests that can serve the requested resource. In particular, opening the
-     * home screen never waits for Torrentio: stream-only addons stay untouched until the user
-     * asks for sources. The fetched manifest is still the authority for catalogs and capabilities;
-     * the copy stored at install time is only the offline fallback. One unreachable addon is
-     * dropped rather than failing the whole screen.
-     */
-    private suspend fun manifestsFor(resource: String): List<ManifestEntry> = coroutineScope {
-        val relevant = installed().filter { it.enabled && it.provides(resource) }
-        relevant.map { addon ->
-            async(Dispatchers.IO) {
-                try {
-                    ManifestEntry(loadManifest(addon), clock())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-            }
+    // A reinstalled or reconfigured addon supplies a new descriptor, so its previous refresh
+    // must not take precedence over the newly installed manifest.
+    private fun manifestCacheKey(addon: InstalledAddon): String =
+        "manifest:${addon.transportUrl}\n${addon.addedAt}\n${addon.manifestJson}"
+
+    private fun knownManifest(addon: InstalledAddon): AddonManifest? {
+        refreshedManifests[addon.transportUrl]?.takeIf { it.installed == addon }?.let { return it.manifest }
+        val saved = readCached(manifestCacheKey(addon), MANIFEST_TTL_MS) ?: return addon.manifest
+        val parsed = runCatching { AddonProtocol.parseManifest(addon.transportUrl, saved.body) }.getOrNull()
+            ?: return addon.manifest
+        val concurrent = refreshedManifests.putIfAbsent(addon.transportUrl, RefreshedManifest(addon, parsed))
+        return concurrent?.takeIf { it.installed == addon }?.manifest ?: parsed
+    }
+
+    private suspend fun manifestsFor(resource: String): List<AddonManifest> = withContext(Dispatchers.IO) {
+        loadManifests(installedFor(resource), refresh = resource == "stream" || resource == "subtitles")
+    }
+
+    private suspend fun loadManifests(
+        addons: List<InstalledAddon>,
+        refresh: Boolean,
+    ): List<AddonManifest> = coroutineScope {
+        addons.map { addon ->
+            async { if (refresh) loadManifest(addon) else knownManifest(addon) ?: loadManifest(addon) }
         }.awaitAll().filterNotNull()
     }
 
-    private suspend fun loadManifest(addon: InstalledAddon): AddonManifest {
+    private suspend fun loadManifest(addon: InstalledAddon): AddonManifest? {
         return try {
             val response = fetchRaw(
                 "${addon.transportUrl}/manifest.json",
                 MANIFEST_TTL_MS,
                 MANIFEST_TIMEOUT_MS,
+                cacheKey = manifestCacheKey(addon),
             )
-            AddonProtocol.parseManifest(addon.transportUrl, response.body)
+            AddonProtocol.parseManifest(addon.transportUrl, response.body).also {
+                refreshedManifests[addon.transportUrl] = RefreshedManifest(addon, it)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // The stored manifest is the offline copy; it still describes real catalogs and
             // capabilities, so the addon keeps working while the network is away.
-            addon.manifest ?: throw AddonException("The ${addon.name} addon is unreachable.")
+            knownManifest(addon)
         }
     }
 
@@ -327,41 +300,31 @@ class AddonRepository internal constructor(
         val key: String,
         val title: String,
         val type: String,
-        val manifest: AddonManifest,
-        val catalog: AddonCatalog,
-        val extra: Map<String, String> = emptyMap(),
+        val url: String,
     )
 
-    private fun resolveRails(entries: List<ManifestEntry>): List<RailTarget> {
+    private fun resolveRails(manifests: List<AddonManifest>): List<RailTarget> {
         val resolved = ArrayList<RailTarget>()
         // Every catalog already surfaced, keyed by addon+type+id, so an addon rail cannot repeat
         // a planned rail just because the plan matched the same catalog under another name.
         val used = HashSet<String>()
         for (spec in RAIL_PLANS) {
-            val match = entries.firstNotNullOfOrNull { entry ->
-                val catalog = entry.manifest.catalog(spec.type, spec.catalogId)
-                if (catalog != null && entry.manifest.supports("catalog", spec.type)) {
-                    RailTarget(
-                        key = spec.key,
-                        title = spec.title,
-                        type = spec.type,
-                        manifest = entry.manifest,
-                        catalog = catalog,
-                        extra = railExtras(catalog),
-                    )
-                } else {
-                    null
-                }
+            for (manifest in manifests) {
+                val catalog = manifest.catalog(spec.type, spec.catalogId) ?: continue
+                if (!manifest.supports("catalog", spec.type)) continue
+                if (!used.add(catalogKey(manifest, catalog))) break
+                val url = AddonProtocol.catalogUrl(manifest.baseUrl, catalog, railExtras(catalog))
+                resolved += RailTarget(spec.key, spec.title, spec.type, url)
+                break
             }
-            if (match != null && used.add(catalogKey(match))) resolved.add(match)
         }
 
         // Then every other catalog the installed addons advertise. This is what puts a community
         // addon's rows on Discover without any per-addon code.
-        for (entry in entries) {
-            for (catalog in entry.manifest.catalogs) {
+        for (manifest in manifests) {
+            for (catalog in manifest.catalogs) {
                 if (catalog.type !in MEDIA_TYPES || !catalog.isPlain) continue
-                val key = "${entry.manifest.id}:${catalog.type}:${catalog.id}"
+                val key = catalogKey(manifest, catalog)
                 if (!used.add(key)) continue
                 val kind = if (catalog.type == "movie") "Movies" else "Series"
                 val title = if (catalog.name.contains(kind, ignoreCase = true)) {
@@ -370,7 +333,7 @@ class AddonRepository internal constructor(
                     "${catalog.name} $kind"
                 }
                 resolved.add(
-                    RailTarget(key, title, catalog.type, entry.manifest, catalog),
+                    RailTarget(key, title, catalog.type, AddonProtocol.catalogUrl(manifest.baseUrl, catalog)),
                 )
                 if (resolved.size >= MAX_RAILS) return resolved
             }
@@ -378,8 +341,8 @@ class AddonRepository internal constructor(
         return resolved
     }
 
-    private fun catalogKey(target: RailTarget): String =
-        "${target.manifest.id}:${target.catalog.type}:${target.catalog.id}"
+    private fun catalogKey(manifest: AddonManifest, catalog: AddonCatalog): String =
+        "${manifest.id}:${catalog.type}:${catalog.id}"
 
     /**
      * Cinemeta's `year` catalogs require `genre=<year>`; the live manifest lists the available
@@ -405,21 +368,43 @@ class AddonRepository internal constructor(
         return (years.firstOrNull { it <= current } ?: years.firstOrNull() ?: current).toString()
     }
 
-    private suspend fun loadRail(target: RailTarget): CatalogRail {
-        val url = AddonProtocol.catalogUrl(
-            target.manifest.baseUrl,
-            target.catalog,
-            target.extra,
-        )
+    private suspend fun loadRails(
+        targets: List<RailTarget>,
+        onRail: (List<String>, CatalogRail) -> Unit,
+        loaded: Map<RailTarget, CatalogRail> = emptyMap(),
+    ): List<CatalogRail> = coroutineScope {
+        val order = targets.map { it.key }
+        val callbackLock = Any()
+        targets.map { target ->
+            async {
+                loaded[target]?.let { return@async it }
+                val (entry, preview) = withContext(Dispatchers.IO) {
+                    val entry = readCached(target.url, CATALOG_TTL_MS)
+                    entry to entry?.let { runCatching { parseRail(target, it.body) }.getOrNull() }
+                }
+                if (preview != null) {
+                    synchronized(callbackLock) { onRail(order, preview) }
+                    if (entry?.isFresh(CATALOG_TTL_MS, clock()) == true) return@async preview
+                }
+                val rail = withContext(Dispatchers.IO) { loadRail(target, entry, preview) }
+                if (rail != preview) synchronized(callbackLock) { onRail(order, rail) }
+                rail
+            }
+        }.awaitAll()
+    }
+
+    private fun parseRail(target: RailTarget, body: String): CatalogRail =
+        CatalogRail(target.key, target.title, target.type, AddonProtocol.parseCatalog(body, target.type))
+
+    private suspend fun loadRail(
+        target: RailTarget,
+        entry: DiskCache.Entry?,
+        preview: CatalogRail?,
+    ): CatalogRail {
         return try {
-            val response = fetchRaw(url, CATALOG_TTL_MS, CATALOG_TIMEOUT_MS)
-            CatalogRail(
-                key = target.key,
-                title = target.title,
-                type = target.type,
-                items = AddonProtocol.parseCatalog(response.body, target.type),
-                error = if (response.stale) staleMessage(response.error) else null,
-            )
+            val response = refreshRaw(target.url, CATALOG_TIMEOUT_MS, entry?.body)
+            val rail = preview?.takeIf { entry?.body == response.body } ?: parseRail(target, response.body)
+            if (response.stale) rail.copy(error = staleMessage(response.error)) else rail
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -507,34 +492,51 @@ class AddonRepository internal constructor(
     // Cached fetch
     // ---------------------------------------------------------------------------------------
 
-    private suspend fun fetchRaw(url: String, ttlMs: Long, timeoutMs: Long): CachedResponse {
-        val now = clock()
-        memoryGet(url)?.let { entry ->
-            if (now - entry.at in 0..ttlMs) return CachedResponse(entry.body, false, null)
+    private fun readCached(url: String, ttlMs: Long): DiskCache.Entry? {
+        synchronized(memoryLock) { memory[url]?.takeIf { it.isFresh(ttlMs, clock()) } }?.let { return it }
+        val saved = disk.read(url)
+        return synchronized(memoryLock) {
+            val now = clock()
+            memory[url]?.takeIf { it.isFresh(ttlMs, now) } ?: saved?.also {
+                if (it.isFresh(ttlMs, now)) memory[url] = it
+            }
+        }
+    }
+
+    private suspend fun fetchRaw(
+        url: String,
+        ttlMs: Long,
+        timeoutMs: Long,
+        cacheKey: String = url,
+    ): CachedResponse =
+        withContext(Dispatchers.IO) {
+            val entry = readCached(cacheKey, ttlMs)
+            if (entry?.isFresh(ttlMs, clock()) == true) {
+                CachedResponse(entry.body, false, null)
+            } else {
+                refreshRaw(url, timeoutMs, entry?.body, cacheKey)
+            }
         }
 
-        val diskEntry = withContext(Dispatchers.IO) { disk.read(url) }
-        if (diskEntry != null && now - diskEntry.fetchedAt in 0..ttlMs) {
-            memoryPut(url, diskEntry.body, diskEntry.fetchedAt)
-            return CachedResponse(diskEntry.body, false, null)
-        }
-        val staleBody = diskEntry?.body
-
+    private suspend fun refreshRaw(
+        url: String,
+        timeoutMs: Long,
+        staleBody: String?,
+        cacheKey: String = url,
+    ): CachedResponse {
         var owner = false
         val deferred = synchronized(inflightLock) {
-            val existing = inflight[url]
+            val existing = inflight[cacheKey]
             if (existing != null) {
                 existing
             } else {
                 owner = true
-                CompletableDeferred<String>().also { inflight[url] = it }
+                CompletableDeferred<CachedResponse>().also { inflight[cacheKey] = it }
             }
         }
         if (!owner) {
             return try {
-                val body = deferred.await()
-                memoryPut(url, body, clock())
-                CachedResponse(body, false, null)
+                deferred.await()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -567,24 +569,22 @@ class AddonRepository internal constructor(
             if (body.isBlank()) throw AddonException("The addon sent an unreadable response.")
             // Parsed once, by the caller. A second full DOM parse here doubled the cost of
             // every rail and every stream list for nothing.
-            withContext(Dispatchers.IO) { disk.write(url, body) }
-            memoryPut(url, body, clock())
-            deferred.complete(body)
-            return CachedResponse(body, false, null)
+            withContext(Dispatchers.IO) { disk.write(cacheKey, body) }
+            synchronized(memoryLock) { memory[cacheKey] = DiskCache.Entry(body, clock()) }
+            return CachedResponse(body, false, null).also { deferred.complete(it) }
         } catch (e: CancellationException) {
             deferred.completeExceptionally(IOException("Request cancelled.", e))
             throw e
         } catch (e: Exception) {
             val error = asAddonException(e)
             if (staleBody != null) {
-                deferred.complete(staleBody)
-                return CachedResponse(staleBody, true, error.message)
+                return CachedResponse(staleBody, true, error.message).also { deferred.complete(it) }
             }
             deferred.completeExceptionally(error)
             throw error
         } finally {
             synchronized(inflightLock) {
-                if (inflight[url] === deferred) inflight.remove(url)
+                if (inflight[cacheKey] === deferred) inflight.remove(cacheKey)
             }
         }
     }
@@ -605,12 +605,6 @@ class AddonRepository internal constructor(
     private fun forgetRedirect(url: String) {
         redirects.remove(url)
         disk.delete(REDIRECT_PREFIX + url)
-    }
-
-    private fun memoryGet(url: String): MemoryEntry? = synchronized(memoryLock) { memory[url] }
-
-    private fun memoryPut(url: String, body: String, at: Long) {
-        synchronized(memoryLock) { memory[url] = MemoryEntry(body, at) }
     }
 
     private fun asAddonException(error: Throwable): AddonException = when (error) {
