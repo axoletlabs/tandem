@@ -1,3 +1,9 @@
+Tandem 0.1.34
+
+- The room relay now lives at tandem.axolet.com/relay. A relay address saved by an older build moves to the new one automatically, so rooms keep working without retyping anything.
+- Settings ends with a line stating that Tandem is not affiliated with, endorsed or sponsored by Stremio. The README says the same and now describes Stremio's role accurately.
+- Posters and backdrops are requested with Tandem's own identity. When an artwork host refuses the medium poster, the small one is still retried.
+
 Tandem 0.1.33
 
 - The built-in engine is now the default on a fresh install, so playback works without the Stremio app.
