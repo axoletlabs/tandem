@@ -44,8 +44,10 @@ import com.axolet.tandem.data.StreamOption
 import com.axolet.tandem.data.StremioAccount
 import com.axolet.tandem.data.StremioAccountClient
 import com.axolet.tandem.data.StremioApiException
+import com.axolet.tandem.data.StremioLinkRead
 import com.axolet.tandem.data.StremioSync
 import com.axolet.tandem.data.SubtitleOption
+import com.axolet.tandem.data.awaitLinkApproval
 import com.axolet.tandem.data.cleanSearchInput
 import com.axolet.tandem.data.progressKey
 import com.axolet.tandem.engine.EngineException
@@ -69,6 +71,7 @@ import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.AppTab
 import com.axolet.tandem.ui.LibrarySource
+import com.axolet.tandem.ui.LinkSignIn
 import com.axolet.tandem.ui.PlaybackUi
 import com.axolet.tandem.ui.PlayerProgress
 import com.axolet.tandem.ui.PlayerTrack
@@ -174,6 +177,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /** The running account sync, so switching the shelf back to this phone can stop it. */
     private var syncJob: Job? = null
+
+    /** The waiting QR / link sign-in, so closing the sheet or changing mode stops the polls. */
+    private var linkSignInJob: Job? = null
 
     /** Routine pulls are throttled so switching apps does not hit the account every minute. */
     private var lastAutoSyncAt = 0L
@@ -1813,6 +1819,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     // ------------------------------------------------------------------ account
 
     override fun showAccount(show: Boolean) {
+        // A sheet that closes must not keep polling Stremio for a code nobody can see.
+        if (!show) cancelLinkSignIn()
         mutableState.update { it.copy(accountSheet = show, accountError = null) }
     }
 
@@ -1822,6 +1830,55 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun signInWithToken(token: String) = authenticate {
         accountClient.loginWithToken(token)
+    }
+
+    /**
+     * Stremio's own password-free flow: create a code, show it as a QR, and read it until Stremio
+     * confirms. Network work stays on IO, and the wait stops on cancel, success or failure.
+     */
+    override fun startLinkSignIn() {
+        if (state.value.account != null || state.value.accountBusy) return
+        linkSignInJob?.cancel()
+        linkSignInJob = viewModelScope.launch {
+            mutableState.update { it.copy(linkSignIn = LinkSignIn.Waiting(), accountError = null) }
+            try {
+                if (!withContext(Dispatchers.IO) { accountStore.secure }) {
+                    val text = "This phone can't store a sign-in securely, so Tandem can't sign in here."
+                    mutableState.update { it.copy(linkSignIn = LinkSignIn.Failed(text)) }
+                    return@launch
+                }
+                val link = withContext(Dispatchers.IO) { accountClient.linkCreate() }
+                mutableState.update { it.copy(linkSignIn = LinkSignIn.Waiting(link.code, link.link)) }
+                val result = awaitLinkApproval(
+                    code = link.code,
+                    read = { code -> withContext(Dispatchers.IO) { accountClient.linkRead(code) } },
+                )
+                when (result) {
+                    is StremioLinkRead.AuthKey -> {
+                        mutableState.update { it.copy(linkSignIn = LinkSignIn.SigningIn) }
+                        authenticate { accountClient.loginWithToken(result.key) }
+                    }
+                    is StremioLinkRead.Failed ->
+                        mutableState.update { it.copy(linkSignIn = LinkSignIn.Failed(result.message)) }
+                    // The wait retries dropped reads itself; this only keeps the branches honest.
+                    is StremioLinkRead.Unreachable ->
+                        mutableState.update { it.copy(linkSignIn = LinkSignIn.Failed(result.message)) }
+                    StremioLinkRead.Pending -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { it.copy(linkSignIn = LinkSignIn.Failed(accountMessage(e))) }
+            }
+        }
+    }
+
+    override fun cancelLinkSignIn() {
+        linkSignInJob?.cancel()
+        linkSignInJob = null
+        if (state.value.linkSignIn != LinkSignIn.Idle) {
+            mutableState.update { it.copy(linkSignIn = LinkSignIn.Idle) }
+        }
     }
 
     override fun signOut() {
@@ -1911,6 +1968,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                         account = account,
                         accountBusy = false,
                         accountError = null,
+                        linkSignIn = LinkSignIn.Idle,
                         settings = it.settings.copy(librarySource = LibrarySource.STREMIO),
                     )
                 }
@@ -1920,8 +1978,18 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val text = accountMessage(e)
                 mutableState.update {
-                    it.copy(accountBusy = false, accountError = accountMessage(e))
+                    it.copy(
+                        accountBusy = false,
+                        accountError = text,
+                        // An approved code that still failed to sign in belongs in the QR body,
+                        // not in a "waiting" line that would never move again.
+                        linkSignIn = when (it.linkSignIn) {
+                            LinkSignIn.SigningIn -> LinkSignIn.Failed(text)
+                            else -> it.linkSignIn
+                        },
+                    )
                 }
             }
         }

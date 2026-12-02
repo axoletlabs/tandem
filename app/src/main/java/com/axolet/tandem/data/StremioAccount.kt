@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.io.IOException
+import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -120,6 +121,7 @@ class AccountStore(context: Context) {
 internal class StremioAccountClient(
     private val transport: HttpTransport,
     private val baseUrl: String = API_URL,
+    private val linkBaseUrl: String = LINK_URL,
 ) {
     suspend fun login(email: String, password: String): StremioAccount {
         val address = email.trim()
@@ -145,6 +147,60 @@ internal class StremioAccountClient(
             put("token", token)
         }
         return session(post("loginWithToken", body))
+    }
+
+    /**
+     * Asks Stremio's Link API for a password-free sign-in code, the flow the official Stremio
+     * clients offer. The user approves the returned [StremioLink.link] on Stremio's own site;
+     * Tandem only polls [linkRead] for the session key.
+     */
+    suspend fun linkCreate(): StremioLink {
+        val root = get(linkBaseUrl + "create?type=Create")
+        val body = (root["result"] as? JsonObject) ?: root
+        val error = body["error"] as? JsonObject
+        if (error != null) {
+            val errorCode = (error["code"] as? JsonPrimitive)?.longOrNull
+            throw StremioApiException(apiMessage(error, errorCode), errorCode)
+        }
+        val code = body["code"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val link = body["link"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (code.isEmpty() || !link.startsWith("https://")) {
+            throw StremioApiException("Stremio didn't send a sign-in link. Try again.")
+        }
+        return StremioLink(
+            code = code,
+            link = link,
+            qrcode = body["qrcode"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+        )
+    }
+
+    /**
+     * One read of a link sign-in. Stremio answers error 101 while nobody has approved the code
+     * yet and the session key once somebody has; any other API error is final. A request that
+     * never reaches Stremio is [StremioLinkRead.Unreachable] so the wait can retry it.
+     */
+    suspend fun linkRead(code: String): StremioLinkRead {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) {
+            return StremioLinkRead.Failed("Stremio didn't send a sign-in code. Try again.")
+        }
+        val root = try {
+            get(linkBaseUrl + "read?type=Read&code=" + URLEncoder.encode(trimmed, "UTF-8"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            return StremioLinkRead.Unreachable(transportMessage(e))
+        }
+        val body = (root["result"] as? JsonObject) ?: root
+        val error = body["error"] as? JsonObject
+        if (error != null) {
+            val errorCode = (error["code"] as? JsonPrimitive)?.longOrNull
+            if (errorCode == LINK_PENDING_CODE) return StremioLinkRead.Pending
+            return StremioLinkRead.Failed(apiMessage(error, errorCode))
+        }
+        val key = body["authKey"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return StremioLinkRead.Failed("Stremio didn't send a session key. Try again.")
+        return StremioLinkRead.AuthKey(key)
     }
 
     /** Ends the session server-side. A dead session is already signed out, so failures are quiet. */
@@ -250,6 +306,26 @@ internal class StremioAccountClient(
         )
     }
 
+    /** GETs [url] and parses the envelope, keeping Stremio's own error codes for the caller. */
+    private suspend fun get(url: String): JsonObject {
+        val response = try {
+            transport.execute(method = "GET", url = url, timeoutMs = TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpStatusException) {
+            throw StremioApiException(httpMessage(e.code), e.code.toLong(), e)
+        } catch (e: IOException) {
+            throw StremioApiException(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't reach Stremio. Check your connection and try again.",
+                null,
+                e,
+            )
+        }
+        return runCatching { AddonProtocol.json.parseToJsonElement(response.body).jsonObject }
+            .getOrElse { throw StremioApiException("Stremio sent an unreadable response.") }
+    }
+
     /** POSTs a request and unwraps `result`, translating Stremio's `error` envelope into copy. */
     private suspend fun post(path: String, body: JsonObject): JsonElement {
         val response = try {
@@ -304,6 +380,11 @@ internal class StremioAccountClient(
         }
     }
 
+    /** Network and parse failures get one readable sentence, never raw plumbing text. */
+    private fun transportMessage(error: IOException): String =
+        error.message?.takeIf { it.isNotBlank() }
+            ?: "Couldn't reach Stremio. Check your connection and try again."
+
     private fun httpMessage(code: Int): String = when (code) {
         in 500..599 -> "Stremio is having trouble. Try again in a moment."
         401, 403 -> "Stremio refused that sign-in."
@@ -313,10 +394,14 @@ internal class StremioAccountClient(
 
     private companion object {
         const val API_URL = "https://api.strem.io/api/"
+        const val LINK_URL = "https://link.stremio.com/api/v2/"
         const val LIBRARY_COLLECTION = "libraryItem"
         const val WRITE_BATCH = 40
         const val TIMEOUT_MS = 25_000L
         const val MIN_TOKEN_LENGTH = 8
+
+        /** Stremio's "Invalid or expired token": the code is real but not approved yet. */
+        const val LINK_PENDING_CODE = 101L
         val AUTH_KEY_PATTERN = Regex("\"authKey\"\\s*:\\s*\"([^\"]+)\"")
     }
 }

@@ -109,4 +109,88 @@ class StremioAccountClientTest {
         assertEquals("tt123", change["_id"]!!.jsonPrimitive.content)
         assertEquals("A Film", change["name"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun linkCreateReadsTheTopLevelShape() = runTest {
+        val linkTransport = FakeHttpTransport { call ->
+            assertEquals("GET", call.method)
+            assertNull(call.body)
+            assertTrue(call.url.startsWith("https://link.stremio.com/api/v2/create?type=Create"))
+            jsonResponse(
+                """
+                {"success":true,"code":"9NSA","link":"https://link.stremio.com/9NSA",
+                "qrcode":"https://link.stremio.com/qr?data=abc"}
+                """.trimIndent(),
+            )
+        }
+        val link = StremioAccountClient(linkTransport).linkCreate()
+        assertEquals("9NSA", link.code)
+        assertEquals("https://link.stremio.com/9NSA", link.link)
+        assertEquals("https://link.stremio.com/qr?data=abc", link.qrcode)
+    }
+
+    @Test
+    fun linkCreateReadsTheResultWrappedShape() = runTest {
+        val linkTransport = FakeHttpTransport {
+            jsonResponse(
+                """{"result":{"success":true,"code":"9NSA","link":"https://link.stremio.com/9NSA"}}""",
+            )
+        }
+        val link = StremioAccountClient(linkTransport).linkCreate()
+        assertEquals("9NSA", link.code)
+        assertEquals("https://link.stremio.com/9NSA", link.link)
+    }
+
+    @Test
+    fun linkReadIsPendingUntilStremioApproves() = runTest {
+        var approved = false
+        val linkTransport = FakeHttpTransport { call ->
+            assertEquals("GET", call.method)
+            assertNull(call.body)
+            assertTrue(call.url.endsWith("/read?type=Read&code=9NSA"))
+            if (approved) {
+                jsonResponse("""{"authKey":"session-key"}""")
+            } else {
+                jsonResponse("""{"error":{"code":101,"message":"Invalid or expired token"}}""")
+            }
+        }
+        val linkClient = StremioAccountClient(linkTransport)
+        assertEquals(StremioLinkRead.Pending, linkClient.linkRead("9NSA"))
+        approved = true
+        assertEquals(StremioLinkRead.AuthKey("session-key"), linkClient.linkRead("9NSA"))
+    }
+
+    @Test
+    fun linkReadAcceptsTheResultWrappedKey() = runTest {
+        val linkTransport = FakeHttpTransport {
+            jsonResponse("""{"result":{"authKey":"session-key"}}""")
+        }
+        assertEquals(
+            StremioLinkRead.AuthKey("session-key"),
+            StremioAccountClient(linkTransport).linkRead("9NSA"),
+        )
+    }
+
+    @Test
+    fun linkReadTurnsAnyOtherErrorIntoCopy() = runTest {
+        val linkTransport = FakeHttpTransport {
+            jsonResponse("""{"error":{"code":7,"message":"Something else"}}""")
+        }
+        val result = StremioAccountClient(linkTransport).linkRead("9NSA") as StremioLinkRead.Failed
+        assertEquals("Stremio couldn't do that (error 7).", result.message)
+    }
+
+    @Test
+    fun linkReadTreatsANonJsonBodyAsUnreachable() = runTest {
+        val linkTransport = FakeHttpTransport { jsonResponse("<html>Bad gateway</html>") }
+        val result = StremioAccountClient(linkTransport).linkRead("9NSA") as StremioLinkRead.Unreachable
+        assertEquals("Stremio sent an unreadable response.", result.message)
+    }
+
+    @Test
+    fun linkReadTreatsADroppedRequestAsUnreachable() = runTest {
+        val linkTransport = FakeHttpTransport { throw HttpTransportException("The connection dropped.") }
+        val result = StremioAccountClient(linkTransport).linkRead("9NSA") as StremioLinkRead.Unreachable
+        assertEquals("The connection dropped.", result.message)
+    }
 }

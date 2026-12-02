@@ -51,6 +51,22 @@ data class SyncStatus(
             phase == SyncPhase.UPLOADING || phase == SyncPhase.ADDONS
 }
 
+/**
+ * The password-free sign-in Stremio's own clients use: Tandem shows a code and link as a QR,
+ * the user approves it on Stremio's site, and Tandem polls until Stremio hands back the session.
+ */
+sealed interface LinkSignIn {
+    data object Idle : LinkSignIn
+
+    /** The code is still being created, or nobody has approved it yet. */
+    data class Waiting(val code: String = "", val link: String = "") : LinkSignIn
+
+    /** Stremio confirmed; Tandem is trading the key for a session. */
+    data object SigningIn : LinkSignIn
+
+    data class Failed(val message: String) : LinkSignIn
+}
+
 data class AppSettings(
     val name: String = "",
     val engineMode: EngineMode = EngineMode.STANDALONE,
@@ -186,6 +202,8 @@ data class UiState(
     val accountSheet: Boolean = false,
     val accountBusy: Boolean = false,
     val accountError: String? = null,
+    /** Where the QR / link sign-in stands; [LinkSignIn.Idle] whenever it is not running. */
+    val linkSignIn: LinkSignIn = LinkSignIn.Idle,
     /** Progress and outcome of the last account sync. */
     val sync: SyncStatus = SyncStatus(),
     /** The installed addon set, in the order that decides sources and Discover rails. */
@@ -286,6 +304,10 @@ interface TandemModel {
     fun showAccount(show: Boolean)
     fun signIn(email: String, password: String)
     fun signInWithToken(token: String)
+    /** Starts Stremio's QR / link sign-in, or restarts it after a failure. */
+    fun startLinkSignIn()
+    /** Stops the QR / link sign-in; the sheet calls this when it closes or the mode changes. */
+    fun cancelLinkSignIn()
     fun signOut()
     fun syncNow()
     fun setLibrarySource(source: LibrarySource)

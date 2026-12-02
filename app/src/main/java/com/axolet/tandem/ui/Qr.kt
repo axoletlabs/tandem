@@ -58,7 +58,12 @@ import kotlinx.coroutines.withContext
  * [Bitmap.setPixels] pass off the main thread.
  */
 @Composable
-fun QrCodeImage(text: String, size: Dp = 168.dp, modifier: Modifier = Modifier) {
+fun QrCodeImage(
+    text: String,
+    size: Dp = 168.dp,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Room QR code",
+) {
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = text) {
         value = withContext(Dispatchers.Default) {
             runCatching {
@@ -91,7 +96,7 @@ fun QrCodeImage(text: String, size: Dp = 168.dp, modifier: Modifier = Modifier) 
         if (image != null) {
             Image(
                 bitmap = image.asImageBitmap(),
-                contentDescription = "Room QR code",
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
                 // Nearest-neighbour keeps module edges square instead of the smeared, grey
                 // pixels bilinear scaling produces on a high-density screen.

@@ -1,5 +1,9 @@
 package com.axolet.tandem.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
@@ -62,7 +67,7 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var email by remember(account) { mutableStateOf(account?.email.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
-    var useToken by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(SignInMode.SCAN) }
     var reveal by remember { mutableStateOf(false) }
     var signInSubmitted by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -74,6 +79,11 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
         WpSheet(onDismiss = if (confirmSignOut) cancelSignOut else onDismiss) { sheet ->
             LaunchedEffect(signInSubmitted, account) {
                 if (signInSubmitted && account != null) sheet.close()
+            }
+            // Approval reaches the view model, so a completed QR sign-in leaves the sheet the
+            // same way a typed one does instead of showing a stale waiting line.
+            LaunchedEffect(state.linkSignIn) {
+                if (state.linkSignIn is LinkSignIn.SigningIn) signInSubmitted = true
             }
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
@@ -96,14 +106,14 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                         SignInBody(
                             model = model,
                             state = state,
+                            mode = mode,
+                            onMode = { mode = it },
                             email = email,
                             onEmail = { email = it },
                             password = password,
                             onPassword = { password = it },
                             token = token,
                             onToken = { token = it },
-                            useToken = useToken,
-                            onToggleToken = { useToken = !useToken },
                             reveal = reveal,
                             onReveal = { reveal = !reveal },
                             passwordFocus = passwordFocus,
@@ -152,33 +162,41 @@ private fun SignOutBody(onCancel: () -> Unit, onSignOut: () -> Unit) {
     Spacer(Modifier.navigationBarsPadding().height(14.dp))
 }
 
+/** The three ways to sign in. Scan is first: Stremio confirms, so no password passes through. */
+internal enum class SignInMode { SCAN, PASSWORD, TOKEN }
+
 @Composable
 private fun SignInBody(
     model: TandemModel,
     state: UiState,
+    mode: SignInMode,
+    onMode: (SignInMode) -> Unit,
     email: String,
     onEmail: (String) -> Unit,
     password: String,
     onPassword: (String) -> Unit,
     token: String,
     onToken: (String) -> Unit,
-    useToken: Boolean,
-    onToggleToken: () -> Unit,
     reveal: Boolean,
     onReveal: () -> Unit,
     passwordFocus: FocusRequester,
     onNextField: () -> Unit,
     onSubmit: () -> Unit,
 ) {
+    // The code belongs to the moment the mode is shown: create it on entry, drop it on exit,
+    // so a sheet left open never keeps Stremio polling for a code nobody is looking at.
+    LaunchedEffect(mode) {
+        if (mode == SignInMode.SCAN) model.startLinkSignIn() else model.cancelLinkSignIn()
+    }
     val ready = when {
         state.accountBusy || state.account != null -> false
-        useToken -> token.isNotBlank()
+        mode == SignInMode.TOKEN -> token.isNotBlank()
         else -> email.isNotBlank() && password.isNotEmpty()
     }
     val submit = {
         if (ready) {
             onSubmit()
-            if (useToken) model.signInWithToken(token) else model.signIn(email, password)
+            if (mode == SignInMode.TOKEN) model.signInWithToken(token) else model.signIn(email, password)
         }
     }
 
@@ -189,106 +207,205 @@ private fun SignInBody(
         Wp.SecondaryLabel,
         Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
-    InsetGroup {
-        FieldRow(if (useToken) "Sign-in token" else "Email") {
-            if (useToken) {
-                PlainTextField(
-                    value = token,
-                    onValueChange = onToken,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = "Paste the auth key",
-                    imeAction = ImeAction.Done,
-                    contentType = ContentType.Username,
-                    keyboardActions = KeyboardActions(onDone = { if (ready) submit() }),
-                )
-            } else {
-                PlainTextField(
-                    value = email,
-                    onValueChange = onEmail,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = "you@example.com",
-                    keyboardType = KeyboardType.Email,
-                    imeAction = ImeAction.Next,
-                    contentType = ContentType.EmailAddress,
-                    keyboardActions = KeyboardActions(onNext = { onNextField() }),
-                )
-            }
-        }
-        if (!useToken) {
-            GroupDivider()
-            FieldRow("Password") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+    if (mode == SignInMode.SCAN) {
+        LinkSignInPanel(model, state)
+    } else {
+        InsetGroup {
+            FieldRow(if (mode == SignInMode.TOKEN) "Sign-in token" else "Email") {
+                if (mode == SignInMode.TOKEN) {
                     PlainTextField(
-                        value = password,
-                        onValueChange = onPassword,
-                        modifier = Modifier.weight(1f).focusRequester(passwordFocus),
-                        placeholder = "Stremio password",
-                        keyboardType = KeyboardType.Password,
+                        value = token,
+                        onValueChange = onToken,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "Paste the auth key",
                         imeAction = ImeAction.Done,
-                        visualTransformation = if (reveal) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        contentType = ContentType.Password,
+                        contentType = ContentType.Username,
                         keyboardActions = KeyboardActions(onDone = { if (ready) submit() }),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .heightIn(min = WpMetrics.MinTouch)
-                            .clickable(onClick = onReveal, indication = null, interactionSource = null)
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WpText(
-                            if (reveal) "Hide" else "Show",
-                            WpType.SubMedium,
-                            Wp.Accent,
+                } else {
+                    PlainTextField(
+                        value = email,
+                        onValueChange = onEmail,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "you@example.com",
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                        contentType = ContentType.EmailAddress,
+                        keyboardActions = KeyboardActions(onNext = { onNextField() }),
+                    )
+                }
+            }
+            if (mode == SignInMode.PASSWORD) {
+                GroupDivider()
+                FieldRow("Password") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PlainTextField(
+                            value = password,
+                            onValueChange = onPassword,
+                            modifier = Modifier.weight(1f).focusRequester(passwordFocus),
+                            placeholder = "Stremio password",
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                            visualTransformation = if (reveal) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            contentType = ContentType.Password,
+                            keyboardActions = KeyboardActions(onDone = { if (ready) submit() }),
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .heightIn(min = WpMetrics.MinTouch)
+                                .clickable(onClick = onReveal, indication = null, interactionSource = null)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WpText(
+                                if (reveal) "Hide" else "Show",
+                                WpType.SubMedium,
+                                Wp.Accent,
+                            )
+                        }
                     }
                 }
             }
+            GroupDivider()
+            GroupRow(onClick = submit) {
+                WpText(
+                    when {
+                        state.accountBusy -> "Signing in…"
+                        else -> "Sign in"
+                    },
+                    WpType.Body,
+                    if (ready || state.accountBusy) Wp.Accent else Wp.Tertiary,
+                    Modifier.weight(1f),
+                )
+                if (state.accountBusy) Spinner(size = 18.dp)
+            }
         }
-        GroupDivider()
-        GroupRow(onClick = submit) {
+        if (state.accountError != null) {
             WpText(
-                when {
-                    state.accountBusy -> "Signing in…"
-                    else -> "Sign in"
-                },
-                WpType.Body,
-                if (ready || state.accountBusy) Wp.Accent else Wp.Tertiary,
-                Modifier.weight(1f),
+                state.accountError,
+                WpType.Sub,
+                Wp.Red,
+                Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
             )
-            if (state.accountBusy) Spinner(size = 18.dp)
         }
-    }
-    if (state.accountError != null) {
-        WpText(
-            state.accountError,
-            WpType.Sub,
-            Wp.Red,
-            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
-        )
     }
     Spacer(Modifier.height(10.dp))
     InsetGroup {
-        GroupRow(onClick = onToggleToken) {
-            WpText(
-                if (useToken) "Use your email and password" else "Use a sign-in token",
-                WpType.Body,
-                Wp.Accent,
-                Modifier.weight(1f),
-            )
-        }
+        SourceRow(
+            title = "Scan with Stremio",
+            subtitle = "Approve on Stremio's site",
+            icon = WpIcons.Qr,
+            selected = mode == SignInMode.SCAN,
+            onClick = { onMode(SignInMode.SCAN) },
+        )
+        GroupDivider()
+        SourceRow(
+            title = "Email and password",
+            subtitle = "Type your Stremio password",
+            icon = WpIcons.Person,
+            selected = mode == SignInMode.PASSWORD,
+            onClick = { onMode(SignInMode.PASSWORD) },
+        )
+        GroupDivider()
+        SourceRow(
+            title = "Sign-in token",
+            subtitle = "Paste a session key",
+            icon = WpIcons.Link,
+            selected = mode == SignInMode.TOKEN,
+            onClick = { onMode(SignInMode.TOKEN) },
+        )
     }
     WpText(
-        "Tandem never sees your password: Stremio returns a session key that stays encrypted on this phone.",
+        "Your password goes only to api.strem.io and is never stored. Stremio returns a " +
+            "session key that stays encrypted on this phone.",
         WpType.Micro,
         Wp.SecondaryLabel,
         Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
     )
+}
+
+/**
+ * The QR Stremio's own clients show: the code as a locally drawn QR, the same link as text, and
+ * what Tandem is doing while it waits. Approving happens on Stremio's site, never in Tandem.
+ */
+@Composable
+private fun LinkSignInPanel(model: TandemModel, state: UiState) {
+    val context = LocalContext.current
+    val linkSignIn = state.linkSignIn
+    val link = (linkSignIn as? LinkSignIn.Waiting)?.link.orEmpty()
+    val failure = linkSignIn as? LinkSignIn.Failed
+    WpText(
+        "Scan this with your phone's camera, or open the link in a browser where you're signed " +
+            "in to Stremio. Tandem signs in as soon as Stremio confirms.",
+        WpType.Sub,
+        Wp.SecondaryLabel,
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+    )
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (link.isNotBlank()) {
+            QrCodeImage(text = link, size = 176.dp, contentDescription = "Stremio sign-in QR code")
+            Spacer(Modifier.height(12.dp))
+            WpText(link, WpType.Micro, Wp.SecondaryLabel, textAlign = TextAlign.Center)
+        } else {
+            Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
+                Spinner(size = 24.dp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (failure != null) {
+            WpText(failure.message, WpType.Sub, Wp.Red, textAlign = TextAlign.Center)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spinner(size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                WpText(
+                    if (linkSignIn == LinkSignIn.SigningIn) "Signing in…" else "Waiting for Stremio…",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+    if (link.isNotBlank() || failure != null) {
+        InsetGroup {
+            if (link.isNotBlank()) {
+                GroupRow(onClick = { openStremioLink(context, link) }) {
+                    WpText("Open link", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                    Icon(
+                        WpIcons.ArrowUpRight,
+                        contentDescription = null,
+                        tint = Wp.Tertiary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            if (failure != null) {
+                if (link.isNotBlank()) GroupDivider()
+                GroupRow(onClick = { model.startLinkSignIn() }) {
+                    WpText("Try again", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** The link opens in the browser the user is already signed in to Stremio with. */
+private fun openStremioLink(context: Context, link: String) {
+    if (link.isBlank()) return
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+    } catch (_: ActivityNotFoundException) {
+        // No browser on this device; the link stays visible to open elsewhere.
+    }
 }
 
 @Composable
