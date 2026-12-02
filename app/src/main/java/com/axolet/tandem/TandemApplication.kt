@@ -21,6 +21,7 @@ import okhttp3.Cache
 import okhttp3.OkHttpClient
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.axolet.tandem.data.Ipv4FirstDns
 import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.images.PosterImageLoader
 
@@ -45,6 +46,9 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cache(httpCache)
+            // Artwork proved that this carrier black-holes IPv6 to the Stremio CDN while IPv4
+            // answers instantly; the catalog and relay paths get the same order.
+            .dns(Ipv4FirstDns())
             // Six catalog rails go to one host on the first screen; OkHttp's default of five
             // per host queues the sixth behind everything that came before it.
             .dispatcher(
@@ -80,7 +84,7 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("Tandem/${BuildConfig.VERSION_NAME}")
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(45_000)
+            .setReadTimeoutMs(90_000)
             .setAllowCrossProtocolRedirects(true)
         val player = ExoPlayer.Builder(
             this,
@@ -89,12 +93,14 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
             androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true),
         )
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
-            // Start on a quarter-second of media instead of ExoPlayer's default full second: on a
-            // torrent the first frame is what the user is waiting for, and the engine keeps
-            // filling behind it. The rebuffer gate stays short for the same reason.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(4_000, 30_000, 250, 1_000)
+                    // Start on a quarter second of media instead of ExoPlayer's default full
+                    // second: on a torrent the first frame is what the user is waiting for, and
+                    // the engine keeps filling behind it. Afterwards keep a deep buffer, because
+                    // a measured 22 second torrent stall at 0:19 was invisible to a shallow one
+                    // and turned the first half-minute of a film into a spinner.
+                    .setBufferDurationsMs(15_000, 60_000, 250, 3_000)
                     .build(),
             )
             .setSeekBackIncrementMs(10_000)

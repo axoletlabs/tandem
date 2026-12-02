@@ -112,6 +112,7 @@ class StandaloneEngine internal constructor(
             if (closed) throw EngineException("The built-in engine has been closed.")
             val hash = normalizeHash(request.infoHash)
                 ?: throw EngineException("That source has an invalid info hash.")
+            val prepareStartedAt = System.currentTimeMillis()
 
             try {
                 changeLock.withLock {
@@ -170,6 +171,11 @@ class StandaloneEngine internal constructor(
                             awaitMetadata(handle, token, hash)
                         }
 
+                        android.util.Log.i(
+                            "TandemPlayback",
+                            "built-in ${if (cached != null) "descriptor" else "metadata"} after " +
+                                "${System.currentTimeMillis() - prepareStartedAt} ms",
+                        )
                         val files = entriesOf(info)
                         val index = FileSelection.pick(
                             files = files,
@@ -225,7 +231,7 @@ class StandaloneEngine internal constructor(
      * Warm only the metadata and peer discovery for a hash the user is likely to pick. Files stay
      * at IGNORE until [prepare] selects a file, and the next play can reuse the handle.
      */
-    override suspend fun preload(infoHash: String, trackers: List<String>) =
+    override suspend fun preload(infoHash: String, trackers: List<String>, fileIndex: Int?) =
         withContext(Dispatchers.IO) {
             if (closed) return@withContext
             val hash = normalizeHash(infoHash) ?: return@withContext
@@ -237,6 +243,8 @@ class StandaloneEngine internal constructor(
                     val warm = addTorrent(ensureSession(), hash, trackers, cachedInfo(hash))
                     preloadRef.set(warm)
                 }
+                // Outside the lock: waiting for metadata must never hold up an actual play.
+                warmUpHead(hash, fileIndex)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LinkageError) {
@@ -245,6 +253,38 @@ class StandaloneEngine internal constructor(
                 // A warm-up that fails is invisible: play still does the real work.
             }
         }
+
+    /**
+     * Pull the first bytes of the likely file, plus the tail where a non-faststart MP4 keeps its
+     * index, while the person is still reading the source list. Measured on the phone: the swarm
+     * needs about twenty seconds to ramp from a handful of peers to a few MB/s, and every second
+     * of that ramp spent waiting for a tap is a second the film does not start.
+     */
+    private suspend fun warmUpHead(hash: String, fileIndex: Int?) {
+        val warm = preloadRef.get()?.takeIf { it.hash == hash } ?: return
+        val info = cachedInfo(hash) ?: runCatching {
+            withTimeoutOrNull(PRELOAD_METADATA_MS) { awaitMetadata(warm.handle, generation.get(), hash) }
+        }.getOrNull() ?: return
+        if (closed || activeRef.get() != null || preloadRef.get()?.hash != hash) return
+        val index = runCatching {
+            FileSelection.pick(entriesOf(info), fileIndex, null)
+        }.getOrNull() ?: return
+        val files = Priority.array(Priority.IGNORE, info.numFiles())
+        if (index in files.indices) files[index] = Priority.DEFAULT
+        runCatching { warm.handle.prioritizeFiles(files) }
+        val stream = runCatching { buildStream(hash, index, warm.handle, info, warm.directory) }.getOrNull() ?: return
+        val startedAt = System.currentTimeMillis()
+        prioritizeWindow(stream, 0, initialWindow(stream))
+        if (stream.fileSize > TAIL_BYTES) {
+            prioritizeWindow(stream, stream.fileSize - TAIL_BYTES, stream.fileSize - 1)
+        }
+        runCatching { warm.handle.resume() }
+        android.util.Log.i(
+            PLAYBACK_LOG_TAG,
+            "warm head of ${stream.name.take(48)} started, ${stream.fileSize} bytes, " +
+                "${System.currentTimeMillis() - startedAt} ms to arm",
+        )
+    }
 
     override fun cancelPreload() {
         val stale = preloadRef.get() ?: return
@@ -394,6 +434,7 @@ class StandaloneEngine internal constructor(
         val last = active.pieceAt(endExclusive - 1)
         var lastVerified = -1
         var lastChangeAt = System.currentTimeMillis()
+        val waitStartedAt = lastChangeAt
         var announced = false
 
         while (true) {
@@ -420,8 +461,27 @@ class StandaloneEngine internal constructor(
             if (verified != lastVerified) {
                 lastVerified = verified
                 lastChangeAt = System.currentTimeMillis()
-            } else if (System.currentTimeMillis() - lastChangeAt > STALL_TIMEOUT_MS) {
-                throw IOException("No peers are sending the parts needed for this position.")
+            } else {
+                val now = System.currentTimeMillis()
+                if (now - lastChangeAt > STALL_TIMEOUT_MS) {
+                    // Pieces for this range are standing still, but the swarm may be busy
+                    // elsewhere: a measured play pulled 1.2 MB/s from 18 peers while the head of
+                    // the file did not move, and failing at 25 s turned a slow start into "the
+                    // stream connection failed". While bytes keep arriving, keep waiting.
+                    val rate = runCatching {
+                        active.handle.status().downloadPayloadRate().toLong()
+                    }.getOrNull() ?: 0L
+                    val swarmBusy = rate >= MIN_ACTIVE_RATE_BPS
+                    if (!swarmBusy || now - waitStartedAt > ACTIVE_STALL_TIMEOUT_MS) {
+                        android.util.Log.i(
+                            PLAYBACK_LOG_TAG,
+                            "range pieces $first..$last stalled ${now - lastChangeAt} ms " +
+                                "waited ${now - waitStartedAt} ms at $rate B/s, $verified of " +
+                                "${last - first + 1} present",
+                        )
+                        throw IOException("No peers are sending the parts needed for this position.")
+                    }
+                }
             }
             if (!announced) {
                 announced = true
@@ -464,17 +524,38 @@ class StandaloneEngine internal constructor(
 
     /** Keep container headers and each reader's window wanted, including guests on the LAN. */
     private fun updateWantedPieces(active: ActiveStream, reset: Boolean = false) {
+        val head = active.firstPiece..active.pieceAt(initialWindow(active))
+        val tail = if (active.fileSize > TAIL_BYTES) {
+            active.pieceAt(active.fileSize - TAIL_BYTES)..active.lastPiece
+        } else {
+            IntRange.EMPTY
+        }
+        val windows = buildList {
+            active.latestWindow?.let { add(it) }
+            addAll(active.readerWindows.values)
+        }
         val wanted = buildSet {
-            addAll(active.firstPiece..active.pieceAt(initialWindow(active)))
-            if (active.fileSize > TAIL_BYTES) {
-                addAll(active.pieceAt(active.fileSize - TAIL_BYTES)..active.lastPiece)
+            addAll(head)
+            addAll(tail)
+            windows.forEach { addAll(it) }
+        }
+        // Only the pieces the player is about to read are urgent. Everything else in the window
+        // still downloads, but at the default priority, so the swarm finishes the next few
+        // megabytes instead of spreading requests over a whole minute of film. Measured on a
+        // phone: 121 s to the first frame with 33 peers while every wanted piece was equally
+        // urgent.
+        val urgent = buildSet {
+            addAll(active.firstPiece..active.pieceAt(HEAD_URGENT_BYTES))
+            addAll(tail)
+            windows.forEach { window ->
+                addAll(window.first..minOf(window.last, window.first + urgentPieces(active) - 1))
             }
-            active.latestWindow?.let { addAll(it) }
-            active.readerWindows.values.forEach { addAll(it) }
         }
         if (reset || active.wantedPieces.isEmpty()) {
             val priorities = Priority.array(Priority.IGNORE, active.info.numPieces())
-            for (piece in wanted) priorities[piece] = Priority.TOP_PRIORITY
+            for (piece in wanted) {
+                priorities[piece] = if (piece in urgent) Priority.TOP_PRIORITY else Priority.DEFAULT
+            }
             runCatching { active.handle.prioritizePieces(priorities) }
         } else {
             for (piece in active.wantedPieces) {
@@ -484,15 +565,29 @@ class StandaloneEngine internal constructor(
                 }
             }
             for (piece in wanted) {
-                if (piece !in active.wantedPieces) runCatching { active.handle.piecePriority(piece, Priority.TOP_PRIORITY) }
+                val nowUrgent = piece in urgent
+                val wasUrgent = piece in active.urgentPieces
+                if (piece !in active.wantedPieces || nowUrgent != wasUrgent) {
+                    runCatching {
+                        active.handle.piecePriority(
+                            piece,
+                            if (nowUrgent) Priority.TOP_PRIORITY else Priority.DEFAULT,
+                        )
+                    }
+                }
             }
         }
         active.wantedPieces = wanted
+        active.urgentPieces = urgent
     }
+
+    /** The urgent slice of a read window, in pieces, capped so it stays a few megabytes. */
+    private fun urgentPieces(active: ActiveStream): Int =
+        (READ_URGENT_BYTES / active.pieceLength.coerceAtLeast(1)).toInt().coerceIn(2, 64)
 
     /** Read ahead by roughly a fixed byte window, not a fixed piece count. */
     private fun readAheadPieces(active: ActiveStream): Int =
-        (WINDOW_BYTES / active.pieceLength.coerceAtLeast(1)).toInt().coerceIn(2, 64)
+        (WINDOW_BYTES / active.pieceLength.coerceAtLeast(1)).toInt().coerceIn(2, 192)
 
     /**
      * Prioritise the start of the file (container header), the resume offset the player is about
@@ -974,6 +1069,7 @@ class StandaloneEngine internal constructor(
         val readerWindows = HashMap<Any, IntRange>()
         var latestWindow: IntRange? = null
         var wantedPieces: Set<Int> = emptySet()
+        var urgentPieces: Set<Int> = emptySet()
 
         fun close() {
             closed = true
@@ -990,16 +1086,34 @@ class StandaloneEngine internal constructor(
 
     private companion object {
         const val CHUNK_BYTES = 256 * 1024
-        /** Read-ahead window in bytes; converted to pieces with the torrent's piece length. */
-        const val WINDOW_BYTES = 8L * 1024 * 1024
-        const val INITIAL_WINDOW_BYTES = 4L * 1024 * 1024
+        /**
+         * Read-ahead window in bytes; converted to pieces with the torrent's piece length.
+         * Measured on the phone: 8 MB is six seconds of a 1080p film, so the player's own buffer
+         * could never fill past that and a single slow piece stopped playback for 22 seconds.
+         * 48 MB is roughly half a minute of the same stream, which is the buffer the player asks
+         * for, and it gives the swarm something to work on ahead of the play head.
+         */
+        const val WINDOW_BYTES = 48L * 1024 * 1024
+        /** The head of the file the container needs before anything can be decoded. */
+        const val HEAD_URGENT_BYTES = 4L * 1024 * 1024
+        /** The slice ahead of the play head that is topped over the rest of the window. */
+        const val READ_URGENT_BYTES = 4L * 1024 * 1024
+        const val INITIAL_WINDOW_BYTES = 16L * 1024 * 1024
         const val TAIL_BYTES = 2L * 1024 * 1024
         const val POLL_MS = 20L
         const val STALL_TIMEOUT_MS = 25_000L
+        /** Below this the swarm looks idle, so a still range really is dead. */
+        const val MIN_ACTIVE_RATE_BPS = 64L * 1024
+        /** Longest a single range may wait while the swarm is still delivering bytes. */
+        const val ACTIVE_STALL_TIMEOUT_MS = 60_000L
         const val METADATA_TIMEOUT_MS = 60_000L
+        /** Cap on the metadata wait inside a warm-up; a play still does the real waiting. */
+        const val PRELOAD_METADATA_MS = 20_000L
         const val SEEK_DEADLINE_PIECES = 12
         const val SEEK_DEADLINE_MS = 2_000
         const val LOW_STORAGE_MESSAGE = "Free some space on this phone to use the built-in player."
         val HASH = Regex("^[a-f0-9]{40}$")
     }
 }
+
+private const val PLAYBACK_LOG_TAG = "TandemPlayback"

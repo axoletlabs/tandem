@@ -1,6 +1,8 @@
 package com.axolet.tandem.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.data.StorageBucket
@@ -363,24 +370,12 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
                 Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
             )
         } else {
-            Column(
-                Modifier
-                    .padding(horizontal = WpMetrics.GroupTextInset)
-                    .padding(top = 4.dp, bottom = 12.dp),
+            StorageSummary(state.storageTotal, state.storageFree, buckets)
+            InsetGroup(
+                header = "Temporary files",
+                footer = "Artwork and catalogs come back when they are needed. " +
+                    "Clearing never removes a download or where you left off. Stremio manages its own cache.",
             ) {
-                WpText(
-                    "${StorageAudit.format(state.storageTotal)} in temporary files",
-                    WpType.Title.copy(fontFeatureSettings = "tnum"),
-                    Wp.Label,
-                )
-                WpText(
-                    "${StorageAudit.format(state.storageFree)} free on this phone",
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 3.dp),
-                )
-            }
-            InsetGroup(footer = "Stremio manages its own cache.") {
                 buckets.forEachIndexed { index, bucket ->
                     if (index > 0) GroupDivider()
                     StorageBucketRow(
@@ -397,18 +392,95 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
                     GroupRow(
                         onClick = if (state.storageClearing) null else ({ model.clearStorage(StorageAudit.ALL) }),
                     ) {
+                        Icon(
+                            WpIcons.Trash,
+                            contentDescription = null,
+                            tint = if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
                         WpText(
                             if (state.storageClearing) "Clearing…" else "Clear unused files",
                             WpType.Body,
                             if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
                             Modifier.weight(1f),
                         )
-                        WpText(StorageAudit.format(clearable), WpType.Sub, Wp.SecondaryLabel)
+                        WpText(
+                            StorageAudit.format(clearable),
+                            WpType.Sub.copy(fontFeatureSettings = "tnum"),
+                            Wp.SecondaryLabel,
+                        )
                     }
                 }
             }
         }
         Spacer(Modifier.navigationBarsPadding().height(16.dp))
+    }
+}
+
+/** The one number that matters, what it is made of, and how much room is left around it. */
+@Composable
+private fun StorageSummary(total: Long, free: Long, buckets: List<StorageBucket>) {
+    Column(
+        Modifier
+            .padding(horizontal = WpMetrics.GroupTextInset)
+            .padding(top = 2.dp, bottom = 18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                WpText(
+                    StorageAudit.format(total),
+                    WpType.LargeTitle.copy(fontSize = 30.sp, lineHeight = 34.sp, fontFeatureSettings = "tnum"),
+                    Wp.Label,
+                )
+                WpText(
+                    "In temporary files",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 3.dp),
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                WpText(
+                    StorageAudit.format(free),
+                    WpType.Sub.copy(fontFeatureSettings = "tnum"),
+                    Wp.Label,
+                )
+                WpText("Free", WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 2.dp))
+            }
+        }
+        if (total > 0) {
+            Spacer(Modifier.height(14.dp))
+            StorageBar(buckets, total)
+        }
+    }
+}
+
+/** A hairline breakdown: one rounded segment per cache, largest first. */
+@Composable
+private fun StorageBar(buckets: List<StorageBucket>, total: Long) {
+    // The accent marks the biggest cache; the rest step down through the graphite scale.
+    val shades = listOf(Wp.Accent, Color(0xFF636366), Color(0xFF48484A), Color(0xFF3A3A3C), Color(0xFF2C2C2E))
+    Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+        val gap = 3.dp.toPx()
+        val radiusPx = size.height / 2f
+        val radius = CornerRadius(radiusPx)
+        val ordered = buckets.filter { it.bytes > 0 }.sortedByDescending { it.bytes }
+        var x = 0f
+        ordered.forEachIndexed { index, bucket ->
+            val remaining = size.width - x
+            if (remaining <= radiusPx) return@Canvas
+            val width = (size.width * (bucket.bytes.toFloat() / total))
+                .coerceAtLeast(radiusPx * 2f)
+                .coerceAtMost(remaining)
+            drawRoundRect(
+                color = shades[index % shades.size],
+                topLeft = Offset(x, 0f),
+                size = Size(width, size.height),
+                cornerRadius = radius,
+            )
+            x += width + gap
+        }
     }
 }
 
@@ -419,43 +491,74 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
 @Composable
 private fun StorageBucketRow(bucket: StorageBucket, canClear: Boolean, onClear: () -> Unit) {
     GroupRow(onClick = null) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Wp.Tertiary.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                when (bucket.id) {
+                    StorageAudit.ENGINE -> WpIcons.Play
+                    StorageAudit.IMAGES -> WpIcons.Photo
+                    StorageAudit.CATALOGS -> WpIcons.Layers
+                    StorageAudit.HTTP -> WpIcons.Globe
+                    else -> WpIcons.Download
+                },
+                contentDescription = null,
+                tint = Wp.SecondaryLabel,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             WpText(bucket.label, WpType.Body, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (bucket.detail.isNotBlank()) {
                 WpText(
                     bucket.detail,
                     WpType.Micro,
                     Wp.SecondaryLabel,
-                    Modifier.padding(top = 2.dp),
+                    Modifier.padding(top = 1.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         WpText(
             StorageAudit.format(bucket.bytes),
             WpType.Sub.copy(fontFeatureSettings = "tnum"),
             Wp.SecondaryLabel,
-            Modifier.width(76.dp),
+            Modifier.width(66.dp),
             maxLines = 1,
             overflow = TextOverflow.Clip,
             textAlign = TextAlign.End,
         )
         Box(
             Modifier
-                .padding(start = 12.dp)
-                .width(52.dp)
+                .padding(start = 6.dp)
+                .width(66.dp)
+                // The pill is small; the target is the full row height.
                 .heightIn(min = WpMetrics.MinTouch)
                 .then(
                     if (canClear) {
-                        Modifier.clickableNoRipple(onClear).semantics { contentDescription = "Clear ${bucket.label}" }
+                        Modifier
+                            .clickableNoRipple(onClear)
+                            .semantics { contentDescription = "Clear ${bucket.label}" }
                     } else Modifier,
                 ),
-            contentAlignment = Alignment.CenterEnd,
+            contentAlignment = Alignment.Center,
         ) {
             if (canClear) {
-                WpText("Clear", WpType.SubMedium, Wp.Accent)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Wp.Tertiary.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    WpText("Clear", WpType.Caption, Wp.Accent)
+                }
             }
         }
     }

@@ -108,6 +108,9 @@ data class PlaybackUi(
     val season: Int = 0,
     val episode: Int = 0,
     val noSources: Boolean = false,
+    /** Whether a step to the neighbouring episode leads anywhere. */
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
 )
 
 data class PlayerTrack(val id: String, val label: String, val selected: Boolean)

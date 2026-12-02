@@ -193,6 +193,65 @@ object WpIcons {
         }
     }
 
+    /** Previous episode: a filled triangle against a stop bar. */
+    val EpisodePrev: ImageVector = wpIcon("wp-episode-prev") {
+        p(filled = true, strokeW = 0f) {
+            moveTo(5.4f, 5.8f)
+            lineTo(7.6f, 5.8f)
+            lineTo(7.6f, 18.2f)
+            lineTo(5.4f, 18.2f)
+            close()
+            moveTo(18.6f, 5.6f)
+            lineTo(18.6f, 18.4f)
+            lineTo(8.4f, 12f)
+            close()
+        }
+    }
+
+    /** Next episode, mirrored. */
+    val EpisodeNext: ImageVector = wpIcon("wp-episode-next") {
+        p(filled = true, strokeW = 0f) {
+            moveTo(16.4f, 5.8f)
+            lineTo(18.6f, 5.8f)
+            lineTo(18.6f, 18.2f)
+            lineTo(16.4f, 18.2f)
+            close()
+            moveTo(5.4f, 5.6f)
+            lineTo(15.6f, 12f)
+            lineTo(5.4f, 18.4f)
+            close()
+        }
+    }
+
+
+    /** Globe, for the network cache. */
+    val Globe: ImageVector = wpIcon("wp-globe") {
+        p {
+            circle(12f, 12f, 8.2f)
+            moveTo(3.9f, 9.2f)
+            lineTo(20.1f, 9.2f)
+            moveTo(3.9f, 14.8f)
+            lineTo(20.1f, 14.8f)
+            moveTo(12f, 3.8f)
+            curveTo(9.1f, 7.4f, 9.1f, 16.6f, 12f, 20.2f)
+            moveTo(12f, 3.8f)
+            curveTo(14.9f, 7.4f, 14.9f, 16.6f, 12f, 20.2f)
+        }
+    }
+
+    /** Arrow into a tray, for a downloaded update. */
+    val Download: ImageVector = wpIcon("wp-download") {
+        p {
+            moveTo(12f, 4.4f)
+            lineTo(12f, 14.8f)
+            moveTo(8.2f, 11.2f)
+            lineTo(12f, 15f)
+            lineTo(15.8f, 11.2f)
+            moveTo(5f, 18.8f)
+            lineTo(19f, 18.8f)
+        }
+    }
+
     /** Rounded rect with subtitle lines, for the tracks button. */
     val Subtitles: ImageVector = wpIcon("wp-subtitles") {
         p {

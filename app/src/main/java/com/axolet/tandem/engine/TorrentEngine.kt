@@ -32,10 +32,10 @@ interface TorrentEngine : AutoCloseable {
     suspend fun stop()
 
     /**
-     * Warm metadata and peer discovery for a hash the user is likely to play next, without
-     * downloading video data. Engines that resolve everything at prepare time ignore this.
+     * Warm metadata, peers and the head of the file the user is likely to play next.
+     * Engines that resolve everything at prepare time ignore this.
      */
-    suspend fun preload(infoHash: String, trackers: List<String>) = Unit
+    suspend fun preload(infoHash: String, trackers: List<String>, fileIndex: Int? = null) = Unit
 
     /** Drop the warm-up started by [preload] when the user moved on. */
     fun cancelPreload() = Unit

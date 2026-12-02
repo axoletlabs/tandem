@@ -237,7 +237,15 @@ class StremioEngine internal constructor(
                     }
                 }
             }
-            latest ?: throw EngineException(createFailureMessage(failure), failure)
+            // The last expression of this block is the function's return value; the log call
+            // must not become it.
+            val resolved = latest ?: throw EngineException(createFailureMessage(failure), failure)
+            android.util.Log.i(
+                PLAYBACK_TAG,
+                "stremio metadata after ${System.currentTimeMillis() - started} ms " +
+                    "(${resolved.peers} peers)",
+            )
+            resolved
         } finally {
             create.cancel()
             poll.cancel()
@@ -381,3 +389,5 @@ class StremioEngine internal constructor(
         val INFO_HASH = Regex("^[a-f0-9]{40}$")
     }
 }
+
+private const val PLAYBACK_TAG = "TandemPlayback"

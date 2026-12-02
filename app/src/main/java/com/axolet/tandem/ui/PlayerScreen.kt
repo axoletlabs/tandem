@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,17 +49,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +75,9 @@ import com.axolet.tandem.sync.RoomPhase
 import com.axolet.tandem.sync.RoomRole
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+/** The two round seek steps, ten seconds each like the players people already know. */
+private const val SEEK_STEP_MS = 10_000L
 
 /** How the video surface fills the window; cycles like a mainstream player. */
 enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1f) {
@@ -213,7 +216,6 @@ private fun Controls(
             playback = playback,
             engine = engine,
             isGuest = isGuest,
-            onOpenTracks = onOpenTracks,
             onOpenRoom = onOpenRoom,
             error = hasError,
         )
@@ -244,60 +246,75 @@ private fun Controls(
                 onRetry = model::retryPlayback,
                 onChangeSource = model::showSources,
                 onUseBuiltIn = model::useBuiltInEngine,
-                modifier = Modifier.weight(1f),
+                // A weighted child in a Column only takes the remaining height; without this the
+                // card hugs its text and sits against the left edge in landscape.
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SeekStepButton(back = true, iconSize = 34.dp) {
-                            model.seekTo((positionMs - 15_000).coerceAtLeast(0))
-                        }
-                        Spacer(Modifier.width(28.dp))
-                        val playInteraction = remember { MutableInteractionSource() }
-                        val playPressed by playInteraction.collectIsPressedAsState()
-                        val haptics = rememberHaptics()
-                        Box(
-                            Modifier
-                                .pressScale(playPressed, minScale = 0.92f)
-                                .size(72.dp)
-                                .clickable(interactionSource = playInteraction, indication = null) {
-                                    haptics.tap()
-                                    model.togglePlayback()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            // A spinner behind the play glyph is invisible; swap the glyph instead.
-                            if (playback.buffering) {
-                                Spinner(size = 40.dp, color = Wp.Label)
-                            } else {
-                                Icon(
-                                    if (playback.playing) WpIcons.Pause else WpIcons.Play,
-                                    contentDescription = if (playback.playing) "Pause" else "Play",
-                                    tint = Wp.Label,
-                                    modifier = Modifier.size(38.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(28.dp))
-                        SeekStepButton(back = false, iconSize = 34.dp) {
-                            if (durationMs > 0) {
-                                model.seekTo((positionMs + 15_000).coerceAtMost(durationMs))
-                            }
+                val showEpisodes = playback.seriesId != null && !isGuest
+                val playInteraction = remember { MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val haptics = rememberHaptics()
+                // One line, symmetric: the play button stays dead centre whether or not this
+                // title has episodes on either side of it.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    EpisodeStep(
+                        forward = false,
+                        visible = showEpisodes,
+                        enabled = playback.hasPrevious,
+                        onClick = model::previousEpisode,
+                    )
+                    SeekStepButton(back = true) {
+                        model.seekTo((positionMs - SEEK_STEP_MS).coerceAtLeast(0))
+                    }
+                    Box(
+                        Modifier
+                            .pressScale(playPressed, minScale = 0.92f)
+                            .size(84.dp)
+                            .clickable(interactionSource = playInteraction, indication = null) {
+                                haptics.tap()
+                                model.togglePlayback()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // A spinner behind the play glyph is invisible; swap the glyph instead.
+                        if (playback.buffering) {
+                            Spinner(size = 40.dp, color = Wp.Label)
+                        } else {
+                            Icon(
+                                if (playback.playing) WpIcons.Pause else WpIcons.Play,
+                                contentDescription = if (playback.playing) "Pause" else "Play",
+                                tint = Wp.Label,
+                                modifier = Modifier.size(40.dp),
+                            )
                         }
                     }
-                    if (playback.seriesId != null && !isGuest) {
-                        Row(
-                            Modifier.padding(top = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(26.dp),
-                        ) {
-                            EpisodeStep("Previous episode") { model.previousEpisode() }
-                            EpisodeStep("Next episode") { model.nextEpisode() }
+                    SeekStepButton(back = false) {
+                        if (durationMs > 0) {
+                            model.seekTo((positionMs + SEEK_STEP_MS).coerceAtMost(durationMs))
                         }
                     }
+                    EpisodeStep(
+                        forward = true,
+                        visible = showEpisodes,
+                        enabled = playback.hasNext,
+                        onClick = model::nextEpisode,
+                    )
                 }
             }
-            Timeline(model, positionMs, bufferedMs, durationMs, fit, onCycleFit)
+            val subtitlesOn = state.selectedSubtitle != null ||
+                state.subtitleTracks.any { it.selected && it.id != "text:off" }
+            Timeline(
+                model = model,
+                positionMs = positionMs,
+                bufferedMs = bufferedMs,
+                durationMs = durationMs,
+                fit = fit,
+                subtitlesOn = subtitlesOn,
+                onCycleFit = onCycleFit,
+                onOpenTracks = onOpenTracks,
+            )
         }
     }
 }
@@ -308,7 +325,6 @@ private fun TopBar(
     playback: PlaybackUi,
     engine: EngineStatus,
     isGuest: Boolean,
-    onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
     error: Boolean,
 ) {
@@ -374,46 +390,43 @@ private fun TopBar(
                         .padding(10.dp),
                 )
             }
-            Icon(
-                WpIcons.Subtitles,
-                contentDescription = "Audio and subtitles",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onOpenTracks)
-                    .padding(10.dp),
-            )
         }
     }
 }
 
-/** The resize control, small enough not to fight the transport row. */
+/** A small translucent pill for the transport row: size, subtitles. */
 @Composable
-private fun FitPill(fit: PlayerFit, onClick: () -> Unit) {
+private fun ControlPill(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    accent: Boolean = false,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
     Row(
         Modifier
             .pressScale(pressed, minScale = 0.92f)
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(Color(0x66000000))
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            WpIcons.Aspect,
-            contentDescription = "Video size: ${fit.label}",
-            tint = Wp.Label,
+            icon,
+            contentDescription = description,
+            tint = if (accent) Wp.Accent else Wp.Label,
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(6.dp))
-        WpText(fit.label, WpType.Caption, Wp.Label, maxLines = 1)
+        WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
     }
 }
 
@@ -464,24 +477,44 @@ private fun ErrorPanel(
     }
 }
 
-/** Previous/next episode, quiet text so the transport row still owns the centre. */
+/** Previous/next episode as transport glyphs, so the row reads as one control strip. */
 @Composable
-private fun EpisodeStep(label: String, onClick: () -> Unit) {
+private fun EpisodeStep(
+    forward: Boolean,
+    visible: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    if (!visible) {
+        Spacer(Modifier.size(48.dp))
+        return
+    }
     Box(
         Modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0x33000000))
-            .clickableNoRipple(onClick)
-            .padding(horizontal = 12.dp),
+            .pressScale(pressed, minScale = 0.9f)
+            .size(48.dp)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
-        WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
+        Icon(
+            if (forward) WpIcons.EpisodeNext else WpIcons.EpisodePrev,
+            contentDescription = if (forward) "Next episode" else "Previous episode",
+            tint = Wp.Label,
+            modifier = Modifier
+                .size(26.dp)
+                .alpha(if (enabled) 1f else 0.3f),
+        )
     }
 }
 
 @Composable
-private fun SeekStepButton(back: Boolean, iconSize: Dp, onClick: () -> Unit) {
+private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
@@ -497,13 +530,13 @@ private fun SeekStepButton(back: Boolean, iconSize: Dp, onClick: () -> Unit) {
     ) {
         Icon(
             if (back) WpIcons.Back15 else WpIcons.Fwd15,
-            contentDescription = if (back) "Back 15 seconds" else "Forward 15 seconds",
+            contentDescription = if (back) "Back 10 seconds" else "Forward 10 seconds",
             tint = Wp.Label,
-            modifier = Modifier.size(iconSize),
+            modifier = Modifier.size(34.dp),
         )
         // The numeral inside the circular arrow.
         WpText(
-            "15",
+            "10",
             WpType.Caption.copy(fontSize = 11.sp),
             Wp.Label,
             Modifier.offset(y = 4.dp),
@@ -519,7 +552,9 @@ private fun Timeline(
     bufferedMs: Long,
     durationMs: Long,
     fit: PlayerFit,
+    subtitlesOn: Boolean,
     onCycleFit: () -> Unit,
+    onOpenTracks: () -> Unit,
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
@@ -582,7 +617,22 @@ private fun Timeline(
             Spacer(Modifier.weight(1f))
             // The size control lives in the transport bar, where the rest of the playback
             // chrome is, instead of floating over the title.
-            FitPill(fit, onCycleFit)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ControlPill(
+                    icon = WpIcons.Subtitles,
+                    label = "Subtitles",
+                    description = if (subtitlesOn) "Subtitles on, change track" else "Choose subtitles",
+                    accent = subtitlesOn,
+                    onClick = onOpenTracks,
+                )
+                Spacer(Modifier.width(8.dp))
+                ControlPill(
+                    icon = WpIcons.Aspect,
+                    label = fit.label,
+                    description = "Video size: ${fit.label}",
+                    onClick = onCycleFit,
+                )
+            }
             Spacer(Modifier.weight(1f))
             WpText(
                 if (durationMs > 0) "-" + formatTime((durationMs - positionMs).coerceAtLeast(0)) else "—",

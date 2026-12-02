@@ -177,6 +177,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     /** Tap timestamp for honest tap→attached→first-frame lines in logcat. */
     private var tapStartedAt = 0L
 
+    /**
+     * Stall accounting, so "it buffers a lot" becomes numbers: each READY → BUFFERING transition
+     * mid-film logs how long it lasted and how far into the file it happened.
+     */
+    private var stallStartedAt = 0L
+    private var stallPositionMs = 0L
+    private var stallCount = 0
+
     /** Estimated hostClock − thisPhoneClock, refreshed from every room snapshot. */
     @Volatile
     private var clockOffsetMs = 0L
@@ -216,6 +224,22 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY && playerStartedAt != 0L) {
                 android.util.Log.i(PLAYBACK_TAG, "player ready after ${SystemClock.elapsedRealtime() - playerStartedAt} ms")
+            }
+            // A stall is only interesting once something has played: the initial buffer is
+            // already covered by the ready and first-frame lines.
+            if (playbackState == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 0) {
+                if (stallStartedAt == 0L) {
+                    stallStartedAt = SystemClock.elapsedRealtime()
+                    stallPositionMs = player.currentPosition
+                }
+            } else if (playbackState == Player.STATE_READY && stallStartedAt != 0L) {
+                stallCount += 1
+                android.util.Log.i(
+                    PLAYBACK_TAG,
+                    "stall ${stallCount} lasted ${SystemClock.elapsedRealtime() - stallStartedAt} ms " +
+                        "at ${stallPositionMs / 1000}s",
+                )
+                stallStartedAt = 0L
             }
             if (playbackState == Player.STATE_ENDED) finishWatching()
         }
@@ -707,6 +731,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     override fun previousEpisode() = stepEpisode(forward = false)
 
+    /** Whether the transport's previous/next episode steps lead anywhere. */
+    private fun episodeBounds(item: MediaItem?, episode: Episode?): Pair<Boolean, Boolean> {
+        if (item == null || episode == null || item.type != "series") return false to false
+        val episodes = item.videos.filter { it.season > 0 }
+        val index = episodes.indexOfFirst { it.season == episode.season && it.episode == episode.episode }
+        return (index > 0) to (index in 0 until episodes.lastIndex)
+    }
+
     private fun stepEpisode(forward: Boolean) {
         val item = currentItem ?: state.value.detail ?: return
         val episodes = item.videos.filter { it.season > 0 }
@@ -737,6 +769,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         // A subtitle file belongs to the title it was picked for, not the next episode.
         activeSubtitle = null
         mutableCues.value = emptyList()
+        val (hasPrevious, hasNext) = episodeBounds(item, episode)
         playbackJob?.cancel()
         mutableState.update {
             it.copy(
@@ -751,6 +784,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     seriesId = item.id,
                     season = episode.season,
                     episode = episode.episode,
+                    hasPrevious = hasPrevious,
+                    hasNext = hasNext,
                 ),
             )
         }
@@ -846,7 +881,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val hash = warm.source.infoHash ?: return
         preloadJob?.cancel()
         preloadJob = viewModelScope.launch {
-            getEngine().preload(hash, warm.source.sources)
+            getEngine().preload(hash, warm.source.sources, warm.source.fileIdx)
         }
     }
 
@@ -936,7 +971,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val title = if (item.type == "series" && episode != null) "${item.name} · S${episode.season} E${episode.episode}" else item.name
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
-        mutableState.update { it.copy(sourceSheet = false, playback = PlaybackUi(visible = true, expanded = true, title = title, poster = item.poster, buffering = true, sourceLabel = source.name.replace('\n', ' '), seriesId = item.id.takeIf { item.type == "series" }, season = episode?.season ?: 0, episode = episode?.episode ?: 0)) }
+        val (hasPrevious, hasNext) = episodeBounds(item, episode)
+        mutableState.update { it.copy(sourceSheet = false, playback = PlaybackUi(visible = true, expanded = true, title = title, poster = item.poster, buffering = true, sourceLabel = source.name.replace('\n', ' '), seriesId = item.id.takeIf { item.type == "series" }, season = episode?.season ?: 0, episode = episode?.episode ?: 0, hasPrevious = hasPrevious, hasNext = hasNext)) }
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             try {
@@ -1616,6 +1652,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 val id = target?.id ?: meta.id
                 val title = if (target != null) "${meta.name} · S${target.season} E${target.episode}" else meta.name
                 currentItem = meta
+                val (hasPrevious, hasNext) = episodeBounds(meta, target)
                 mutableState.update {
                     it.copy(
                         detail = null,
@@ -1627,6 +1664,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                             seriesId = meta.id.takeIf { meta.type == "series" },
                             season = target?.season ?: 0,
                             episode = target?.episode ?: 0,
+                            hasPrevious = hasPrevious,
+                            hasNext = hasNext,
                         ),
                     )
                 }
@@ -2198,6 +2237,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         watchedForThisPlayback = false
         lastProgressSavedAt = 0L
         val title = if (episode != null) "${item.name} · S${episode.season} E${episode.episode}" else item.name
+        val (hasPrevious, hasNext) = episodeBounds(item, episode)
         mutableState.update {
             it.copy(
                 tab = AppTab.DISCOVER,
@@ -2213,6 +2253,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     seriesId = item.id.takeIf { item.type == "series" },
                     season = episode?.season ?: 0,
                     episode = episode?.episode ?: 0,
+                    hasPrevious = hasPrevious,
+                    hasNext = hasNext,
                 ),
             )
         }
@@ -2345,7 +2387,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     if (!removed) cleared = false
                 }
                 scanStorage()
-                message(if (cleared) "Unused files cleared." else "Some files couldn't be cleared.")
+                // Name what was cleared: one row's Clear saying "Unused files cleared" read like
+                // the whole cache had gone.
+                val what = if (bucketId == StorageAudit.ALL) {
+                    "Unused files"
+                } else {
+                    state.value.storage.firstOrNull { it.id == bucketId }?.label ?: "Cache"
+                }
+                message(if (cleared) "$what cleared." else "Some files couldn't be cleared.")
             } finally {
                 mutableState.update { it.copy(storageClearing = false) }
             }

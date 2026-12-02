@@ -66,17 +66,7 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
 
     fun start(handler: Handler) {
         check(!running) { "The range server is already running" }
-        val socket = ServerSocket()
-        try {
-            socket.reuseAddress = true
-            socket.bind(InetSocketAddress("0.0.0.0", requestedPort), BACKLOG)
-        } catch (e: IOException) {
-            runCatching { socket.close() }
-            throw EngineException(
-                "Can't open the local streaming port $requestedPort: ${e.message}",
-                e,
-            )
-        }
+        val socket = bind()
         serverSocket = socket
         pool = Executors.newCachedThreadPool { task ->
             Thread(task, "wp-range-${threadIds.incrementAndGet()}").apply { isDaemon = true }
@@ -85,6 +75,37 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
         acceptor = Thread({ acceptLoop(socket, handler) }, "wp-range-accept").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    /**
+     * Bind the requested port, or any free one if it is taken. The player reaches this server on
+     * 127.0.0.1 and learns the port from the media URL, so the number is an implementation
+     * detail. On the phone a play died with "port 11472: EADDRINUSE" after an engine switch left
+     * the previous socket listening; a film must not fail because of a port collision.
+     */
+    private fun bind(): ServerSocket {
+        val socket = ServerSocket()
+        try {
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress("0.0.0.0", requestedPort), BACKLOG)
+            return socket
+        } catch (e: IOException) {
+            runCatching { socket.close() }
+            if (requestedPort == 0) throw EngineException(LOCAL_PORT_MESSAGE + e.message, e)
+            val fallback = ServerSocket()
+            try {
+                fallback.reuseAddress = true
+                fallback.bind(InetSocketAddress("0.0.0.0", 0), BACKLOG)
+            } catch (e2: IOException) {
+                runCatching { fallback.close() }
+                throw EngineException(LOCAL_PORT_MESSAGE + e.message, e)
+            }
+            android.util.Log.w(
+                "TandemPlayback",
+                "port $requestedPort busy (${e.message}), streaming on ${fallback.localPort}",
+            )
+            return fallback
         }
     }
 
@@ -264,6 +285,8 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
     }
 
     companion object {
+        private const val LOCAL_PORT_MESSAGE = "Can't open the local streaming port: "
+
         const val DEFAULT_PORT = 11472
         private const val BACKLOG = 32
         private const val MAX_CONNECTIONS = 32

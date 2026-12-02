@@ -14,6 +14,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.crossfade
 import com.axolet.tandem.BuildConfig
+import com.axolet.tandem.data.Ipv4FirstDns
 import java.io.File
 import java.util.concurrent.TimeUnit
 import okhttp3.Dispatcher
@@ -40,12 +41,14 @@ object PosterImageLoader {
         }
         val imageClient = client.newBuilder()
             .cache(null)
+            .dns(Ipv4FirstDns(logHosts = true))
             .dispatcher(dispatcher)
             .callTimeout(20, TimeUnit.SECONDS)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .addInterceptor(ImageHeadersInterceptor())
             .addInterceptor(ImageRetryInterceptor())
+            .eventListenerFactory(ImageNetworkTiming.factory())
             .build()
         return ImageLoader.Builder(context.applicationContext)
             .components {
