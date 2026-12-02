@@ -141,7 +141,8 @@ private fun DiscoverFeed(model: TandemModel, state: DiscoverFeedState, listState
             }
         }
         if (state.rails.isEmpty() && state.loadingHome) {
-            items(3, key = { "loading-rail-$it" }) {
+            // Release the initial scroll anchor when the saved rows arrive above these placeholders.
+            items(3, key = { "loading-rail-${state.settingsLoaded}-$it" }) {
                 Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
                     Box(
                         Modifier
