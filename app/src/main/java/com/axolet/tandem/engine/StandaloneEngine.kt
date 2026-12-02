@@ -468,9 +468,7 @@ class StandaloneEngine internal constructor(
                     // elsewhere: a measured play pulled 1.2 MB/s from 18 peers while the head of
                     // the file did not move, and failing at 25 s turned a slow start into "the
                     // stream connection failed". While bytes keep arriving, keep waiting.
-                    val rate = runCatching {
-                        active.handle.status().downloadPayloadRate().toLong()
-                    }.getOrNull() ?: 0L
+                    val rate = swarmRate(active)
                     val swarmBusy = rate >= MIN_ACTIVE_RATE_BPS
                     if (!swarmBusy || now - waitStartedAt > ACTIVE_STALL_TIMEOUT_MS) {
                         android.util.Log.i(
@@ -512,8 +510,11 @@ class StandaloneEngine internal constructor(
             updateWantedPieces(active)
             // A jump is a seek (or the first window): a deadline makes libtorrent ask another
             // peer instead of waiting on a slow one for the pieces the player is about to read.
+            // Only worth it on a swarm that can answer. Measured on a phone: at 58 KB/s from a
+            // thin swarm every deadline expired, the peers that had the head were snubbed, and
+            // 25 MB arrived elsewhere while the two pieces the player needed never did.
             val jumped = previous == null || windowStart !in previous
-            if (jumped) {
+            if (jumped && swarmRate(active) >= DEADLINE_MIN_RATE_BPS) {
                 val deadlineEnd = minOf(windowEnd, windowStart + SEEK_DEADLINE_PIECES - 1)
                 for (piece in windowStart..deadlineEnd) {
                     runCatching { active.handle.setPieceDeadline(piece, SEEK_DEADLINE_MS) }
@@ -580,6 +581,10 @@ class StandaloneEngine internal constructor(
         active.wantedPieces = wanted
         active.urgentPieces = urgent
     }
+
+    /** Bytes per second the whole torrent is pulling right now. */
+    private fun swarmRate(active: ActiveStream): Long =
+        runCatching { active.handle.status().downloadPayloadRate().toLong() }.getOrNull() ?: 0L
 
     /** The urgent slice of a read window, in pieces, capped so it stays a few megabytes. */
     private fun urgentPieces(active: ActiveStream): Int =
@@ -1110,7 +1115,9 @@ class StandaloneEngine internal constructor(
         /** Cap on the metadata wait inside a warm-up; a play still does the real waiting. */
         const val PRELOAD_METADATA_MS = 20_000L
         const val SEEK_DEADLINE_PIECES = 12
-        const val SEEK_DEADLINE_MS = 2_000
+        const val SEEK_DEADLINE_MS = 5_000
+        /** Below this the swarm cannot answer a deadline, so setting one only snubs peers. */
+        const val DEADLINE_MIN_RATE_BPS = 512L * 1024
         const val LOW_STORAGE_MESSAGE = "Free some space on this phone to use the built-in player."
         val HASH = Regex("^[a-f0-9]{40}$")
     }

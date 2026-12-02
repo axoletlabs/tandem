@@ -5,7 +5,7 @@ Tandem 0.1.29
 - The selected poster lifts slightly above the feed. Tap outside the compact menu to close it.
 - Artwork loads at once instead of after a ten second wait: on some carriers the image host answers over IPv4 while its IPv6 address is unreachable, so Tandem tries the IPv4 address first. Measured on the phone, a screen of grey posters went to filled in under two seconds.
 - Playback holds its buffer: the built-in engine reads half a minute of film ahead instead of a few seconds, which removes the long stall a measured film hit at 0:19.
-- A slow swarm no longer ends the film: while peers are still sending data the engine keeps waiting for the piece the player needs instead of giving up after 25 seconds, so a slow source starts late rather than showing "the stream connection failed".
+- A slow swarm no longer ends the film: while peers are still sending data the engine keeps waiting for the piece the player needs instead of giving up after 25 seconds, and it stops hurrying peers that cannot answer, so a slow source starts late rather than not at all.
 - Films start sooner: while the source list is open the built-in engine now pulls the first few megabytes of the likely source, so the peer ramp-up a measured play spent twenty seconds on happens before you tap.
 - The first frame comes sooner on a busy source: the engine now asks the swarm for the few megabytes the player is about to read first, instead of giving every piece in a minute-long window the same priority.
 - The player transport is one clean row: previous and next episode are real skip buttons, and the jump steps are 10 seconds each.
