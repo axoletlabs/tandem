@@ -56,8 +56,7 @@ import com.axolet.tandem.sync.RoomRole
 fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
     Column(Modifier.fillMaxSize().background(Wp.Canvas)) {
         if (detail == null && state.loadingDetail) {
-            DetailHeader(onBack = model::closeDetail)
-            DetailSkeleton()
+            DetailSkeleton(onBack = model::closeDetail)
         } else if (detail != null) {
             DetailContent(model, state, detail)
         }
@@ -65,13 +64,25 @@ fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
 }
 
 @Composable
-private fun DetailHeader(onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
+private fun DetailControls(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable () -> Unit = {},
+) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButtonPlain(WpIcons.ChevronLeft, "Back", Wp.Label, onBack, size = WpMetrics.MinTouch)
+        IconButtonPlain(
+            icon = WpIcons.ChevronLeft,
+            contentDescription = "Back",
+            tint = Wp.Label,
+            onClick = onBack,
+            modifier = Modifier.clip(CircleShape).background(Wp.Canvas.copy(alpha = 0.75f)),
+            size = WpMetrics.MinTouch,
+            glyph = 18.dp,
+        )
         actions()
     }
 }
@@ -100,13 +111,20 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
     }
     val showTrailer = trailerOpen && state.detail?.id == detail.id && !state.playback.visible && trailers.isNotEmpty()
 
-    DetailHeader(onBack = model::closeDetail) {
+    val actions: @Composable () -> Unit = {
         Row(
-            Modifier.clip(CircleShape).background(Wp.Group),
+            Modifier.clip(CircleShape).background(Wp.Canvas.copy(alpha = 0.75f)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (trailerOpen) {
-                IconButtonPlain(WpIcons.Xmark, "Close trailer", Wp.Label, { trailerOpen = false }, size = WpMetrics.MinTouch)
+            if (showTrailer) {
+                IconButtonPlain(
+                    WpIcons.Xmark,
+                    "Close trailer",
+                    Wp.Label,
+                    { trailerOpen = false },
+                    size = WpMetrics.MinTouch,
+                    glyph = 18.dp,
+                )
             }
             DetailToggle(
                 selected = inLibrary,
@@ -125,138 +143,148 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
     }
     if (showTrailer) {
         // Keep the WebView outside the lazy list's clipped, scrolling layer.
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
             TrailerPlayer(
                 videoIds = trailers,
                 title = detail.name,
                 modifier = Modifier.fillMaxWidth().height(minOf(maxWidth * 9f / 16f, maxHeight * 0.7f)),
             )
         }
+        DetailControls(onBack = model::closeDetail, actions = actions)
     }
     val listState = key(detail.id, showTrailer) { rememberLazyListState() }
-    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = listState) {
-        if (!showTrailer) {
-            item(key = "banner") {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                    Poster(
-                        detail.background ?: detail.poster,
-                        Modifier.fillMaxSize(),
-                        shape = RectangleShape,
-                        contentDescription = detail.name,
-                    )
-                    if (trailers.isNotEmpty()) {
-                        TrailerButton(
-                            onClick = { trailerOpen = true },
-                            modifier = Modifier.align(Alignment.Center),
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = listState) {
+            if (!showTrailer) {
+                item(key = "banner") {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                        Poster(
+                            detail.background ?: detail.poster,
+                            Modifier.fillMaxSize(),
+                            shape = RectangleShape,
+                            contentDescription = detail.name,
                         )
-                    }
-                }
-            }
-        }
-        item(key = "hero") {
-            DetailTitle(detail, seasons, isGuest, state.selectedEpisode, state.selectedSeason, model::selectSeason) {
-                trailerOpen = false
-                if (isGuest) model.requestMovie(detail) else model.showSources()
-            }
-        }
-        if (state.detailError != null) {
-            item(key = "detail-error") {
-                InsetGroup(header = "Details") {
-                    GroupRow(onClick = null) {
-                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            WpText(state.detailError, WpType.Sub, Wp.Red)
-                            WpText(
-                                "Try again",
-                                WpType.SubMedium,
-                                Wp.Accent,
-                                Modifier
-                                    .padding(top = 6.dp)
-                                    .heightIn(min = 28.dp)
-                                    .clickableNoRipple { model.openMedia(detail) },
+                        if (trailers.isNotEmpty()) {
+                            TrailerButton(
+                                onClick = { trailerOpen = true },
+                                modifier = Modifier.align(Alignment.Center),
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
             }
-        }
-        if (detail.description?.isNotBlank() == true) {
-            item(key = "synopsis") {
-                InsetGroup(header = "Overview") {
-                    GroupRow {
-                        WpText(
-                            detail.description,
-                            WpType.Sub,
-                            Wp.Label,
-                            Modifier.padding(vertical = 10.dp),
-                        )
-                    }
+            item(key = "hero") {
+                DetailTitle(detail, seasons, isGuest, state.selectedEpisode, state.selectedSeason, model::selectSeason) {
+                    trailerOpen = false
+                    if (isGuest) model.requestMovie(detail) else model.showSources()
                 }
-                Spacer(Modifier.height(18.dp))
             }
-        }
-        if (detail.cast.isNotEmpty() || detail.director.isNotEmpty()) {
-            item(key = "cast") {
-                InsetGroup(header = "Cast & crew") {
-                    if (detail.director.isNotEmpty()) {
+            if (state.detailError != null) {
+                item(key = "detail-error") {
+                    InsetGroup(header = "Details") {
+                        GroupRow(onClick = null) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                WpText(state.detailError, WpType.Sub, Wp.Red)
+                                WpText(
+                                    "Try again",
+                                    WpType.SubMedium,
+                                    Wp.Accent,
+                                    Modifier
+                                        .padding(top = 6.dp)
+                                        .heightIn(min = 28.dp)
+                                        .clickableNoRipple { model.openMedia(detail) },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+            if (detail.description?.isNotBlank() == true) {
+                item(key = "synopsis") {
+                    InsetGroup(header = "Overview") {
                         GroupRow {
-                            WpText("Director", WpType.Body, Wp.Label, Modifier.weight(1f))
                             WpText(
-                                detail.director.joinToString(", "),
-                                WpType.Body,
-                                Wp.SecondaryLabel,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                detail.description,
+                                WpType.Sub,
+                                Wp.Label,
+                                Modifier.padding(vertical = 10.dp),
                             )
                         }
                     }
-                    detail.cast.take(12).forEach { person ->
-                        GroupDivider()
-                        GroupRow { WpText(person, WpType.Body, Wp.Label) }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+            if (detail.cast.isNotEmpty() || detail.director.isNotEmpty()) {
+                item(key = "cast") {
+                    InsetGroup(header = "Cast & crew") {
+                        if (detail.director.isNotEmpty()) {
+                            GroupRow {
+                                WpText("Director", WpType.Body, Wp.Label, Modifier.weight(1f))
+                                WpText(
+                                    detail.director.joinToString(", "),
+                                    WpType.Body,
+                                    Wp.SecondaryLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        detail.cast.take(12).forEach { person ->
+                            GroupDivider()
+                            GroupRow { WpText(person, WpType.Body, Wp.Label) }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+            if (episodes.isNotEmpty()) {
+                item(key = "episodes-header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 2.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WpText(episodesHeader, WpType.RailTitle, Wp.Label, Modifier.weight(1f))
+                        WpText("${episodes.size} episodes", WpType.Micro, Wp.SecondaryLabel)
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
+                    // Episode rows stay individual lazy items so a 20-episode season scrolls
+                    // without measuring the whole list at once.
+                    val shape = when {
+                        episodes.size == 1 -> WpGroupShape
+                        index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                        index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                        else -> RectangleShape
+                    }
+                    Column(
+                        Modifier
+                            .padding(horizontal = WpMetrics.ScreenMargin)
+                            .clip(shape)
+                            .background(Wp.Group),
+                    ) {
+                        if (index > 0) GroupDivider()
+                        EpisodeCard(
+                            episode = episode,
+                            watched = progressKey(detail.id, episode) in state.watched,
+                            selected = selectedEpisode?.id == episode.id,
+                            onPlay = {
+                                trailerOpen = false
+                                model.selectEpisode(episode)
+                            },
+                            onLongPress = { episodeMenu = episode },
+                        )
+                    }
+                }
+                item(key = "episodes-tail") { Spacer(Modifier.height(18.dp)) }
             }
         }
-        if (episodes.isNotEmpty()) {
-            item(key = "episodes-header") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 2.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WpText(episodesHeader, WpType.RailTitle, Wp.Label, Modifier.weight(1f))
-                    WpText("${episodes.size} episodes", WpType.Micro, Wp.SecondaryLabel)
-                }
-            }
-            itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
-                // Episode rows stay individual lazy items so a 20-episode season scrolls
-                // without measuring the whole list at once.
-                val shape = when {
-                    episodes.size == 1 -> WpGroupShape
-                    index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-                    index == episodes.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
-                    else -> RectangleShape
-                }
-                Column(
-                    Modifier
-                        .padding(horizontal = WpMetrics.ScreenMargin)
-                        .clip(shape)
-                        .background(Wp.Group),
-                ) {
-                    if (index > 0) GroupDivider()
-                    EpisodeCard(
-                        episode = episode,
-                        watched = progressKey(detail.id, episode) in state.watched,
-                        selected = selectedEpisode?.id == episode.id,
-                        onPlay = {
-                            trailerOpen = false
-                            model.selectEpisode(episode)
-                        },
-                        onLongPress = { episodeMenu = episode },
-                    )
-                }
-            }
-            item(key = "episodes-tail") { Spacer(Modifier.height(18.dp)) }
+        if (!showTrailer) {
+            DetailControls(
+                onBack = model::closeDetail,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+                actions = actions,
+            )
         }
     }
 
@@ -471,7 +499,7 @@ private fun DetailToggle(selected: Boolean, icon: ImageVector, label: String, on
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = if (selected) Wp.Accent else Wp.Label, modifier = Modifier.size(21.dp))
+        Icon(icon, contentDescription = label, tint = if (selected) Wp.Accent else Wp.Label, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -498,7 +526,7 @@ private fun ImdbButton(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WpText("IMDb", WpType.Caption)
-        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(13.dp))
+        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(11.dp))
     }
 }
 
@@ -552,7 +580,7 @@ private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> U
 
 /** Static graphite placeholders while metadata loads. */
 @Composable
-private fun DetailSkeleton() {
+private fun DetailSkeleton(onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(
@@ -560,7 +588,9 @@ private fun DetailSkeleton() {
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .background(Wp.Group),
-            )
+            ) {
+                DetailControls(onBack = onBack, modifier = Modifier.statusBarsPadding())
+            }
         }
         item {
             Column(Modifier.padding(WpMetrics.ScreenMargin)) {

@@ -1,3 +1,7 @@
+Tandem 0.1.27
+
+- Title actions use smaller icons and sit directly over the artwork, giving the banner the full top of the screen.
+
 Tandem 0.1.26
 
 - Watch trailers right in the title banner. Switch to landscape fullscreen and return to the same spot.
