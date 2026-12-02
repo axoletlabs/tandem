@@ -1,24 +1,27 @@
 package com.axolet.tandem.images
 
+import com.axolet.tandem.data.OkHttpTransport
 import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
  * Headers for artwork CDNs. Cloudflare fronts `images.metahub.space` and rejects the default
  * `okhttp/x.y` agent with a 403 on some networks, which is why posters stayed blank on the phone
- * while catalog JSON (which always sent a real UA from [com.axolet.tandem.data.HttpTransport])
- * loaded fine. Send the same identifying headers for images and retry the small variant when the
- * medium one is refused.
+ * while catalog JSON (which always sent Tandem's own agent from [OkHttpTransport]) loaded fine.
+ * Images identify the same way, and the small variant is retried when the medium one is refused.
+ *
+ * Tandem only ever names itself: the agent and the referrer are its own, never another client's.
+ * A CDN that refuses this app is one to fall back on, not one to get past.
  */
 internal class ImageHeadersInterceptor : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request().newBuilder()
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", OkHttpTransport.USER_AGENT)
             // No AVIF: coil3 only decodes it with the separate coil-avif module, which this
             // build does not ship, so advertising it could turn a poster into a grey box.
             .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-            .header("Referer", "https://web.stremio.com/")
+            .header("Referer", REFERER)
             .build()
 
         val response = chain.proceed(request)
@@ -34,10 +37,8 @@ internal class ImageHeadersInterceptor : Interceptor {
     }
 
     companion object {
-        /** A desktop-ish agent: some CDNs block unknown clients outright. */
-        const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14; Tandem) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Chrome/124.0 Mobile Safari/537.36"
+        /** The app's own site: an honest referrer that hotlink rules accept. */
+        const val REFERER = "https://tandem.axolet.com/"
 
         private val REFUSED = setOf(403, 404, 410)
     }

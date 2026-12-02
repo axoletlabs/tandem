@@ -1,19 +1,21 @@
 # Tandem native
 
-This is the native Android successor to the parked web fork. Kotlin, Jetpack Compose, Media3. Do not change `/root/watchparty` or `/root/projects/watchparty-web`.
+Kotlin, Jetpack Compose, Media3, package `com.axolet.tandem`. The version lives only in `version.properties`; versionCode goes up by exactly one per release.
 
-- Package namespace `com.axolet.tandem`, application ID `com.axolet.tandem` (replaces `com.axolet.cinepair` and the older `com.imluckii.cinepair`; a package change always installs fresh, old installs do not update in place).
-- Cupertino dark inset-grouped design: Inter, black background, graphite rounded inset groups, hairline separators, blue accent, sheet modals, minimal chrome. No gradients/glows, no default Material visual language.
-- Built-in Cinemeta and Torrentio use the Stremio manifest protocol; no Library/Addons management in v1.
-- Stremio local engine default; bundled libtorrent4j standalone as an explicit option. Avoid silent remote-engine fallback.
-- Preserve the proven Expo room protocol including roster, reconnect, kick, rate-limited requests and TCP LAN hosting. Reference its logic, never its UI.
-- Keep network/disk work off the main thread and cancel work on lifecycle teardown. Do not suppress cancellation exceptions.
-- Follow the ownership boundaries in each delegated task; no commits/pushes unless assigned. Do not spawn delegates.
+## Product rules
 
-## Build and release loop
+- Stremio is the identity and the library: sign in with the Stremio account and sync its library, watched state and resume data. Never a Tandem account or a parallel library. Addons go through the Stremio manifest protocol.
+- Engines: bundled libtorrent4j first, Stremio on this phone second. Never a silent fallback to a remote engine.
+- Rooms keep roster, reconnect, kick, rate-limited requests and TCP LAN hosting. Guests never see the room code, share or QR actions, or the Sources button.
+- The relay is `wss://tandem.axolet.com/relay`. Never hardcode a personal or stremio-named host.
+- Tandem never passes itself off as another client: every request carries Tandem's own User-Agent and Referer, the Stremio password goes to api.strem.io and nowhere else (only the auth key is stored, encrypted), and the not-affiliated line stays at the bottom of Settings and in the README.
+- Share links are HTTPS App Links on `https://tandem.axolet.com/j/<CODE>`, never app-scheme URIs.
+- Design: Cupertino dark inset groups, Inter, blue accent, sheets, minimal chrome; no gradients, glows or default Material visuals. No mini-player, picture-in-picture instead; the player stays immersive while its sheets are open. Every press reacts with scale and haptic; status text is sentence case; dialog buttons fit their situation.
+- Network and disk work stays off the main thread, is cancelled on lifecycle teardown, and cancellation exceptions are never suppressed.
 
-- No boxd builds; credits are nearly exhausted. Builds come from GitHub CI only.
-- Loop: commit → CI → install the CI APK → test.
-- Prefer the real phone through the adb rig (`127.0.0.1:5037`); installs and screenshots are approved.
-- If an emulator is unavoidable, spin up ONE minimal boxd machine for the verification window only, delete it within two hours, never build on it, and delete it straight after.
-- No builds on the datalix VPS.
+## Build and release rules
+
+- Builds come from GitHub CI only: never on datalix, never on a sandbox, never on an emulator or boxd rig.
+- Test on the real phone through the adb rig (`127.0.0.1:5037`); an emulator is a throwaway, deleted within two hours.
+- One keystore signs every build type and stays out of the repository; the debug applicationId carries no `.debug` suffix.
+- No commits or pushes unless assigned. No delegates. `/root/projects/watchparty-web` is deleted only on Lucky's order.

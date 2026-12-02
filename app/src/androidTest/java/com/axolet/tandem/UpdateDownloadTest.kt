@@ -30,7 +30,7 @@ class UpdateDownloadTest {
     @Test fun checksumFailureDiscardsApkBeforeOpeningInstaller(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val manifest = UpdateManifest(BuildConfig.VERSION_CODE + 1, "test", "https://stremio.imlucky.me/apk/native-test.apk", "a".repeat(64), "Test update")
+        val manifest = UpdateManifest(BuildConfig.VERSION_CODE + 1, "test", "https://tandem.axolet.com/apk/native-test.apk", "a".repeat(64), "Test update")
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val content = if (request.url.toString() == UpdatePolicy.MANIFEST_URL) Json.encodeToString(manifest) else "invalid apk bytes"

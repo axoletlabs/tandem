@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UpdatePolicyTest {
-    private val valid = UpdateManifest(2, "0.1.1", "https://stremio.imlucky.me/apk/tandem-2.apk", "A".repeat(64), "A new release")
+    private val valid = UpdateManifest(2, "0.1.1", "https://tandem.axolet.com/apk/tandem-2.apk", "A".repeat(64), "A new release")
 
     @Test fun acceptsSecureManifestAndNormalizesChecksum() {
         assertEquals("a".repeat(64), UpdatePolicy.validate(valid).sha256)

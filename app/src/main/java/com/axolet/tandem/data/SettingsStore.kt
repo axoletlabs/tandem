@@ -3,6 +3,7 @@ package com.axolet.tandem.data
 import android.content.Context
 import com.axolet.tandem.engine.EngineMode
 import com.axolet.tandem.engine.normalizeEngineAddress
+import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.EnginePreset
 import com.axolet.tandem.ui.LibrarySource
@@ -18,7 +19,10 @@ class SettingsStore(context: Context) {
         stremioUrl = preferences.getString("stremioUrl", "http://127.0.0.1:11470").orEmpty(),
         customStremioUrl = preferences.getString("customStremioUrl", "").orEmpty(),
         localRooms = preferences.getBoolean("localRooms", false),
-        relayUrl = preferences.getString("relayUrl", "wss://stremio.imlucky.me/sync").orEmpty(),
+        // A setting saved before the relay moved still names the old host: point it at the same
+        // service at its new address so nobody has to retype it.
+        relayUrl = preferences.getString("relayUrl", WatchRoom.DEFAULT_RELAY_URL).orEmpty()
+            .let { if (it.trim() == WatchRoom.LEGACY_RELAY_URL) WatchRoom.DEFAULT_RELAY_URL else it },
         namePrompted = preferences.getBoolean("namePrompted", false),
         // Older builds stored only the address; an address that is not the loopback default was
         // a custom server, so keep it under the Custom preset.

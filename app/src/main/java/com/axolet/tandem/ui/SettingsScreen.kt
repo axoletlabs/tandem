@@ -257,6 +257,18 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
             InsetGroup(header = "Artwork") { ArtworkRow() }
             Spacer(Modifier.height(24.dp))
         }
+
+        item {
+            WpText(
+                "Tandem is not affiliated with, endorsed or sponsored by Stremio. " +
+                    "Stremio is a trademark of its respective owner.",
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+        }
     }
 
     // Account, add-on and library sheets live in TandemApp: they can be opened from any tab and

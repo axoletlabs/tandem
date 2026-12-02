@@ -17,6 +17,7 @@ import com.axolet.tandem.engine.EngineMode
 import com.axolet.tandem.engine.EngineStatus
 import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.sync.RoomSession
+import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.update.UpdateState
 import kotlinx.coroutines.flow.StateFlow
 
@@ -58,7 +59,7 @@ data class AppSettings(
     val customStremioUrl: String = "",
     /** Host on this phone's Wi-Fi instead of the relay. Off by default: a code works anywhere. */
     val localRooms: Boolean = false,
-    val relayUrl: String = "wss://stremio.imlucky.me/sync",
+    val relayUrl: String = WatchRoom.DEFAULT_RELAY_URL,
     /** True once the first-run Together name was set; the prompt cannot be skipped. */
     val namePrompted: Boolean = false,
     /** A custom server can also use the loopback address. */
