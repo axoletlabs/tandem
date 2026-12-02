@@ -30,6 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,9 +57,9 @@ fun SourceSheet(model: TandemModel, state: UiState) {
     val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
 
     WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) { sheet ->
-        SheetTitleRow("Sources", onDismiss = sheet::close)
         when {
             state.loadingSources -> {
+                SheetTitleRow("Sources", onDismiss = sheet::close)
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 76.dp),
                     contentAlignment = Alignment.Center,
@@ -67,32 +71,18 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                     }
                 }
             }
-            state.sourceError != null -> {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Spacer(Modifier.height(8.dp))
-                    WpText(state.sourceError ?: "Couldn't load sources.", WpType.Sub, Wp.SecondaryLabel, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        Modifier.heightIn(min = WpMetrics.MinTouch),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WpText("Try again", WpType.Title, Wp.Accent, Modifier.clickableNoRipple(model::showSources))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-            entries.isEmpty() -> {
-                StateMessage(
-                    message = "No sources found for this title.",
-                    actionLabel = "Try again",
+            state.sourceError != null || entries.isEmpty() -> {
+                val error = state.sourceError
+                SourcesUnavailable(
+                    heading = if (error == null) "No sources found" else "Couldn’t load sources",
+                    message = error ?: noSourcesMessage(state.selectedEpisode != null),
+                    action = "Try again",
                     onAction = model::showSources,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    onDismiss = sheet::close,
                 )
             }
             else -> {
+                SheetTitleRow("Sources", onDismiss = sheet::close)
                 FilterRow(entries, filter, onChange = { filter = it })
                 LazyColumn(
                     Modifier.heightIn(max = maxListHeight),
@@ -119,6 +109,44 @@ fun SourceSheet(model: TandemModel, state: UiState) {
             }
         }
         Spacer(Modifier.navigationBarsPadding().height(10.dp))
+    }
+}
+
+internal fun noSourcesMessage(isEpisode: Boolean): String =
+    if (isEpisode) "No streams are available for this episode right now."
+    else "No streams are available for this title right now."
+
+@Composable
+internal fun SourcesUnavailable(
+    heading: String,
+    message: String,
+    action: String,
+    onAction: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.GroupTextInset, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            WpText(heading, WpType.RailTitle, modifier = Modifier.semantics { heading() }, textAlign = TextAlign.Center)
+            WpText(message, WpType.Sub, Wp.SecondaryLabel, textAlign = TextAlign.Center)
+        }
+        InsetGroup {
+            GroupRow(onClick = onAction, modifier = Modifier.semantics { role = Role.Button }) {
+                WpText(action, WpType.Title, Wp.Accent, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            }
+            if (onDismiss != null) {
+                GroupDivider(indent = 0.dp)
+                GroupRow(onClick = onDismiss, modifier = Modifier.semantics { role = Role.Button }) {
+                    WpText("Done", WpType.Body, Wp.Label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+            }
+        }
     }
 }
 

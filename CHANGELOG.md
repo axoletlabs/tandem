@@ -1,3 +1,9 @@
+Tandem 0.1.26
+
+- Watch trailers right in the title banner. Switch to landscape fullscreen and return to the same spot.
+- Library, watched, and IMDb actions now sit at the top right of the title screen.
+- The no-sources pop-up matches Tandem’s other sheets, and retry checks the source providers again.
+
 Tandem 0.1.25
 
 - Discover paints from the catalogues already on the phone and refreshes addon manifests alongside them, so the first row no longer waits for the network.

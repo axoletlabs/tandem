@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -216,7 +217,26 @@ private fun Controls(
             onOpenRoom = onOpenRoom,
             error = hasError,
         )
-        if (hasError) {
+        if (playback.noSources) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .padding(horizontal = WpMetrics.ScreenMargin)
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .clip(WpGroupShape)
+                        .background(Wp.Raised)
+                        .padding(vertical = 8.dp),
+                ) {
+                    SourcesUnavailable(
+                        heading = "No sources found",
+                        message = noSourcesMessage(playback.episode > 0),
+                        action = "Check sources",
+                        onAction = model::showSources,
+                    )
+                }
+            }
+        } else if (hasError) {
             ErrorPanel(
                 message = playback.error ?: "Playback failed.",
                 engineName = state.settings.engineMode,

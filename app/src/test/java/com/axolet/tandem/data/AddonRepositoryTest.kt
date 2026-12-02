@@ -224,6 +224,28 @@ class AddonRepositoryTest {
     }
 
     @Test
+    fun refreshingStreamsRechecksARecentlyEmptyResponse() = runBlocking {
+        val streamPath = "/stream/movie/tt0133093.json"
+        var response = """{"streams":[]}"""
+        val transport = FakeHttpTransport { call ->
+            when {
+                call.url.endsWith("/manifest.json") -> jsonResponse(torrentioManifest)
+                call.url.endsWith(streamPath) -> jsonResponse(response)
+                else -> throw IOException("unexpected request ${call.url}")
+            }
+        }
+        val repository = AddonRepository(temp.root, transport, clock = { start })
+
+        assertTrue(repository.streams("movie", "tt0133093").isEmpty())
+        response = """{"streams":[{"url":"https://example.com/video.mp4"}]}"""
+        assertTrue(repository.streams("movie", "tt0133093").isEmpty())
+        val refreshed = repository.streams("movie", "tt0133093", refresh = true)
+
+        assertEquals("https://example.com/video.mp4", refreshed.single().url)
+        assertEquals(2, transport.callsTo(streamPath).size)
+    }
+
+    @Test
     fun metaUsesTheInstalledDescriptorWithoutRefreshingTheManifest() {
         val transport = FakeHttpTransport { call ->
             when {

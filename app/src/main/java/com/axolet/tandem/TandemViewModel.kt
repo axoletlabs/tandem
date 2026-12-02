@@ -737,6 +737,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     title = title,
                     buffering = true,
                     error = null,
+                    noSources = false,
                     ended = false,
                     positionMs = 0,
                     durationMs = 0,
@@ -752,7 +753,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 val memoryKey = progressKey(item.id, episode)
                 val streams = rankedSources(item.type, episode.id, memoryKey)
                 val next = streams.firstOrNull()?.source
-                    ?: error("No sources found for this episode.")
+                if (next == null) {
+                    showNoSourcesError()
+                    return@launch
+                }
                 currentSource = next
                 val media = resolveSource(next, state.value.settings.engineMode)
                 currentMedia = media
@@ -770,22 +774,36 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     private inline fun <T> sourceLet(block: () -> T): T = block()
 
+    private fun showNoSourcesError() {
+        mutableState.update { it.copy(playback = it.playback.copy(
+            buffering = false,
+            error = "No sources found",
+            noSources = true,
+        )) }
+    }
+
     override fun showSources() {
-        val detail = state.value.detail ?: currentItem ?: return
+        val current = state.value
+        val detail = current.detail ?: currentItem ?: return
         if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE) { requestMovie(detail); return }
-        val id = if (detail.type == "series") state.value.selectedEpisode?.id else detail.id
+        val episode = current.selectedEpisode.takeIf { detail.type == "series" }
+        val id = if (detail.type == "series") episode?.id else detail.id
         if (id.isNullOrBlank()) { message("Choose an episode first."); return }
-        val memoryKey = if (detail.type == "series") progressKey(detail.id, state.value.selectedEpisode) else progressKey(detail.id, null)
+        val memoryKey = progressKey(detail.id, episode)
+        val refresh = current.playback.noSources ||
+            (current.sourceSheet && !current.loadingSources && current.sourceEntries.isEmpty())
         sourcesJob?.cancel()
         // The detail screen warmed this list on open; show it on the same frame as the sheet.
-        cachedEntries(detail.type, id, memoryKey)?.let { warm ->
-            publishSources(warm)
-            return
+        if (!refresh) {
+            cachedEntries(detail.type, id, memoryKey)?.let { warm ->
+                publishSources(warm)
+                return
+            }
         }
         mutableState.update { it.copy(sourceSheet = true, loadingSources = true, sources = emptyList(), sourceEntries = emptyList(), sourceError = null) }
         sourcesJob = viewModelScope.launch {
             try {
-                publishSources(rankedSources(detail.type, id, memoryKey))
+                publishSources(rankedSources(detail.type, id, memoryKey, refresh))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingSources = false, sourceError = friendlyError(e, "Could not load sources.")) } }
         }
@@ -798,7 +816,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 loadingSources = false,
                 sources = entries.map { it.source },
                 sourceEntries = entries,
-                sourceError = if (entries.isEmpty()) "No sources found for this title. Try another episode or check again later." else null,
+                sourceError = null,
             )
         }
         preloadTopSource(entries)
@@ -844,13 +862,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
      * One ordered list: the remembered pick first, then the ranking. Parsing and sorting every
      * stream is real work on a large Comet response, so it all happens on a background thread.
      */
-    private suspend fun rankedSources(type: String, id: String, memoryKey: String?): List<SourceEntry> {
-        cachedEntries(type, id, memoryKey)?.let { return it }
+    private suspend fun rankedSources(type: String, id: String, memoryKey: String?, refresh: Boolean = false): List<SourceEntry> {
+        if (!refresh) cachedEntries(type, id, memoryKey)?.let { return it }
         val cacheKey = "$type:$id"
         val now = System.currentTimeMillis()
-        val hit = sourceCache[cacheKey]?.takeIf { now - it.at < SOURCE_TTL_MS }?.list
+        val hit = sourceCache[cacheKey]?.takeIf { !refresh && now - it.at < SOURCE_TTL_MS }?.list
         val repo = withContext(Dispatchers.IO) { repository }
-        val sources = hit ?: repo.streams(type, id).also {
+        val sources = hit ?: repo.streams(type, id, refresh).also {
             sourceCache[cacheKey] = CachedSources(now, it)
         }
         val preferred = memoryKey?.let { key -> withContext(Dispatchers.IO) { libraryStore.lastSource(key) } }
@@ -858,6 +876,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (entries.isNotEmpty()) {
             if (entryCache.size >= 24) entryCache.clear()
             entryCache[entryKey(type, id, memoryKey)] = CachedEntries(System.currentTimeMillis(), entries)
+        } else if (refresh) {
+            entryCache.remove(entryKey(type, id, memoryKey))
         }
         return entries
     }
@@ -1605,7 +1625,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 }
                 val memoryKey = progressKey(meta.id, target)
                 val source = rankedSources(meta.type, id, memoryKey).firstOrNull()?.source
-                    ?: error("No sources found for that title right now.")
+                if (source == null) {
+                    showNoSourcesError()
+                    return@launch
+                }
                 currentSource = source
                 val media = resolveSource(source, state.value.settings.engineMode)
                 currentMedia = media
@@ -2162,7 +2185,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 mutableCues.value = emptyList()
                 val memoryKey = progressKey(item.id, episode)
                 val source = rankedSources(item.type, episode?.id ?: item.id, memoryKey).firstOrNull()?.source
-                    ?: error("No sources found for this title right now.")
+                if (source == null) {
+                    showNoSourcesError()
+                    return@launch
+                }
                 currentSource = source
                 val media = resolveSource(
                     source,

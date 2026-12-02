@@ -315,6 +315,7 @@ internal object AddonProtocol {
         val genres = raw.stringList("genres")
             .ifEmpty { raw.stringList("genre") }
         val videos = if (includeEpisodes) parseEpisodes(id, raw.array("videos")) else emptyList()
+        val trailers = parseTrailers(raw)
         return MediaItem(
             id = id,
             name = displayText(name),
@@ -328,30 +329,29 @@ internal object AddonProtocol {
             genres = genres.map(::displayText),
             cast = raw.stringList("cast").map(::displayText),
             director = raw.stringList("director").map(::displayText),
-            trailer = parseTrailer(raw),
+            trailer = trailers.firstOrNull(),
             videos = videos,
+            alternateTrailers = if (trailers.size > 1) trailers.drop(1) else emptyList(),
         )
     }
 
     /**
      * Cinemeta advertises trailers as `[{ "source": "yt:VIDEOID", "type": "Trailer" }]`, and a
-     * few skinned catalogs use `trailerStreams: [{ "ytId": "VIDEOID" }]`. Either shape lands
-     * here as a plain YouTube id.
+     * few skinned catalogs use `trailerStreams: [{ "ytId": "VIDEOID" }]`. Keep both in
+     * preference order so the player can recover from a removed or restricted upload.
      */
-    private fun parseTrailer(raw: JsonObject): String? {
+    private fun parseTrailers(raw: JsonObject): List<String> = buildList {
         raw.array("trailers")?.forEach { element ->
             val trailer = element as? JsonObject ?: return@forEach
             val type = trailer.string("type")
             if (type != null && !type.equals("Trailer", ignoreCase = true)) return@forEach
-            val id = youtubeId(trailer.string("source")) ?: return@forEach
-            return id
+            youtubeId(trailer.string("source"))?.let(::add)
         }
         raw.array("trailerStreams")?.forEach { element ->
             val trailer = element as? JsonObject ?: return@forEach
-            youtubeId(trailer.string("ytId"))?.let { return it }
+            youtubeId(trailer.string("ytId"))?.let(::add)
         }
-        return null
-    }
+    }.distinct()
 
     private fun youtubeId(value: String?): String? {
         val clean = value?.trim()?.removePrefix("yt:")?.trim().orEmpty()

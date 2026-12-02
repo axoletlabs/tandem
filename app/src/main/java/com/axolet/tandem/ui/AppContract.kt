@@ -107,6 +107,7 @@ data class PlaybackUi(
     val seriesId: String? = null,
     val season: Int = 0,
     val episode: Int = 0,
+    val noSources: Boolean = false,
 )
 
 data class PlayerTrack(val id: String, val label: String, val selected: Boolean)

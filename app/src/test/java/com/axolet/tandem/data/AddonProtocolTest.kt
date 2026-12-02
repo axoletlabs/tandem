@@ -192,6 +192,34 @@ class AddonProtocolTest {
     }
 
     @Test
+    fun keepsDistinctTrailerIdsInPlaybackOrder() {
+        val item = AddonProtocol.parseMeta(
+            """
+            {
+              "meta": {
+                "id": "tt1375666",
+                "name": "Inception",
+                "trailers": [
+                  {"source": "yt:cdx31ak4KbQ", "type": "Trailer"},
+                  {"source": "x1234567890", "type": "Clip"},
+                  {"source": "not-a-youtube-id"},
+                  {"source": "JE9z-gy4De4", "type": "Trailer"}
+                ],
+                "trailerStreams": [
+                  {"ytId": "cdx31ak4KbQ"},
+                  {"ytId": "Jvurpf91omw"}
+                ]
+              }
+            }
+            """.trimIndent(),
+            "movie",
+        )!!
+
+        assertEquals("cdx31ak4KbQ", item.trailer)
+        assertEquals(listOf("JE9z-gy4De4", "Jvurpf91omw"), item.alternateTrailers)
+    }
+
+    @Test
     fun parsesStreamsValidatesHashesAndDeduplicates() {
         val streams = AddonProtocol.parseStreams(
             """

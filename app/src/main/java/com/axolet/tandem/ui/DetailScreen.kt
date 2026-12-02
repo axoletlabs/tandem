@@ -8,8 +8,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,18 +26,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,20 +54,25 @@ import com.axolet.tandem.sync.RoomRole
 
 @Composable
 fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
-    Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
+    Column(Modifier.fillMaxSize().background(Wp.Canvas)) {
         if (detail == null && state.loadingDetail) {
+            DetailHeader(onBack = model::closeDetail)
             DetailSkeleton()
         } else if (detail != null) {
             DetailContent(model, state, detail)
         }
-        CircleIconButton(
-            icon = WpIcons.ChevronLeft,
-            contentDescription = "Back",
-            onClick = model::closeDetail,
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(start = 14.dp, top = 10.dp),
-        )
+    }
+}
+
+@Composable
+private fun DetailHeader(onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButtonPlain(WpIcons.ChevronLeft, "Back", Wp.Label, onBack, size = WpMetrics.MinTouch)
+        actions()
     }
 }
 
@@ -84,20 +94,70 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
     val selectedEpisode = state.selectedEpisode
     val watchedKey = progressKey(detail.id, selectedEpisode.takeIf { detail.type == "series" })
     val isWatched = watchedKey in state.watched
+    val inLibrary = state.library.any { it.id == detail.id }
+    val trailers = remember(detail.trailer, detail.alternateTrailers) {
+        listOfNotNull(detail.trailer) + detail.alternateTrailers
+    }
+    val showTrailer = trailerOpen && state.detail?.id == detail.id && !state.playback.visible && trailers.isNotEmpty()
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = rememberTabBarPadding()) {
-        item(key = "hero") { Hero(detail, seasons, isGuest, state, model) }
-        item(key = "actions") {
-            ActionGroup(
-                detail = detail,
-                inLibrary = state.library.any { it.id == detail.id },
-                watched = isWatched,
-                onTrailer = { trailerOpen = true },
-                onImdb = { model.openImdb(detail.id) },
-                onLibrary = { model.toggleLibrary(detail) },
-                onWatched = { model.toggleWatched(watchedKey, detail) },
+    DetailHeader(onBack = model::closeDetail) {
+        Row(
+            Modifier.clip(CircleShape).background(Wp.Group),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (trailerOpen) {
+                IconButtonPlain(WpIcons.Xmark, "Close trailer", Wp.Label, { trailerOpen = false }, size = WpMetrics.MinTouch)
+            }
+            DetailToggle(
+                selected = inLibrary,
+                icon = if (inLibrary) WpIcons.Bookmark else WpIcons.Plus,
+                label = if (inLibrary) "Remove from library" else "Add to library",
+                onClick = { model.toggleLibrary(detail) },
             )
-            Spacer(Modifier.height(18.dp))
+            DetailToggle(
+                selected = isWatched,
+                icon = WpIcons.Check,
+                label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                onClick = { model.toggleWatched(watchedKey, detail) },
+            )
+            if (detail.id.startsWith("tt")) ImdbButton { model.openImdb(detail.id) }
+        }
+    }
+    if (showTrailer) {
+        // Keep the WebView outside the lazy list's clipped, scrolling layer.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            TrailerPlayer(
+                videoIds = trailers,
+                title = detail.name,
+                modifier = Modifier.fillMaxWidth().height(minOf(maxWidth * 9f / 16f, maxHeight * 0.7f)),
+            )
+        }
+    }
+    val listState = key(detail.id, showTrailer) { rememberLazyListState() }
+    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = listState) {
+        if (!showTrailer) {
+            item(key = "banner") {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                    Poster(
+                        detail.background ?: detail.poster,
+                        Modifier.fillMaxSize(),
+                        shape = RectangleShape,
+                        contentDescription = detail.name,
+                    )
+                    if (trailers.isNotEmpty()) {
+                        TrailerButton(
+                            onClick = { trailerOpen = true },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "hero") {
+            DetailTitle(detail, seasons, isGuest, state.selectedEpisode, state.selectedSeason, model::selectSeason) {
+                trailerOpen = false
+                if (isGuest) model.requestMovie(detail) else model.showSources()
+            }
         }
         if (state.detailError != null) {
             item(key = "detail-error") {
@@ -188,7 +248,10 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
                         episode = episode,
                         watched = progressKey(detail.id, episode) in state.watched,
                         selected = selectedEpisode?.id == episode.id,
-                        onPlay = { model.selectEpisode(episode) },
+                        onPlay = {
+                            trailerOpen = false
+                            model.selectEpisode(episode)
+                        },
                         onLongPress = { episodeMenu = episode },
                     )
                 }
@@ -197,9 +260,6 @@ private fun DetailContent(model: TandemModel, state: UiState, detail: MediaItem)
         }
     }
 
-    if (trailerOpen && detail.trailer != null) {
-        TrailerPlayer(videoId = detail.trailer, title = detail.name, onDismiss = { trailerOpen = false })
-    }
     episodeMenu?.let { episode ->
         EpisodeMenu(
             episode = episode,
@@ -344,137 +404,125 @@ private fun EpisodeMenu(
     }
 }
 
-/**
- * Full-bleed backdrop with the title sitting on a scrim: the artwork is the page, not a
- * thumbnail next to a wall of text.
- */
 @Composable
-private fun Hero(detail: MediaItem, seasons: List<Int>, isGuest: Boolean, state: UiState, model: TandemModel) {
-    val selected = state.selectedEpisode
-    val playLabel = if (detail.videos.isEmpty() || selected == null) {
-        "Play"
-    } else {
-        "Play S${selected.season}E${selected.episode}"
+private fun DetailTitle(
+    detail: MediaItem,
+    seasons: List<Int>,
+    isGuest: Boolean,
+    selectedEpisode: Episode?,
+    selectedSeason: Int,
+    onSelectSeason: (Int) -> Unit,
+    onPlay: () -> Unit,
+) {
+    val playLabel = when {
+        isGuest -> "Ask host to play"
+        detail.videos.isEmpty() || selectedEpisode == null -> "Play"
+        else -> "Play S${selectedEpisode.season}E${selectedEpisode.episode}"
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(0.86f)) {
-        Poster(
-            detail.background ?: detail.poster,
-            Modifier.fillMaxSize(),
-            shape = RectangleShape,
-            contentDescription = detail.name,
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0x66000000),
-                        0.42f to Color(0x22000000),
-                        0.66f to Color(0xCC000000),
-                        1f to Wp.Canvas,
-                    ),
-                ),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = WpMetrics.ScreenMargin)
-                .padding(bottom = 16.dp),
-        ) {
-            WpText(detail.name, WpType.LargeTitle, Wp.Label, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            val meta = buildList {
-                detail.imdbRating?.let { add("IMDb $it") }
-                detail.releaseInfo?.let { add(it) }
-                detail.runtime?.let { add(it) }
-            }
-            if (meta.isNotEmpty()) {
-                WpText(meta.joinToString("  ·  "), WpType.Sub, Wp.Label, Modifier.padding(top = 6.dp))
-            }
-            if (detail.genres.isNotEmpty()) {
-                WpText(
-                    detail.genres.take(4).joinToString(" · "),
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 2.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            if (isGuest) {
-                PrimaryButton(
-                    text = "Ask host to play",
-                    onClick = { model.requestMovie(detail) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                PrimaryButton(
-                    text = playLabel,
-                    onClick = model::showSources,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (seasons.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
-            }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 16.dp),
+    ) {
+        WpText(detail.name, WpType.LargeTitle, Wp.Label, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        val meta = buildList {
+            detail.imdbRating?.let { add("IMDb $it") }
+            detail.releaseInfo?.let { add(it) }
+            detail.runtime?.let { add(it) }
+        }
+        if (meta.isNotEmpty()) {
+            WpText(meta.joinToString("  ·  "), WpType.Sub, Wp.Label, Modifier.padding(top = 6.dp))
+        }
+        if (detail.genres.isNotEmpty()) {
+            WpText(
+                detail.genres.take(4).joinToString(" · "),
+                WpType.Sub,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 2.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton(playLabel, onClick = onPlay, modifier = Modifier.fillMaxWidth())
+        if (seasons.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            SeasonPicker(seasons, selectedSeason, onSelectSeason)
         }
     }
 }
 
-/** Trailer and IMDb, both one tap from the page. */
 @Composable
-private fun ActionGroup(
-    detail: MediaItem,
-    inLibrary: Boolean,
-    watched: Boolean,
-    onTrailer: () -> Unit,
-    onImdb: () -> Unit,
-    onLibrary: () -> Unit,
-    onWatched: () -> Unit,
-) {
-    val hasTrailer = detail.trailer != null
-    val hasImdb = detail.id.startsWith("tt")
-    // No header: "More" named nothing the rows don't say themselves.
-    InsetGroup {
-        if (hasTrailer) {
-            GroupRow(onClick = onTrailer) {
-                Icon(WpIcons.Play, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                WpText("Watch trailer", WpType.Body, Wp.Accent, Modifier.weight(1f))
+private fun DetailToggle(selected: Boolean, icon: ImageVector, label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Box(
+        Modifier
+            .size(WpMetrics.MinTouch)
+            .background(if (pressed) Wp.PressedRaised else Color.Transparent)
+            .toggleable(
+                value = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Checkbox,
+                onValueChange = {
+                    haptics.tap()
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = if (selected) Wp.Accent else Wp.Label, modifier = Modifier.size(21.dp))
+    }
+}
+
+@Composable
+private fun ImdbButton(onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Row(
+        Modifier
+            .heightIn(min = WpMetrics.MinTouch)
+            .background(if (pressed) Wp.PressedRaised else Color.Transparent)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Open IMDb",
+            ) {
+                haptics.tap()
+                onClick()
             }
-            GroupDivider()
-        }
-        GroupRow(onClick = onLibrary) {
-            Icon(WpIcons.Plus, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            WpText(
-                if (inLibrary) "Remove from library" else "Add to library",
-                WpType.Body,
-                Wp.Accent,
-                Modifier.weight(1f),
-            )
-        }
-        GroupDivider()
-        GroupRow(onClick = onWatched) {
-            Icon(WpIcons.Check, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            WpText(
-                if (watched) "Mark as unwatched" else "Mark as watched",
-                WpType.Body,
-                Wp.Accent,
-                Modifier.weight(1f),
-            )
-        }
-        if (hasImdb) {
-            GroupDivider()
-            GroupRow(onClick = onImdb) {
-                Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                WpText("Open IMDb", WpType.Body, Wp.Accent, Modifier.weight(1f))
+            .padding(start = 8.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WpText("IMDb", WpType.Caption)
+        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(13.dp))
+    }
+}
+
+@Composable
+private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
+    Row(
+        modifier
+            .pressScale(pressed)
+            .heightIn(min = WpMetrics.MinTouch)
+            .clip(CircleShape)
+            .background(if (pressed) Wp.PressedRaised else Wp.Chrome)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                haptics.tap()
+                onClick()
             }
-        }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(WpIcons.Play, contentDescription = null, tint = Wp.Label, modifier = Modifier.size(15.dp))
+        WpText("Watch trailer", WpType.SubMedium)
     }
 }
 
@@ -510,7 +558,7 @@ private fun DetailSkeleton() {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.86f)
+                    .aspectRatio(16f / 9f)
                     .background(Wp.Group),
             )
         }

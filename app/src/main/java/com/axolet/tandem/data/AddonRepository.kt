@@ -162,7 +162,7 @@ class AddonRepository internal constructor(
      * Collects sources from every stream-capable addon. The id for a series must already carry
      * `:season:episode`, matching the Stremio resource contract.
      */
-    suspend fun streams(type: String, id: String): List<StreamOption> = coroutineScope {
+    suspend fun streams(type: String, id: String, refresh: Boolean = false): List<StreamOption> = coroutineScope {
         val mediaType = normalizeType(type)
         val mediaId = id.trim()
         if (mediaId.isEmpty()) throw AddonException("That title is missing an id.")
@@ -175,7 +175,7 @@ class AddonRepository internal constructor(
         }
 
         val outcomes = addons.map { entry ->
-            async(Dispatchers.IO) { streamsOne(entry, mediaType, mediaId) }
+            async(Dispatchers.IO) { streamsOne(entry, mediaType, mediaId, refresh) }
         }.awaitAll()
 
         val merged = LinkedHashMap<String, StreamOption>()
@@ -468,13 +468,15 @@ class AddonRepository internal constructor(
         manifest: AddonManifest,
         type: String,
         id: String,
+        refresh: Boolean,
     ): StreamsOutcome {
         return try {
-            val response = fetchRaw(
-                AddonProtocol.streamUrl(manifest.baseUrl, type, id),
-                STREAM_TTL_MS,
-                STREAM_TIMEOUT_MS,
-            )
+            val url = AddonProtocol.streamUrl(manifest.baseUrl, type, id)
+            val response = if (refresh) {
+                refreshRaw(url, STREAM_TIMEOUT_MS, staleBody = null)
+            } else {
+                fetchRaw(url, STREAM_TTL_MS, STREAM_TIMEOUT_MS)
+            }
             StreamsOutcome(AddonProtocol.parseStreams(response.body), null)
         } catch (e: CancellationException) {
             throw e
