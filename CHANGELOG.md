@@ -1,3 +1,9 @@
+Tandem 0.1.28
+
+- Press and hold a poster on Discover to view details or manage it in your library.
+- Continue watching cards can resume playback or be removed from the list on this device. Your resume points and watched marks are kept.
+- The selected poster lifts slightly above the feed. Tap outside the compact menu to close it.
+
 Tandem 0.1.27
 
 - Title actions use smaller icons and sit directly over the artwork, giving the banner the full top of the screen.

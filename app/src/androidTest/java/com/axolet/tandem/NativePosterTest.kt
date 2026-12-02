@@ -5,11 +5,15 @@ import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +28,23 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativePosterTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun holdingACatalogPosterOpensItsActions() {
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[TandemViewModel::class.java] }
+        compose.waitUntil(60_000) { !model.state.value.loadingHome && model.state.value.rails.any { it.items.isNotEmpty() } }
+        val state = model.state.value
+        val railIndex = state.rails.indexOfFirst { it.items.isNotEmpty() }
+        val firstCatalogIndex = listOf(state.continueWatching, state.library).count { it.isNotEmpty() }
+        val item = state.rails[railIndex].items.first()
+        compose.onNodeWithTag("discover-feed").performScrollToIndex(firstCatalogIndex + railIndex)
+
+        compose.onAllNodes(hasContentDescription(item.name) and hasClickAction()).onFirst()
+            .performTouchInput { longClick() }
+
+        compose.onNodeWithText("View details").assertIsDisplayed()
+        val libraryAction = if (state.library.any { it.id == item.id }) "Remove from library" else "Add to library"
+        compose.onNodeWithText(libraryAction).assertIsDisplayed()
+    }
 
     @Test fun allDiscoverRailsRenderPostersAndStayLoadedWhenReturning() {
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[TandemViewModel::class.java] }

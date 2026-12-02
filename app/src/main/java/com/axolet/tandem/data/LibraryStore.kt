@@ -45,20 +45,17 @@ class LibraryStore(context: Context) {
 
     fun isInLibrary(id: String): Boolean = library().any { it.id == id }
 
-    fun toggleLibrary(item: MediaItem): List<MediaItem> {
+    /** Changes shelf membership independently of watched marks and resume points. */
+    fun changeLibraryMembership(item: MediaItem, inLibrary: Boolean?): List<MediaItem> {
         val current = library()
-        val next = if (current.any { it.id == item.id }) {
-            current.filterNot { it.id == item.id }
-        } else {
+        val saved = current.any { it.id == item.id }
+        val shouldSave = inLibrary ?: !saved
+        if (saved == shouldSave) return current
+        val next = if (shouldSave) {
             (listOf(item.copy(videos = item.videos.take(1))) + current).take(MAX_LIBRARY)
+        } else {
+            current.filterNot { it.id == item.id }
         }
-        writeList(KEY_LIBRARY, next)
-        return next
-    }
-
-    /** Drops a library row while leaving watched marks alone. */
-    fun removeFromLibrary(id: String): List<MediaItem> {
-        val next = library().filterNot { it.id == id }
         writeList(KEY_LIBRARY, next)
         return next
     }
@@ -110,7 +107,7 @@ class LibraryStore(context: Context) {
     ) {
         writeList(KEY_LIBRARY, library.distinctBy { it.id }.take(MAX_LIBRARY))
         writeList(KEY_WATCHED, watched.take(MAX_WATCHED).toList())
-        writeList(KEY_PROGRESS, progress.take(MAX_CONTINUE))
+        writeList(KEY_PROGRESS, progress.sortedByDescending { it.at }.take(MAX_CONTINUE))
     }
 
     /**
@@ -205,6 +202,10 @@ class LibraryStore(context: Context) {
             ) + rest).take(MAX_CONTINUE)
         }
         writeList(KEY_PROGRESS, next)
+        if (keep) {
+            val dismissed = dismissedContinueWatching()
+            if (key in dismissed) writeDismissedContinueWatching(dismissed - key)
+        }
         return next
     }
 
@@ -214,8 +215,26 @@ class LibraryStore(context: Context) {
         return next
     }
 
-    fun continueWatching(): List<ContinueItem> =
-        progress().filter { it.fraction < 0.95f }.sortedByDescending { it.at }.take(MAX_RAIL)
+    /** Hides this card on this device while keeping its resume point and account state. */
+    fun dismissContinueWatching(key: String) {
+        val dismissed = dismissedContinueWatching()
+        if (key !in dismissed) writeDismissedContinueWatching(dismissed + key)
+    }
+
+    fun continueWatching(): List<ContinueItem> {
+        val dismissed = dismissedContinueWatching()
+        return progress()
+            .filter { it.key !in dismissed && it.fraction < 0.95f }
+            .sortedByDescending { it.at }
+            .take(MAX_RAIL)
+    }
+
+    private fun dismissedContinueWatching(): Set<String> =
+        preferences.getStringSet(KEY_DISMISSED, emptySet()).orEmpty()
+
+    private fun writeDismissedContinueWatching(keys: Set<String>) {
+        preferences.edit().putStringSet(KEY_DISMISSED, keys).apply()
+    }
 
     private inline fun <reified T> readList(key: String, fallback: List<T>): List<T> {
         val raw = preferences.getString(key, null) ?: return fallback
@@ -240,6 +259,7 @@ class LibraryStore(context: Context) {
         const val KEY_LIBRARY = "library"
         const val KEY_WATCHED = "watched"
         const val KEY_PROGRESS = "progress"
+        const val KEY_DISMISSED = "dismissed_continue_watching"
         const val KEY_KNOWN = "known"
         const val KEY_SOURCES = "sources"
         const val KEY_EPISODES = "episodes"

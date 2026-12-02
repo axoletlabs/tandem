@@ -89,9 +89,15 @@ fun TandemApp(model: TandemModel) {
     val discoverList = androidx.compose.runtime.saveable.rememberSaveable(
         saver = androidx.compose.foundation.lazy.LazyListState.Saver,
     ) { androidx.compose.foundation.lazy.LazyListState() }
+    val discoverMenu = remember { DiscoverPosterMenuState() }
+    LaunchedEffect(state.tab, state.detail, state.playback.visible, inPip) {
+        if (state.tab != AppTab.DISCOVER || state.detail != null || state.playback.visible || inPip) {
+            discoverMenu.active = null
+        }
+    }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         when (state.tab) {
-            AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList)
+            AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList, discoverMenu)
             AppTab.SEARCH -> SearchScreen(model, state)
             AppTab.PARTY -> TogetherScreen(model, state)
             AppTab.SETTINGS -> SettingsScreen(model, state)
@@ -121,8 +127,7 @@ fun TandemApp(model: TandemModel) {
             PlayerScreen(model, state)
         }
 
-        // Every popup in the app is a sheet drawn here, so the same chrome and scrim are used
-        // from any tab: sources, room, library, account, add-ons and subtitle appearance.
+        // Screen-level sheets share the same chrome and scrim from any tab.
         if (!inPip) {
             SourceSheet(model, state)
             RoomSheet(model, state)
@@ -164,6 +169,10 @@ fun TandemApp(model: TandemModel) {
 
         // Sheets handle Back through their own exit transition.
         BackHandler(enabled = detailVisible && !state.sourceSheet && !state.roomSheet) { model.closeDetail() }
+
+        discoverMenu.active?.let { selection ->
+            DiscoverPosterMenu(selection, onDismiss = { discoverMenu.active = null })
+        }
     }
 }
 

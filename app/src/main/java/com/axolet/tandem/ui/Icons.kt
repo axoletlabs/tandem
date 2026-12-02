@@ -146,6 +146,12 @@ object WpIcons {
         }
     }
 
+    val Info: ImageVector = wpIcon("wp-info") {
+        p { circle(12f, 12f, 8.25f) }
+        p { moveTo(12f, 11f); lineTo(12f, 16.25f) }
+        p(filled = true, strokeW = 0f) { circle(12f, 8.25f, 1f) }
+    }
+
     val Pause: ImageVector = wpIcon("wp-pause") {
         p(filled = true, strokeW = 2.4f) {
             moveTo(8.2f, 5.9f)

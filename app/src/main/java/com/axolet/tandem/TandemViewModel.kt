@@ -162,6 +162,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var lastProgressSavedAt = 0L
     private var lastProgressPushAt = 0L
     private val rememberLock = Mutex()
+    private val continueWatchingLock = Mutex()
+    private val libraryMembershipLock = Mutex()
 
     /** Addon configuration happens in a browser; the manifest is re-read on the way back. */
     private var pendingConfiguredUrl: String? = null
@@ -631,7 +633,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    override fun openMedia(item: MediaItem) {
+    override fun openMedia(item: MediaItem) = openMedia(item, preferredEpisode = null)
+
+    override fun openContinueDetails(entry: ContinueItem) = openMedia(entry.item, entry.episode)
+
+    private fun openMedia(item: MediaItem, preferredEpisode: Episode?) {
         // A guest in "request a title" mode is picking something for the host, not browsing.
         if (state.value.requestingTitle) {
             mutableState.update { it.copy(requestingTitle = false) }
@@ -653,16 +659,17 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 mutableState.update { it.copy(loadingDetail = false, detailError = friendlyError(e, "Could not load details.")) }
                 return@launch
             }
-            val first = meta.videos.firstOrNull { it.season > 0 }
+            val selected = preferredEpisode?.let { episode -> meta.videos.firstOrNull { it.id == episode.id } }
+                ?: meta.videos.firstOrNull { it.season > 0 }
             mutableState.update {
                 it.copy(
                     detail = meta,
                     loadingDetail = false,
-                    selectedSeason = first?.season ?: 1,
-                    selectedEpisode = first,
+                    selectedSeason = selected?.season ?: 1,
+                    selectedEpisode = selected,
                 )
             }
-            warmSources(meta, first)
+            warmSources(meta, selected)
             try {
                 withContext(Dispatchers.IO) {
                     rememberLock.withLock {
@@ -1653,14 +1660,36 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private fun activeAccount(): StremioAccount? = state.value.account
         ?.takeIf { state.value.settings.syncsWithAccount(signedIn = true) }
 
-    override fun toggleLibrary(item: MediaItem) {
-        val next = libraryStore.toggleLibrary(item)
-        mutableState.update { it.copy(library = next) }
-        message(if (next.any { it.id == item.id }) "Added to your library." else "Removed from your library.")
-        val account = activeAccount() ?: return
-        libraryStore.remember(item)
-        val onShelf = next.any { it.id == item.id }
-        pushToAccount { stremioSync.pushItem(account, item, inLibrary = onShelf) }
+    override fun toggleLibrary(item: MediaItem) = changeLibraryMembership(item, inLibrary = null)
+
+    override fun addToLibrary(item: MediaItem) = changeLibraryMembership(item, inLibrary = true)
+
+    private fun changeLibraryMembership(item: MediaItem, inLibrary: Boolean?) {
+        viewModelScope.launch {
+            settingsLoaded.await()
+            libraryMembershipLock.withLock {
+                val account = activeAccount()
+                val next = withContext(Dispatchers.IO) {
+                    val library = libraryStore.changeLibraryMembership(item, inLibrary)
+                    if (account != null && inLibrary != false) {
+                        rememberLock.withLock { libraryStore.remember(item) }
+                    }
+                    library
+                }
+                val saved = next.any { it.id == item.id }
+                mutableState.update {
+                    it.copy(library = next, libraryActionsFor = if (inLibrary == false) null else it.libraryActionsFor)
+                }
+                message(when {
+                    saved -> "Added to your library."
+                    inLibrary == false -> "Removed ${item.name} from your library."
+                    else -> "Removed from your library."
+                })
+                if (account != null && account == activeAccount()) {
+                    pushToAccount { stremioSync.pushItem(account, item, inLibrary = saved) }
+                }
+            }
+        }
     }
 
     override fun toggleWatched(key: String, item: MediaItem?) {
@@ -1684,13 +1713,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         mutableState.update { it.copy(libraryActionsFor = id) }
     }
 
-    override fun removeFromLibrary(item: MediaItem) {
-        val next = libraryStore.removeFromLibrary(item.id)
-        mutableState.update { it.copy(library = next, libraryActionsFor = null) }
-        message("Removed ${item.name} from your library.")
-        val account = activeAccount() ?: return
-        pushToAccount { stremioSync.pushItem(account, item, inLibrary = false) }
-    }
+    override fun removeFromLibrary(item: MediaItem) = changeLibraryMembership(item, inLibrary = false)
 
     // ------------------------------------------------------------------ account
 
@@ -1824,15 +1847,11 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             try {
                 val result = stremioSync.pull(account, keepLocal = pushLocal)
-                mutableState.update {
+                updateContinueWatching {
                     it.copy(
                         sync = it.sync.copy(phase = SyncPhase.APPLYING, pulled = result.titles),
                         library = result.library,
                         watched = result.watched,
-                        continueWatching = result.progress
-                            .filter { entry -> entry.fraction < 0.95f }
-                            .sortedByDescending { entry -> entry.at }
-                            .take(12),
                     )
                 }
                 val pushed = if (pushLocal) {
@@ -2142,6 +2161,25 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    override fun removeFromContinueWatching(key: String) {
+        viewModelScope.launch {
+            updateContinueWatching(change = { libraryStore.dismissContinueWatching(key) })
+            message("Removed from Continue watching.")
+        }
+    }
+
+    /** Keep a queued playback save or account refresh from publishing an older rail snapshot. */
+    private suspend fun updateContinueWatching(
+        change: () -> Unit = {},
+        update: (UiState) -> UiState = { it },
+    ) = continueWatchingLock.withLock {
+        val rail = withContext(Dispatchers.IO) {
+            change()
+            libraryStore.continueWatching()
+        }
+        mutableState.update { update(it).copy(continueWatching = rail) }
+    }
+
     /**
      * Continue watching opens the exact spot: the item is bookmarked from its saved progress,
      * the first usable source is resolved, and the player starts at the stored position.
@@ -2233,17 +2271,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val episode = episodeFor(playback, item)
         val position = clock.positionMs
         val account = activeAccount()
-        viewModelScope.launch(Dispatchers.IO) {
-            val saved = libraryStore.saveProgress(item, episode, position, duration)
-            val rail = saved
-                .filter { entry: ContinueItem -> entry.fraction < 0.95f }
-                .sortedByDescending { entry: ContinueItem -> entry.at }
-                .take(12)
-            withContext(Dispatchers.Main) { mutableState.update { it.copy(continueWatching = rail) } }
+        viewModelScope.launch {
+            updateContinueWatching(change = {
+                libraryStore.saveProgress(item, episode, position, duration)
+            })
             rememberItem(item)
             if (account != null && (force || now - lastProgressPushAt >= REMOTE_PROGRESS_INTERVAL_MS)) {
                 lastProgressPushAt = now
-                libraryStore.entryFor(item.id, episode)?.let { entry ->
+                val entry = withContext(Dispatchers.IO) { libraryStore.entryFor(item.id, episode) }
+                if (entry != null) {
                     pushToAccount { stremioSync.pushItem(account, item, progress = entry) }
                 }
             }
@@ -2261,15 +2297,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val episode = episodeFor(playback, item)
         val key = progressKey(item.id, episode)
         val account = activeAccount()
-        viewModelScope.launch(Dispatchers.IO) {
-            val watched = libraryStore.markWatched(key)
-            libraryStore.removeProgress(key)
-            val rail = libraryStore.continueWatching()
-            withContext(Dispatchers.Main) {
-                mutableState.update { it.copy(watched = watched, continueWatching = rail) }
+        viewModelScope.launch {
+            val watched = withContext(Dispatchers.IO) { libraryStore.markWatched(key) }
+            updateContinueWatching(change = { libraryStore.removeProgress(key) }) {
+                it.copy(watched = watched)
             }
             if (account != null) {
-                libraryStore.remember(item)
+                withContext(Dispatchers.IO) { rememberLock.withLock { libraryStore.remember(item) } }
                 pushToAccount {
                     stremioSync.pushItem(account, item, clearProgress = true)
                 }
@@ -2525,14 +2559,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         viewModelScope.launch {
             try {
                 val result = stremioSync.pull(account, keepLocal = true)
-                mutableState.update {
+                updateContinueWatching {
                     it.copy(
                         library = result.library,
                         watched = result.watched,
-                        continueWatching = result.progress
-                            .filter { entry -> entry.fraction < 0.95f }
-                            .sortedByDescending { entry -> entry.at }
-                            .take(12),
                         sync = it.sync.copy(pulled = result.titles),
                     )
                 }
