@@ -1,3 +1,8 @@
+Tandem 0.1.36
+
+- Sign in to Stremio with a QR code: Tandem shows a code, you approve it on Stremio's own site, and Tandem signs in as soon as Stremio confirms. No Stremio password is typed into Tandem on this path. Email and password, or a pasted sign-in token, stay available.
+- The sign-in sheet now says exactly what happens to a password: it goes only to api.strem.io and is never stored.
+
 Tandem 0.1.35
 
 - Links on tandem.imlucky.me no longer open Tandem. The app registers only tandem.axolet.com, the one host that actually serves it.
