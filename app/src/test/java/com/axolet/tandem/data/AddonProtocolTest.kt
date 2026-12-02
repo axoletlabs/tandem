@@ -165,6 +165,7 @@ class AddonProtocolTest {
                 "type": "series",
                 "name": "Breaking Bad",
                 "poster": "https://images.example/poster/medium/bb.jpg",
+                  "logo": "https://images.example/logo/medium/bb.png",
                 "cast": ["Bryan Cranston", "Aaron Paul"],
                 "director": ["Vince Gilligan"],
                 "videos": [
@@ -180,6 +181,7 @@ class AddonProtocolTest {
         )!!
 
         assertEquals("https://images.example/poster/medium/bb.jpg", item.poster)
+        assertEquals("https://images.example/logo/medium/bb.png", item.logo)
         assertEquals(listOf("Bryan Cranston", "Aaron Paul"), item.cast)
         assertEquals(listOf("Vince Gilligan"), item.director)
         assertEquals(3, item.videos.size)

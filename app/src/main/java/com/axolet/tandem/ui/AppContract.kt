@@ -227,7 +227,7 @@ interface TandemModel {
     fun selectSeason(season: Int)
     fun selectEpisode(episode: Episode)
     fun focusSearch()
-    fun openImdb(id: String)
+    fun openImdb(id: String, fullCredits: Boolean = false)
     fun showSources()
     fun dismissSources()
     fun play(source: StreamOption)

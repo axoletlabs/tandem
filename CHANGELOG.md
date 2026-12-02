@@ -1,3 +1,9 @@
+Tandem 0.1.30
+
+- Title banners show the artwork and logo. The clapperboard plays the trailer in the banner, and the bookmark fills with a checkmark when a title is saved.
+- Genres sit just below the banner. Runtime, release year, IMDb, and watched status are grouped in a Details card.
+- Tap the overview or cast preview to open a scrollable sheet. Cast & crew includes every name supplied by the catalog and a full credits link for IMDb titles.
+
 Tandem 0.1.29
 
 - Press and hold a poster on Discover to view details or manage it in your library.

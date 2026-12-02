@@ -489,12 +489,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    override fun openImdb(id: String) {
+    override fun openImdb(id: String, fullCredits: Boolean) {
         val imdbId = id.trim()
         if (!imdbId.startsWith("tt")) { message("This title has no IMDb page."); return }
+        val url = Uri.parse("https://www.imdb.com/title/$imdbId/" + if (fullCredits) "fullcredits/" else "")
         runCatching {
             app.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.imdb.com/title/$imdbId/"))
+                Intent(Intent.ACTION_VIEW, url)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.onFailure { message("Couldn't open IMDb.") }

@@ -332,6 +332,7 @@ internal object AddonProtocol {
             trailer = trailers.firstOrNull(),
             videos = videos,
             alternateTrailers = if (trailers.size > 1) trailers.drop(1) else emptyList(),
+            logo = raw.string("logo")?.takeIf { it.isNotBlank() },
         )
     }
 

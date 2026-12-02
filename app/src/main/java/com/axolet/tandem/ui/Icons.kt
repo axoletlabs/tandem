@@ -51,6 +51,17 @@ private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
     close()
 }
 
+private fun PathBuilder.bookmark() {
+    moveTo(6f, 4f)
+    quadTo(6f, 3f, 7f, 3f)
+    lineTo(17f, 3f)
+    quadTo(18f, 3f, 18f, 4f)
+    lineTo(18f, 21f)
+    lineTo(12f, 17f)
+    lineTo(6f, 21f)
+    close()
+}
+
 object WpIcons {
     val Photo: ImageVector = wpIcon("wp-photo") {
         p {
@@ -484,15 +495,30 @@ object WpIcons {
         }
     }
 
-    /** Bookmark, for the phone-only library source. */
-    val Bookmark: ImageVector = wpIcon("wp-bookmark") {
+    val Bookmark: ImageVector = wpIcon("wp-bookmark") { p { bookmark() } }
+
+    val BookmarkFill: ImageVector = wpIcon("wp-bookmark-fill") {
+        p(filled = true, strokeW = 0f) { bookmark() }
+    }
+
+    val Trailer: ImageVector = wpIcon("wp-trailer") {
         p {
-            moveTo(7f, 4.2f)
-            lineTo(17f, 4.2f)
-            lineTo(17f, 20.2f)
-            lineTo(12f, 16.1f)
-            lineTo(7f, 20.2f)
+            moveTo(4f, 10f)
+            lineTo(20f, 10f)
+            lineTo(20f, 20f)
+            lineTo(4f, 20f)
             close()
+            moveTo(4f, 10f)
+            lineTo(2.8f, 6f)
+            lineTo(18.2f, 1.8f)
+            lineTo(19.4f, 5.8f)
+            close()
+            moveTo(7.5f, 4.7f)
+            lineTo(10.2f, 7.9f)
+            moveTo(13f, 3.2f)
+            lineTo(15.7f, 6.4f)
+            moveTo(8f, 14f)
+            lineTo(16f, 14f)
         }
     }
 

@@ -24,6 +24,7 @@ data class MediaItem(
     val trailer: String? = null,
     val videos: List<Episode> = emptyList(),
     val alternateTrailers: List<String> = emptyList(),
+    val logo: String? = null,
 )
 
 @Serializable
