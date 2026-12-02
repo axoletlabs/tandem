@@ -247,11 +247,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /** First decoded frame is the real "video started" mark; STATE_READY only means buffered. */
     private val analyticsListener = object : AnalyticsListener {
+        @Suppress("UNUSED_PARAMETER")
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
             if (playerStartedAt != 0L) {
                 android.util.Log.i(
                     PLAYBACK_TAG,
-                    "first frame after ${SystemClock.elapsedRealtime() - playerStartedAt} ms (decode ${renderTimeMs} ms)",
+                    "first frame after ${SystemClock.elapsedRealtime() - playerStartedAt} ms",
                 )
             }
             if (tapStartedAt != 0L) {
