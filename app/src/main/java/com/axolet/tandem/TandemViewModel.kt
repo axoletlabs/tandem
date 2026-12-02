@@ -34,6 +34,8 @@ import com.axolet.tandem.data.LibraryStore
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.data.OkHttpTransport
 import com.axolet.tandem.data.SettingsStore
+import com.axolet.tandem.data.SourceEntry
+import com.axolet.tandem.data.SourceIndex
 import com.axolet.tandem.data.SourceRanking
 import com.axolet.tandem.data.StreamOption
 import com.axolet.tandem.data.StremioAccount
@@ -181,6 +183,14 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, CachedSources>()
 
     private data class CachedSources(val at: Long, val list: List<StreamOption>)
+
+    /**
+     * Parsed, ranked rows for the same cache window. Tapping Play then paints the list on the
+     * next frame instead of running the parser again.
+     */
+    private val entryCache = HashMap<String, CachedEntries>()
+
+    private data class CachedEntries(val at: Long, val entries: List<SourceEntry>)
 
     /** Persist/service work only when the room's identity actually changes, not on every frame. */
     private var roomMarker: String? = null
@@ -632,7 +642,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
         detailJob?.cancel()
         sourcesJob?.cancel()
-        mutableState.update { it.copy(detail = item, loadingDetail = true, detailError = null, selectedEpisode = null, sourceSheet = false, sources = emptyList(), sourceError = null) }
+        mutableState.update { it.copy(detail = item, loadingDetail = true, detailError = null, selectedEpisode = null, sourceSheet = false, sources = emptyList(), sourceEntries = emptyList(), sourceError = null) }
         detailJob = viewModelScope.launch {
             try {
                 val repo = withContext(Dispatchers.IO) { repository }
@@ -722,8 +732,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             try {
                 player.stop()
                 val memoryKey = progressKey(item.id, episode)
-                val streams = rankedStreams(item.type, episode.id, memoryKey)
-                val next = streams.firstOrNull()
+                val streams = rankedSources(item.type, episode.id, memoryKey)
+                val next = streams.firstOrNull()?.source
                     ?: error("No sources found for this episode.")
                 currentSource = next
                 val media = resolveSource(next, state.value.settings.engineMode)
@@ -747,17 +757,33 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (room.session.value.role == RoomRole.GUEST && room.session.value.phase == RoomPhase.LIVE) { requestMovie(detail); return }
         val id = if (detail.type == "series") state.value.selectedEpisode?.id else detail.id
         if (id.isNullOrBlank()) { message("Choose an episode first."); return }
+        val memoryKey = if (detail.type == "series") progressKey(detail.id, state.value.selectedEpisode) else progressKey(detail.id, null)
         sourcesJob?.cancel()
-        mutableState.update { it.copy(sourceSheet = true, loadingSources = true, sources = emptyList(), sourceError = null) }
+        // The detail screen warmed this list on open; show it on the same frame as the sheet.
+        cachedEntries(detail.type, id, memoryKey)?.let { warm ->
+            publishSources(warm)
+            return
+        }
+        mutableState.update { it.copy(sourceSheet = true, loadingSources = true, sources = emptyList(), sourceEntries = emptyList(), sourceError = null) }
         sourcesJob = viewModelScope.launch {
             try {
-                val memoryKey = if (detail.type == "series") progressKey(detail.id, state.value.selectedEpisode) else progressKey(detail.id, null)
-                val sources = rankedStreams(detail.type, id, memoryKey)
-                mutableState.update { it.copy(loadingSources = false, sources = sources, sourceError = if (sources.isEmpty()) "No sources found for this title. Try another episode or check again later." else null) }
-                preloadTopSource(sources)
+                publishSources(rankedSources(detail.type, id, memoryKey))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(loadingSources = false, sourceError = friendlyError(e, "Could not load sources.")) } }
         }
+    }
+
+    private fun publishSources(entries: List<SourceEntry>) {
+        mutableState.update {
+            it.copy(
+                sourceSheet = true,
+                loadingSources = false,
+                sources = entries.map { it.source },
+                sourceEntries = entries,
+                sourceError = if (entries.isEmpty()) "No sources found for this title. Try another episode or check again later." else null,
+            )
+        }
+        preloadTopSource(entries)
     }
 
     override fun dismissSources() {
@@ -771,17 +797,30 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
      * reading the sheet. Files stay at IGNORE, so the cost is a few hundred KB of chatter, and
      * the same handle is reused if that row is the one tapped.
      */
-    private fun preloadTopSource(sources: List<StreamOption>) {
+    private fun preloadTopSource(entries: List<SourceEntry>) {
         if (state.value.settings.engineMode != EngineMode.STANDALONE) return
-        val warm = sources.firstOrNull { !it.infoHash.isNullOrBlank() && it.url.isNullOrBlank() } ?: return
-        val hash = warm.infoHash ?: return
+        val warm = entries.firstOrNull { !it.source.infoHash.isNullOrBlank() && it.source.url.isNullOrBlank() } ?: return
+        val hash = warm.source.infoHash ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { getEngine(EngineMode.STANDALONE).preload(hash, warm.sources) }
+            runCatching { getEngine(EngineMode.STANDALONE).preload(hash, warm.source.sources) }
         }
     }
 
-    /** One ordered list: the remembered pick first, then the ranking. */
-    private suspend fun rankedStreams(type: String, id: String, memoryKey: String?): List<StreamOption> {
+    /** A fresh, already-parsed list for this title/episode, if the detail warm-up built one. */
+    private fun cachedEntries(type: String, id: String, memoryKey: String?): List<SourceEntry>? {
+        val hit = entryCache[entryKey(type, id, memoryKey)] ?: return null
+        return hit.entries.takeIf { System.currentTimeMillis() - hit.at < SOURCE_TTL_MS }
+    }
+
+    private fun entryKey(type: String, id: String, memoryKey: String?): String =
+        "$type:$id|${memoryKey.orEmpty()}"
+
+    /**
+     * One ordered list: the remembered pick first, then the ranking. Parsing and sorting every
+     * stream is real work on a large Comet response, so it all happens on a background thread.
+     */
+    private suspend fun rankedSources(type: String, id: String, memoryKey: String?): List<SourceEntry> {
+        cachedEntries(type, id, memoryKey)?.let { return it }
         val cacheKey = "$type:$id"
         val now = System.currentTimeMillis()
         val hit = sourceCache[cacheKey]?.takeIf { now - it.at < SOURCE_TTL_MS }?.list
@@ -790,7 +829,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             sourceCache[cacheKey] = CachedSources(now, it)
         }
         val preferred = memoryKey?.let { key -> withContext(Dispatchers.IO) { libraryStore.lastSource(key) } }
-        return SourceRanking.rank(sources, preferred)
+        val entries = withContext(Dispatchers.Default) { SourceIndex.build(sources, preferred) }
+        if (entries.isNotEmpty()) {
+            if (entryCache.size >= 24) entryCache.clear()
+            entryCache[entryKey(type, id, memoryKey)] = CachedEntries(System.currentTimeMillis(), entries)
+        }
+        return entries
     }
 
     /**
@@ -801,8 +845,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         viewModelScope.launch {
             try {
                 val id = episode?.id ?: item.id
-                val list = rankedStreams(item.type, id, progressKey(item.id, episode))
-                preloadTopSource(list)
+                preloadTopSource(rankedSources(item.type, id, progressKey(item.id, episode)))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1533,8 +1576,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     )
                 }
                 val memoryKey = progressKey(meta.id, target)
-                val streams = rankedStreams(meta.type, id, memoryKey)
-                val source = streams.firstOrNull()
+                val source = rankedSources(meta.type, id, memoryKey).firstOrNull()?.source
                     ?: error("No sources found for that title right now.")
                 currentSource = source
                 val media = resolveSource(source, state.value.settings.engineMode)
@@ -2094,8 +2136,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 player.stop()
                 mutableCues.value = emptyList()
                 val memoryKey = progressKey(item.id, episode)
-                val streams = rankedStreams(item.type, episode?.id ?: item.id, memoryKey)
-                val source = streams.firstOrNull()
+                val source = rankedSources(item.type, episode?.id ?: item.id, memoryKey).firstOrNull()?.source
                     ?: error("No sources found for this title right now.")
                 currentSource = source
                 val media = resolveSource(

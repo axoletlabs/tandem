@@ -1,10 +1,15 @@
 package com.axolet.tandem.data
 
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
 /**
  * Turns a Torrentio-style release string into the handful of attributes a person actually
  * decides on: title, year, quality, HDR, audio, size and seeders. The raw name stays available
  * for the details line, but the row never leads with it.
  */
+@Immutable
 data class ReleaseInfo(
     val title: String,
     val year: String? = null,
@@ -28,13 +33,67 @@ data class ReleaseInfo(
     val isHdr: Boolean get() = vision != null
 }
 
+/**
+ * One stream with its release facts already parsed. The picker and the ranking share this so a
+ * source is parsed exactly once, off the main thread.
+ */
+@Immutable
+data class SourceEntry(
+    val source: StreamOption,
+    val info: ReleaseInfo,
+    /** Stable list identity; two addons listing the same torrent collapse to one row. */
+    val key: String,
+)
+
+/** Parses and ranks a stream list in one pass; call it from a background dispatcher. */
+object SourceIndex {
+
+    fun build(sources: List<StreamOption>, preferred: String? = null): List<SourceEntry> {
+        if (sources.isEmpty()) return emptyList()
+        val entries = sources.map { source ->
+            SourceEntry(
+                source = source,
+                info = ReleaseInfoParser.parse(
+                    streamName = source.name,
+                    title = source.title,
+                    description = source.description,
+                    fileName = source.fileName(),
+                ),
+                key = SourceRanking.key(source) ?: "fallback:${source.name}|${source.title}",
+            )
+        }
+        return SourceRanking.rank(entries, preferred)
+    }
+
+    /**
+     * Comet and several other addons leave `title` empty and put the only real release name in
+     * `behaviorHints.filename`; without it the row has nothing to show above the size.
+     */
+    private fun StreamOption.fileName(): String? =
+        (behaviorHints?.get("filename") as? JsonPrimitive)?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+}
+
 object ReleaseInfoParser {
 
+    private val SPACE_RUN = "\\s+".toRegex()
     private val YEAR = Regex("""\b(19[5-9]\d|20[0-4]\d)\b""")
     private val SIZE = Regex("""\b(\d+(?:\.\d+)?\s?(?:GB|GiB|MB|MiB))\b""", RegexOption.IGNORE_CASE)
     private val SEEDERS = Regex("""(?:👤|👥|⬆|⇧|Seeds?)\s*[:·]?\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val BARE_LEADING_COUNT = Regex("""^\s*(\d{1,6})\s+(?=[\d.]+\s?(?:GB|MB))""", RegexOption.IGNORE_CASE)
     private val LANGUAGE_TAG = Regex("""\b(HINDI|HIN|TAMIL|TAM|TELUGU|TEL|MALAYALAM|MAL|KANNADA|KAN|BENGALI|BEN|PUNJABI|PAN|MARATHI|GUJARATI|ENG|ENGLISH|FRENCH|FRE|SPANISH|SPA|GERMAN|GER|ITALIAN|ITA|PORTUGUESE|POR|RUSSIAN|RUS|JAPANESE|JPN|KOREAN|KOR|CHINESE|CHI|ARABIC|ARA)\b""", RegexOption.IGNORE_CASE)
+    private val MULTI = Regex("""\bMULTI\b|\bDUAL\b""", RegexOption.IGNORE_CASE)
+
+    /** `[TORRENT🔴]` at the front of a Comet/Torrentio name line. */
+    private val ADDON_TAG = Regex("""\[[^\]]*]""")
+    private val TRAILING_QUALITY = Regex("""\s*\b(?:4K|2160p|1080p|720p|480p|CAM)\b\s*$""", RegexOption.IGNORE_CASE)
+
+    private val BRACKETS = Regex("""[\[\](){}]""")
+    private val TRAILING_PAREN = Regex("""\s*\(\s*$""")
+    private val GLYPHS = Regex("[\\u2600-\\u27BF\\uFE0F\\uD83C-\\uDBFF\\uDC00-\\uDFFF]")
+    private val PIPES = Regex("""\s*[|]\s*""")
+    private val SEPARATORS = Regex("""(?:\s*·\s*)+""")
 
     // Order matters: the longest spelling wins so "HDR10+" never reads as "HDR".
     private val VISION = listOf(
@@ -79,27 +138,46 @@ object ReleaseInfoParser {
     )
 
     /**
-     * @param streamName Torrentio's own `name` field, usually "Torrentio\n4k HDR"; only the
-     *   provider line is used.
-     * @param title Torrentio's `title`, the release name plus a meta line.
-     * @param description fallback when `title` is empty.
+     * @param streamName an addon's `name`, usually "[TORRENT🔴] Comet 1080p" or "Torrentio\n4k".
+     * @param title the addon's `title`: the release name plus a meta line, or empty.
+     * @param description fallback release name and the meta line (Comet keeps both here).
+     * @param fileName `behaviorHints.filename`, the real torrent name when the addon sets it.
      */
-    fun parse(streamName: String, title: String, description: String? = null): ReleaseInfo {
-        val nameLines = streamName.split('\n').map(String::trim).filter(String::isNotEmpty)
-        val provider = nameLines.firstOrNull()?.takeIf { it.isNotBlank() }
+    fun parse(
+        streamName: String,
+        title: String,
+        description: String? = null,
+        fileName: String? = null,
+    ): ReleaseInfo {
+        val nameLine = streamName.lineSequence().firstOrNull()?.trim().orEmpty()
+        val provider = providerOf(nameLine)
 
         val titleLines = title.split('\n').map(String::trim).filter(String::isNotEmpty)
-        val release = titleLines.firstOrNull().orEmpty()
-        val meta = (titleLines.drop(1) + description.orEmpty())
-            .joinToString(" · ")
-            .stripGlyphs()
+        val descriptionLines = description.orEmpty().split('\n').map(String::trim).filter(String::isNotEmpty)
+        val fileRelease = fileName
+            ?.substringAfterLast('/')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val descriptionRelease = descriptionLines.firstOrNull()
+            ?.stripGlyphs()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
-        val haystack = "$release · $meta"
+        // A stream title wins; otherwise the torrent's own filename, otherwise the first line
+        // of the description (Comet's only release name). This keeps the row from leading blank.
+        val release = titleLines.firstOrNull() ?: fileRelease ?: descriptionRelease.orEmpty()
+        val usedDescriptionAsRelease = titleLines.isEmpty() && fileRelease == null && release == descriptionRelease
+        val rawMeta = buildList {
+            addAll(titleLines.drop(1))
+            addAll(if (usedDescriptionAsRelease) descriptionLines.drop(1) else descriptionLines)
+        }.joinToString(" · ")
+
+        val haystack = "$release · $rawMeta"
         val seeders = SEEDERS.findFirstInt(haystack)
-            ?: BARE_LEADING_COUNT.find(meta)?.groupValues?.get(1)?.toIntOrNull()
+            ?: BARE_LEADING_COUNT.find(rawMeta)?.groupValues?.get(1)?.toIntOrNull()
             ?: BARE_LEADING_COUNT.find(haystack)?.groupValues?.get(1)?.toIntOrNull()
 
-        val size = SIZE.find(haystack)?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.uppercase()
+        val size = SIZE.find(haystack)?.groupValues?.get(1)?.replace(SPACE_RUN, " ")?.uppercase()
             ?.replace("GIB", "GB")?.replace("MIB", "MB")
 
         val parsedTitle = cleanTitle(release)
@@ -120,6 +198,21 @@ object ReleaseInfoParser {
         )
     }
 
+    /**
+     * "[TORRENT🔴] Comet 1080p" and "Torrentio\n4k" both mean the addon is called Comet or
+     * Torrentio; the tag and resolution are decoration, not part of the provider name.
+     */
+    private fun providerOf(nameLine: String): String? {
+        val cleaned = nameLine
+            .replace(ADDON_TAG, " ")
+            .replace(TRAILING_QUALITY, "")
+            .replace(SPACE_RUN, " ")
+            .trim()
+            .trim('-', '·', '|', ':')
+            .trim()
+        return cleaned.ifBlank { null }
+    }
+
     /** Everything else in the release name, minus the title and what the row shows as chips. */
     private fun detailOf(release: String, title: String): String {
         var text = release
@@ -132,10 +225,10 @@ object ReleaseInfoParser {
             group.forEach { (_, regex) -> text = text.replace(regex, " ") }
         }
         return text
-            .replace('[', ' ').replace(']', ' ')
-            .replace('(', ' ').replace(')', ' ')
-            .replace('.', ' ').replace('_', ' ')
-            .replace(Regex("\\s+"), " ")
+            .replace(BRACKETS, " ")
+            .replace('.', ' ')
+            .replace('_', ' ')
+            .replace(SPACE_RUN, " ")
             .trim()
             .trim('-', '–', '·')
             .trim()
@@ -151,9 +244,9 @@ object ReleaseInfoParser {
         return release.take(stop)
             .replace('.', ' ')
             .replace('_', ' ')
-            .replace(Regex("\\s*\\(\\s*$"), "")
-            .replace(Regex("[\\[\\](){}]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(TRAILING_PAREN, "")
+            .replace(BRACKETS, " ")
+            .replace(SPACE_RUN, " ")
             .trim()
             .trim('-', '–', '·')
             .ifBlank { release.trim() }
@@ -161,7 +254,7 @@ object ReleaseInfoParser {
 
     private fun languagesOf(release: String): List<String> {
         val found = LANGUAGE_TAG.findAll(release).map { it.value.uppercase() }.toMutableList()
-        if (Regex("""\bMULTI\b|\bDUAL\b""", RegexOption.IGNORE_CASE).containsMatchIn(release)) found.add(0, "Multi")
+        if (MULTI.containsMatchIn(release)) found.add(0, "Multi")
         val canonical = found.map {
             when (it) {
                 "ENGLISH" -> "EN"
@@ -189,14 +282,12 @@ object ReleaseInfoParser {
         find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
     /** Torrentio decorates meta with colour emoji that fight the monochrome type. */
-    fun String.stripGlyphs(): String {
-        val marks = Regex("[\\u2600-\\u27BF\\uFE0F\\uD83C-\\uDBFF\\uDC00-\\uDFFF]")
-        return replace(marks, " ")
-            .replace(Regex("\\s+"), " ")
-            .replace(Regex("\\s*[|]\\s*"), " · ")
-            .replace(Regex("(?:\\s*·\\s*)+"), " · ")
+    fun String.stripGlyphs(): String =
+        replace(GLYPHS, " ")
+            .replace(SPACE_RUN, " ")
+            .replace(PIPES, " · ")
+            .replace(SEPARATORS, " · ")
             .trim()
             .trim('·')
             .trim()
-    }
 }

@@ -8,6 +8,7 @@ import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.data.Episode
 import com.axolet.tandem.data.InstalledAddon
+import com.axolet.tandem.data.SourceEntry
 import com.axolet.tandem.data.StorageBucket
 import com.axolet.tandem.data.StreamOption
 import com.axolet.tandem.data.StremioAccount
@@ -142,6 +143,8 @@ data class UiState(
     val sourceSheet: Boolean = false,
     val loadingSources: Boolean = false,
     val sources: List<StreamOption> = emptyList(),
+    /** [sources] parsed once off the main thread, ready for the picker to render. */
+    val sourceEntries: List<SourceEntry> = emptyList(),
     val sourceError: String? = null,
     val playback: PlaybackUi = PlaybackUi(),
     val engineStatus: EngineStatus = EngineStatus(),

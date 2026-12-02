@@ -7,8 +7,40 @@ import org.junit.Test
 
 class ReleaseInfoTest {
 
-    private fun parse(name: String, title: String, description: String? = null) =
-        ReleaseInfoParser.parse(name, title, description)
+    private fun parse(name: String, title: String, description: String? = null, fileName: String? = null) =
+        ReleaseInfoParser.parse(name, title, description, fileName)
+
+    @Test
+    fun `comet filename fills the title when the stream has none`() {
+        val info = parse(
+            name = "[TORRENT🔴] Comet 1080p",
+            title = "",
+            description = "📄 The.Bourne.Identity.2002.1080p.BluRay.x264\n📹 x264\n⭐ 1080p\n👤 142 💾 744.0 MB 🔎 Comet|Torrentio",
+            fileName = "The.Bourne.Identity.2002.1080p.BluRay.x264-GROUP",
+        )
+        assertEquals("The Bourne Identity", info.title)
+        assertEquals("2002", info.year)
+        assertEquals("1080p", info.quality)
+        assertEquals("BluRay", info.source)
+        assertEquals("H.264", info.codec)
+        assertEquals("Comet", info.provider)
+        assertEquals(142, info.seeders)
+        assertEquals("744.0 MB", info.size)
+    }
+
+    @Test
+    fun `description supplies the release name when title and filename are empty`() {
+        val info = parse(
+            name = "Comet 720p",
+            title = "",
+            description = "📄 Big.Buck.Bunny.2008.720p\n👤 12 💾 700 MB",
+        )
+        assertEquals("Big Buck Bunny", info.title)
+        assertEquals("2008", info.year)
+        assertEquals("720p", info.quality)
+        assertEquals(12, info.seeders)
+        assertEquals("700 MB", info.size)
+    }
 
     @Test
     fun `reads quality, vision and audio out of a remux name`() {

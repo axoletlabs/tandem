@@ -21,18 +21,16 @@ internal object SourceRanking {
         else -> null
     }
 
-    fun rank(sources: List<StreamOption>, preferred: String? = null): List<StreamOption> {
-        if (sources.size < 2) return sources
-        val parsed = sources.associateWith {
-            ReleaseInfoParser.parse(it.name, it.title, it.description)
-        }
-        return sources.sortedWith(
-            compareByDescending<StreamOption> { preferred != null && key(it) == preferred }
-                .thenByDescending { !it.url.isNullOrBlank() }
-                .thenByDescending { cached(it) }
-                .thenByDescending { parsed[it]?.seeders ?: 0 }
-                .thenByDescending { qualityScore(parsed[it]?.quality) }
-                .thenBy { sizeBytes(parsed[it]?.size) },
+    /** Ranks already-parsed entries, so the regex work stays in [SourceIndex.build]. */
+    fun rank(entries: List<SourceEntry>, preferred: String? = null): List<SourceEntry> {
+        if (entries.size < 2) return entries
+        return entries.sortedWith(
+            compareByDescending<SourceEntry> { preferred != null && key(it.source) == preferred }
+                .thenByDescending { !it.source.url.isNullOrBlank() }
+                .thenByDescending { cached(it.source) }
+                .thenByDescending { it.info.seeders ?: 0 }
+                .thenByDescending { qualityScore(it.info.quality) }
+                .thenBy { sizeBytes(it.info.size) },
         )
     }
 

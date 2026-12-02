@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,23 +34,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.ReleaseInfo
-import com.axolet.tandem.data.ReleaseInfoParser
-import com.axolet.tandem.data.StreamOption
+import com.axolet.tandem.data.SourceEntry
 
 /**
  * Source picker. Loads through [TandemModel.showSources] with visible loading, error and
  * retry states; picking a source hands it to the model. The list is filtered by a single row of
  * chips built from the values the current results actually contain.
+ *
+ * Every stream arrives already parsed in [UiState.sourceEntries]: the picker only filters and
+ * renders, so opening it never runs a few thousand regexes on the main thread.
  */
 @Composable
 fun SourceSheet(model: TandemModel, state: UiState) {
     if (!state.sourceSheet) return
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.52f
-    val parsed = remember(state.sources) {
-        state.sources.map { source -> source to ReleaseInfoParser.parse(source.name, source.title, source.description) }
-    }
-    var filter by remember(state.sources) { mutableStateOf(SourceFilter()) }
-    val visible = parsed.filter { (_, info) -> filter.matches(info) }
+    val entries = state.sourceEntries
+    var filter by remember(entries) { mutableStateOf(SourceFilter()) }
+    val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
 
     WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) { sheet ->
         SheetTitleRow("Sources", onDismiss = sheet::close)
@@ -85,7 +84,7 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                     Spacer(Modifier.height(6.dp))
                 }
             }
-            state.sources.isEmpty() -> {
+            entries.isEmpty() -> {
                 StateMessage(
                     message = "No sources found for this title.",
                     actionLabel = "Try again",
@@ -94,7 +93,7 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                 )
             }
             else -> {
-                FilterRow(parsed.map { it.second }, filter, onChange = { filter = it })
+                FilterRow(entries, filter, onChange = { filter = it })
                 LazyColumn(
                     Modifier.heightIn(max = maxListHeight),
                     contentPadding = PaddingValues(bottom = 4.dp),
@@ -110,10 +109,10 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                             )
                         }
                     }
-                    itemsIndexed(visible, key = { _, entry -> "${entry.first.infoHash ?: entry.first.url ?: entry.first.name}-${entry.first.fileIdx ?: -1}" }) { index, entry ->
+                    itemsIndexed(visible, key = { _, entry -> entry.key }) { index, entry ->
                         if (index > 0) GroupDivider()
-                        SourceRow(entry.first, entry.second, onClick = {
-                            sheet.close { model.play(entry.first) }
+                        SourceRow(entry, onClick = {
+                            sheet.close { model.play(entry.source) }
                         })
                     }
                 }
@@ -143,15 +142,15 @@ internal data class SourceFilter(
 }
 
 @Composable
-private fun FilterRow(all: List<ReleaseInfo>, filter: SourceFilter, onChange: (SourceFilter) -> Unit) {
-    val qualities = remember(all) { listOf("4K", "1080p", "720p", "480p").filter { q -> all.any { it.quality == q } } }
-    val languages = remember(all) {
+private fun FilterRow(entries: List<SourceEntry>, filter: SourceFilter, onChange: (SourceFilter) -> Unit) {
+    val qualities = remember(entries) { listOf("4K", "1080p", "720p", "480p").filter { q -> entries.any { it.info.quality == q } } }
+    val languages = remember(entries) {
         listOf("Multi", "EN", "HI", "FR", "ES", "DE", "IT", "PT", "RU", "JA", "KO", "ZH", "AR")
-            .filter { tag -> all.any { tag in it.languages } }
+            .filter { tag -> entries.any { tag in it.info.languages } }
             .take(4)
     }
-    val sources = remember(all) { listOf("BluRay", "WEB", "HDTV").filter { s -> all.any { it.source == s } } }
-    val hasHdr = remember(all) { all.any { it.isHdr } }
+    val sources = remember(entries) { listOf("BluRay", "WEB", "HDTV").filter { s -> entries.any { it.info.source == s } } }
+    val hasHdr = remember(entries) { entries.any { it.info.isHdr } }
 
     Row(
         Modifier
@@ -216,12 +215,22 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 // -- rows -----------------------------------------------------------------------------
 
 @Composable
-private fun SourceRow(source: StreamOption, info: ReleaseInfo, onClick: () -> Unit) {
+private fun SourceRow(entry: SourceEntry, onClick: () -> Unit) {
+    val source = entry.source
+    val info = entry.info
+    // The addon title is the release name; when an addon omits both title and filename the
+    // detail line is all there is, and an empty heading would push the size to the left edge.
+    val heading = remember(info) {
+        listOfNotNull(info.title.ifBlank { null }, info.year)
+            .joinToString(" · ")
+            .ifBlank { info.detail }
+            .ifBlank { source.name.lineSequence().firstOrNull()?.trim().orEmpty() }
+    }
     GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WpText(
-                    listOfNotNull(info.title.ifBlank { null }, info.year).joinToString(" · "),
+                    heading,
                     WpType.SubMedium,
                     Wp.Label,
                     Modifier.weight(1f),
