@@ -1,3 +1,8 @@
+Tandem 0.1.24
+
+- The source picker opens immediately: release details are parsed once in the background while the title screen loads.
+- Comet sources now show the film name, year, size and seeders instead of a blank first line and the raw addon tag.
+
 Tandem 0.1.23
 
 - Cancel, End room, Done, and other panel-closing actions now slide the panel down before dismissing it.
