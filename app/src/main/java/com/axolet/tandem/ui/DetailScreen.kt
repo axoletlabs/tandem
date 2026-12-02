@@ -2,6 +2,7 @@ package com.axolet.tandem.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +66,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.axolet.tandem.data.Episode
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.data.progressKey
@@ -639,29 +644,33 @@ private fun DetailBanner(detail: MediaItem, onBack: () -> Unit, actions: @Compos
 
 @Composable
 private fun BannerTitle(detail: MediaItem, modifier: Modifier) {
-    var logoLoaded by remember(detail.logo) { mutableStateOf(false) }
     Box(modifier.fillMaxWidth().heightIn(min = 60.dp), contentAlignment = Alignment.Center) {
-        if (detail.logo != null) {
-            AsyncImage(
-                model = detail.logo,
-                imageLoader = SingletonImageLoader.get(LocalContext.current),
-                contentDescription = detail.name.takeIf { logoLoaded },
-                modifier = Modifier.fillMaxWidth(0.5f).height(60.dp).semantics { heading() },
-                contentScale = ContentScale.Fit,
-                onSuccess = { logoLoaded = true },
-                onError = { logoLoaded = false },
-            )
+        val logoUrl = detail.logo
+        if (logoUrl != null) {
+            val context = LocalContext.current
+            val request = remember(context, logoUrl) {
+                ImageRequest.Builder(context).data(logoUrl).crossfade(false).build()
+            }
+            val painter = rememberAsyncImagePainter(request, imageLoader = SingletonImageLoader.get(context))
+            val state by painter.state.collectAsState()
+            if (state is AsyncImagePainter.State.Success) {
+                Image(
+                    painter,
+                    contentDescription = detail.name,
+                    modifier = Modifier.fillMaxWidth(0.5f).height(60.dp).semantics { heading() },
+                    contentScale = ContentScale.Fit,
+                )
+                return@Box
+            }
         }
-        if (!logoLoaded) {
-            WpText(
-                detail.name,
-                WpType.RailTitle.copy(shadow = Shadow(Color.Black, Offset(0f, 2f), 8f)),
-                modifier = Modifier.fillMaxWidth(0.7f).semantics { heading() },
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        WpText(
+            detail.name,
+            WpType.RailTitle.copy(shadow = Shadow(Color.Black, Offset(0f, 2f), 8f)),
+            modifier = Modifier.fillMaxWidth(0.7f).semantics { heading() },
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
