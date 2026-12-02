@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity() {
         awaitFirstContentFrame()
         lifecycleScope.launch {
             model.state.map { it.playback.visible }.distinctUntilChanged().collect { visible ->
+                if (!visible && !immersive) return@collect
+                if (visible && !playingListenerAttached) {
+                    model.player.addListener(playingListener)
+                    playingListenerAttached = true
+                }
                 if (!inPip.value) {
                     requestedOrientation = if (visible) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER
                 }
@@ -148,10 +153,6 @@ class MainActivity : ComponentActivity() {
     /** The first frame is on screen: start the work that has no business in it. */
     private fun onFirstContentFrame() {
         com.axolet.tandem.util.Startup.mark("first frame")
-        runCatching {
-            model.player.addListener(playingListener)
-            playingListenerAttached = true
-        }
         // Nothing here may take the app down: it all runs after the screen the user is looking
         // at. A failure is a missing update card or an unrestored room, not a crash.
         runCatching { model.onFirstFrame() }.onFailure {
@@ -176,7 +177,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.onResume()
-        updatePipParams()
+        if (playingListenerAttached) updatePipParams()
     }
 
     override fun onDestroy() {

@@ -289,7 +289,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /** Room restore, update check and other binder work wait for the first content frame. */
     @Volatile private var startupDone = false
-    private var didPrefetchVisibleMeta = false
 
     init {
         viewModelScope.launch {
@@ -395,13 +394,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun onFirstFrame() {
         if (startupDone) return
         startupDone = true
-        attachPlayerListeners(player)
         resumeRoomIfNeeded()
-        warmSelectedEngine()
         // The update card is not urgent; a launch that only lasts a second still gets it next time.
         viewModelScope.launch {
             delay(2_000)
             updater.check()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(5_000)
+            runCatching { storageAudit.maintain() }
         }
     }
 
@@ -448,6 +449,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             // working and asks again when a room is actually started.
             profilePrompt = tab == AppTab.PARTY && !it.settings.namePrompted && !it.profileDismissed,
         ) }
+        if (tab == AppTab.SETTINGS) checkEngineInSettings()
     }
 
     override fun saveProfileName(name: String) {
@@ -520,41 +522,26 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val previous = homeJob
         if (!force && previous?.isActive == true) return
         previous?.cancel()
-        val hadRails = state.value.rails.isNotEmpty()
+        val previousRails = state.value.rails.filterNot(CatalogRail::loading)
+        val hadRails = previousRails.any { it.items.isNotEmpty() }
         homeJob = viewModelScope.launch {
             previous?.join()
             if (!hadRails) mutableState.update { it.copy(loadingHome = true, homeError = null) }
             com.axolet.tandem.util.Startup.mark("home started")
-            val arrived = LinkedHashMap<String, CatalogRail>()
-            // Rails resolve in parallel, so the arrival map is shared state, not a local one.
-            val arrivedLock = Any()
-            var firstRail = true
+            var showedTitles = false
             try {
                 val repo = withContext(Dispatchers.IO) { repository }
-                // Rails paint as they land: the skeleton waits for the first one, not the slowest.
-                val rails = repo.home { keys, rail ->
-                    val feed = synchronized(arrivedLock) {
-                        arrived[rail.key] = rail
-                        val visible = keys.mapNotNull(arrived::get)
-                        if (visible.any { it.items.isNotEmpty() }) buildFeed(visible) else null
-                    }
-                    if (feed != null) {
+                val rails = repo.home { snapshot ->
+                    // Settle Continue watching and the library before painting the catalog below them.
+                    settingsLoaded.await()
+                    val hasTitles = snapshot.any { it.items.isNotEmpty() }
+                    if (hasTitles || (!hadRails && snapshot.any(CatalogRail::loading))) {
+                        val feed = buildFeed(snapshot)
                         mutableState.update { it.copy(rails = feed, homeError = null) }
-                        val first = synchronized(arrivedLock) {
-                            if (firstRail) {
-                                firstRail = false
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (first) {
-                            com.axolet.tandem.util.Startup.mark("first rails")
-                            if (!didPrefetchVisibleMeta) {
-                                didPrefetchVisibleMeta = true
-                                prefetchVisibleMeta()
-                            }
-                        }
+                    }
+                    if (hasTitles && !showedTitles) {
+                        showedTitles = true
+                        com.axolet.tandem.util.Startup.mark("first rails")
                     }
                 }
                 com.axolet.tandem.util.Startup.mark("home done")
@@ -572,19 +559,19 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     }
                 } else if (allFailed) {
                     // A failed pull keeps the last good feed; the toast is the only feedback.
-                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                    mutableState.update { it.copy(rails = previousRails, loadingHome = false, homeError = null) }
                     message("Couldn't refresh. Check your connection and try again.")
                 } else {
                     mutableState.update { it.copy(rails = buildFeed(rails), loadingHome = false, homeError = null) }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (state.value.rails.isNotEmpty()) {
-                    mutableState.update { it.copy(loadingHome = false, homeError = null) }
+                if (state.value.rails.any { it.items.isNotEmpty() }) {
+                    mutableState.update { it.copy(rails = it.rails.filterNot(CatalogRail::loading), loadingHome = false, homeError = null) }
                     message("Couldn't refresh. Check your connection and try again.")
                 } else {
                     mutableState.update {
-                        it.copy(loadingHome = false, homeError = friendlyError(e, "Catalogs could not load. Check your connection and try again."))
+                        it.copy(rails = emptyList(), loadingHome = false, homeError = friendlyError(e, "Catalogs could not load. Check your connection and try again."))
                     }
                 }
             }
@@ -593,10 +580,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     /** Trending first, then every rail in the order the repository resolved, not arrival order. */
     private fun buildFeed(rails: List<CatalogRail>): List<CatalogRail> {
-        val movies = rails.firstOrNull { it.key == "popular-movies" }?.items.orEmpty()
-        val series = rails.firstOrNull { it.key == "popular-series" }?.items.orEmpty()
+        val movies = rails.firstOrNull { it.key == "popular-movies" }
+        val series = rails.firstOrNull { it.key == "popular-series" }
+        if (movies?.loading == true || series?.loading == true) {
+            return listOf(CatalogRail("trending", "Trending now", "mixed", loading = true)) + rails
+        }
         val trending = (0 until 6)
-            .flatMap { listOfNotNull(movies.getOrNull(it), series.getOrNull(it)) }
+            .flatMap { listOfNotNull(movies?.items?.getOrNull(it), series?.items?.getOrNull(it)) }
             .distinctBy { it.type + it.id }
         return if (trending.isNotEmpty()) {
             listOf(CatalogRail("trending", "Trending now", "mixed", trending)) + rails
@@ -659,32 +649,6 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutableState.update { it.copy(searching = false, searchError = friendlyError(e, "Search could not load.")) } }
             finally { publishPartial?.cancel() }
-        }
-    }
-
-    /**
-     * The next tap is almost always on the first rail. Warm the detail response once the feed
-     * has painted, in a small bounded batch, so the sheet opens with its synopsis already there.
-     */
-    private fun prefetchVisibleMeta() {
-        viewModelScope.launch {
-            delay(1_500)
-            val items = state.value.rails
-                .take(2)
-                .flatMap { rail -> rail.items.take(3) }
-                .distinctBy { it.type + it.id }
-                .take(6)
-            if (items.isEmpty()) return@launch
-            val repo = withContext(Dispatchers.IO) { repository }
-            for (item in items) {
-                try {
-                    repo.meta(item.type, item.id)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // The title can still be fetched on demand.
-                }
-            }
         }
     }
 
@@ -2675,10 +2639,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    private fun warmSelectedEngine() {
+    private fun checkEngineInSettings() {
         viewModelScope.launch {
             settingsLoaded.await()
-            checkSelectedEngine(force = false)
+            if (state.value.tab == AppTab.SETTINGS) checkSelectedEngine(force = false)
         }
     }
 
@@ -2726,7 +2690,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun dismissUpdate() = updater.dismiss()
     fun onResume() {
         updater.onResume()
-        warmSelectedEngine()
+        if (state.value.tab == AppTab.SETTINGS) checkEngineInSettings()
         resyncConfiguredAddon()
         autoSyncAccount()
         // The first frame does the restore; a later resume only re-checks if it never happened.
@@ -2786,6 +2750,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         resumeChecked = true
         if (state.value.room.phase != RoomPhase.IDLE) return
         viewModelScope.launch {
+            settingsLoaded.await()
             // Reading preferences is disk work, and this now runs behind the first frame.
             val stored = withContext(Dispatchers.IO) { roomStore.load() } ?: return@launch
             if (System.currentTimeMillis() - stored.at > RoomPersistence.MAX_AGE_MS) {
@@ -2859,9 +2824,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun onCleared() {
-        player.removeListener(playerListener)
-        player.removeAnalyticsListener(analyticsListener)
-        player.stop()
+        if (playerListenersAttached) {
+            val active = app.player
+            active.removeListener(playerListener)
+            active.removeAnalyticsListener(analyticsListener)
+            active.stop()
+        }
         room.close()
         streamProxy.close()
         engineStatusJob?.cancel()

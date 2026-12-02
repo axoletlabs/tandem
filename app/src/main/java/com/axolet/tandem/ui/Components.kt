@@ -109,6 +109,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.axolet.tandem.data.MediaItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -767,9 +768,14 @@ fun Poster(
     modifier: Modifier = Modifier,
     shape: Shape = WpPosterShape,
     contentDescription: String? = null,
+    fadeIn: Boolean = true,
 ) {
     val context = LocalContext.current
-    val request = remember(context, url) { ImageRequest.Builder(context).data(url).build() }
+    val request = remember(context, url, fadeIn) {
+        ImageRequest.Builder(context).data(url).apply {
+            if (!fadeIn) crossfade(false)
+        }.build()
+    }
     var loaded by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
     Box(modifier.clip(shape).background(Wp.Group), contentAlignment = Alignment.Center) {

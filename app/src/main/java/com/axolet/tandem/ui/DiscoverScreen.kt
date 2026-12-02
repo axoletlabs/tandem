@@ -2,11 +2,6 @@
 
 package com.axolet.tandem.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -27,23 +22,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -51,13 +46,13 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import kotlinx.coroutines.delay
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.CatalogRail
@@ -65,11 +60,25 @@ import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.data.progressKey
 
+/** Discover skips updates for unrelated player, account and room state. */
+@Immutable
+internal data class DiscoverFeedState(
+    val rails: List<CatalogRail>,
+    val loadingHome: Boolean,
+    val homeError: String?,
+    val library: List<MediaItem>,
+    val continueWatching: List<ContinueItem>,
+    val continueDetailsOnTap: Set<String>,
+    val watched: Set<String>,
+    val inProgressIds: Set<String>,
+    val settingsLoaded: Boolean,
+)
+
 @Composable
 internal fun DiscoverScreen(
     model: TandemModel,
-    state: UiState,
-    listState: androidx.compose.foundation.lazy.LazyListState,
+    state: DiscoverFeedState,
+    listState: LazyListState,
     menu: DiscoverPosterMenuState,
 ) {
     Column(Modifier.fillMaxSize().statusBarsPadding().semantics {
@@ -85,24 +94,22 @@ internal fun DiscoverScreen(
             WpText("Discover", WpType.LargeTitle, Wp.Label, Modifier.weight(1f))
         }
 
-        val hasContent = state.rails.isNotEmpty() || state.continueWatching.isNotEmpty() || state.library.isNotEmpty()
-        if (state.loadingHome && !hasContent) {
-            HomeSkeleton()
-        } else {
-            UpdateFeed(model, state, listState, menu)
-        }
+        DiscoverFeed(model, state, listState, menu)
     }
 }
 
 @Composable
-private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.compose.foundation.lazy.LazyListState, menu: DiscoverPosterMenuState) {
+private fun DiscoverFeed(model: TandemModel, state: DiscoverFeedState, listState: LazyListState, menu: DiscoverPosterMenuState) {
     val libraryIds = remember(state.library) { state.library.mapTo(HashSet()) { it.id } }
+    val inProgressIds = state.inProgressIds
+    val settingsLoaded = state.settingsLoaded
+    val watchedKeys = state.watched
     val watchlistAction: (MediaItem) -> DiscoverMenuAction? = { item ->
         when {
             item.id in libraryIds -> DiscoverMenuAction("Remove from list", WpIcons.Trash, destructive = true) {
                 model.removeFromLibrary(item)
             }
-            !state.settingsLoaded || item.id in state.inProgressIds -> null
+            !settingsLoaded || item.id in inProgressIds -> null
             item.type == "movie" -> DiscoverMenuAction("Add to Watch Later", WpIcons.Bookmark) {
                 model.addToLibrary(item)
             }
@@ -113,7 +120,7 @@ private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.c
     // Stremio keeps for the show. Single episodes keep their own mark in the detail page.
     val titleActions: (MediaItem) -> List<DiscoverMenuAction> = { item ->
         val key = progressKey(item.id, null)
-        val watched = key in state.watched
+        val watched = key in watchedKeys
         listOfNotNull(
             DiscoverMenuAction(
                 if (watched) "Mark as unwatched" else "Mark as watched",
@@ -133,8 +140,22 @@ private fun UpdateFeed(model: TandemModel, state: UiState, listState: androidx.c
                 LibraryRail(state.library, model, titleActions, menu)
             }
         }
-        state.rails.forEach { rail ->
-            item(key = rail.key) {
+        if (state.rails.isEmpty() && state.loadingHome) {
+            items(3, key = { "loading-rail-$it" }) {
+                Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = WpMetrics.ScreenMargin, vertical = 5.dp)
+                            .width(150.dp)
+                            .height(27.dp)
+                            .clip(WpGroupShape)
+                            .background(Wp.Group),
+                    )
+                    LoadingPosters()
+                }
+            }
+        } else {
+            items(state.rails, key = { it.key }) { rail ->
                 RailSection(rail, model, titleActions, menu)
             }
         }
@@ -258,7 +279,12 @@ internal fun DiscoverArtwork(
 ) {
     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(WpPosterShape)) {
         val artworkSemantics = if (contentDescription == null) Modifier.clearAndSetSemantics { } else Modifier
-        Poster(poster, Modifier.fillMaxSize().then(artworkSemantics), contentDescription = contentDescription)
+        Poster(
+            poster,
+            Modifier.fillMaxSize().then(artworkSemantics),
+            contentDescription = contentDescription,
+            fadeIn = false,
+        )
         if (progress != null) {
             Box(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Wp.Tertiary),
@@ -314,7 +340,9 @@ private fun RailSection(
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
         SectionTitle(rail.title, Modifier.padding(bottom = 10.dp))
-        if (rail.items.isEmpty()) {
+        if (rail.loading) {
+            LoadingPosters()
+        } else if (rail.items.isEmpty()) {
             WpText(
                 rail.error ?: "No items right now.",
                 WpType.Sub,
@@ -361,58 +389,20 @@ private fun BrowsePosters(
     }
 }
 
-/**
- * Skeleton while the home catalog first loads. It starts static: a short wait should cost no
- * animation frames at all, and the first rails frame then lands on a still surface. Only a wait
- * that proves long earns the pulse.
- */
 @Composable
-private fun HomeSkeleton() {
-    val pulsing by produceState(false) {
-        delay(600)
-        value = true
-    }
-    val alpha = if (pulsing) {
-        val transition = rememberInfiniteTransition(label = "skeleton")
-        val animated by transition.animateFloat(
-            initialValue = 0.55f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-            label = "skeleton-alpha",
-        )
-        animated
-    } else {
-        0.7f
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        repeat(3) {
-            Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
-                Box(
-                    Modifier
-                        .padding(horizontal = WpMetrics.ScreenMargin)
-                        .padding(bottom = 10.dp)
-                        .width(150.dp)
-                        .height(22.dp)
-                        .clip(WpGroupShape)
-                        .alpha(alpha)
-                        .background(Wp.Group),
-                )
-                Row(
-                    Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    repeat(3) {
-                        Box(
-                            Modifier
-                                .width(116.dp)
-                                .height(174.dp)
-                                .clip(WpPosterShape)
-                                .alpha(alpha)
-                                .background(Wp.Group),
-                        )
-                    }
-                }
-            }
+private fun LoadingPosters() {
+    val titleHeight = with(LocalDensity.current) { WpType.Micro.lineHeight.toDp() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clearAndSetSemantics { }
+            .clipToBounds()
+            .wrapContentWidth(Alignment.Start, unbounded = true)
+            .padding(start = WpMetrics.ScreenMargin, bottom = 7.dp + titleHeight),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(6) {
+            Box(Modifier.size(116.dp, 174.dp).background(Wp.Group, WpPosterShape))
         }
     }
 }

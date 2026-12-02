@@ -65,9 +65,8 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     @Volatile private var playerRef: ExoPlayer? = null
 
     /**
-     * The player is not needed to draw the first screen, and building it costs tens of
-     * milliseconds of class loading. Build it once, off the main thread, and hand out the same
-     * instance; a caller that arrives first (a play tap, the playback service) still gets one.
+     * Build the player on first playback use and share it with the playback service. Discover
+     * does not need to load Media3 or wait for the player factory.
      */
     fun player(): ExoPlayer {
         playerRef?.let { return it }
@@ -124,15 +123,12 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         com.axolet.tandem.util.Startup.mark("application")
-        // Build the HTTP stack, image loader and player off the main thread so the first frame
-        // never pays for class loading. Started before anything else touches them.
+        // Warm the catalog, artwork and fonts needed by the first screen.
         Thread({
             android.os.Trace.beginSection("tandem-warm")
             try {
                 runCatching { client }
                 runCatching { imageLoader }
-                runCatching { storageAudit }
-                runCatching { player() }
                 // Resolve Inter here so the first text draw does not pay for four typefaces.
                 runCatching {
                     // preload is suspending; this is already a background thread, so blocking
@@ -159,11 +155,6 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
                 })
             }
         }
-        // Reclaim abandoned playback and old cache files after the first frame.
-        Thread({
-            Thread.sleep(1_500)
-            runCatching { storageAudit.maintain() }
-        }, "tandem-cache-sweep").apply { isDaemon = true }.start()
     }
 
     private fun ConnectivityManager.hasInternet(): Boolean {

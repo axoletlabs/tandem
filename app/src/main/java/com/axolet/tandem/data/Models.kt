@@ -59,6 +59,7 @@ data class CatalogRail(
     val type: String,
     val items: List<MediaItem> = emptyList(),
     val error: String? = null,
+    val loading: Boolean = false,
 )
 
 /**

@@ -127,14 +127,19 @@ class AddonRepositoryTest {
     @Test
     fun coldHomePublishesKnownCatalogsWhileTheManifestRefreshIsPending() = runBlocking {
         val allowManifest = CompletableDeferred<Unit>()
-        val firstRail = CompletableDeferred<CatalogRail>()
+        val firstTitles = CompletableDeferred<List<CatalogRail>>()
+        val slowCatalog = CompletableDeferred<Unit>()
+        val filledSlots = CompletableDeferred<List<CatalogRail>>()
         val transport = FakeHttpTransport { call ->
             when {
                 call.url.endsWith("/manifest.json") -> {
                     allowManifest.await()
                     jsonResponse(cinemetaManifest)
                 }
-                call.url.contains("/catalog/") -> jsonResponse(catalogResponse(catalogType(call.url)))
+                call.url.contains("/catalog/") -> {
+                    if (call.url.contains("/year/")) slowCatalog.await()
+                    jsonResponse(catalogResponse(catalogType(call.url)))
+                }
                 else -> throw IOException("unexpected request ${call.url}")
             }
         }
@@ -142,10 +147,21 @@ class AddonRepositoryTest {
 
         withTimeout(5_000) {
             val home = async {
-                repository.home { _, rail -> firstRail.complete(rail) }
+                repository.home { rows ->
+                    if (rows.any { it.items.isNotEmpty() }) firstTitles.complete(rows)
+                    if (rows.all { !it.loading }) filledSlots.complete(rows)
+                }
             }
-            assertEquals(1, firstRail.await().items.size)
+            val first = firstTitles.await()
+            assertEquals(6, first.size)
+            assertTrue(first.dropLast(2).any { it.items.isNotEmpty() })
+            assertEquals(listOf("new-movies", "new-series"), first.takeLast(2).map { it.key })
+            assertTrue(first.takeLast(2).all { it.loading })
             assertFalse(home.isCompleted)
+            slowCatalog.complete(Unit)
+            val filled = filledSlots.await()
+            assertEquals(first.map { it.key }, filled.map { it.key })
+            assertTrue(filled.all { it.items.size == 1 })
             allowManifest.complete(Unit)
             assertEquals(6, home.await().size)
             assertEquals(6, transport.callsTo("/catalog/").size)
@@ -175,8 +191,8 @@ class AddonRepositoryTest {
         val offline = FakeHttpTransport { throw IOException("offline") }
         val reloaded = AddonRepository(temp.root, offline, clock = { now }, installed = installed)
         val shownYears = mutableListOf<String?>()
-        reloaded.home { _, rail ->
-            if (rail.key.startsWith("new-")) shownYears += rail.items.single().releaseInfo
+        reloaded.home { rows ->
+            shownYears += rows.filter { it.key.startsWith("new-") }.map { it.items.single().releaseInfo }
         }
 
         assertEquals(listOf("2027", "2027"), shownYears)
@@ -572,15 +588,15 @@ class AddonRepositoryTest {
             clock = { start + 30 * 60 * 1000L },
             installed = ::storedDefaultSet,
         )
-        val painted = mutableListOf<CatalogRail>()
+        val painted = mutableListOf<List<CatalogRail>>()
         val rails = kotlinx.coroutines.runBlocking {
-            repository.home { _, rail -> painted += rail }
+            repository.home { snapshot -> painted += snapshot }
         }
 
         assertEquals(6, rails.size)
-        assertEquals(12, painted.size)
-        val firstByKey = painted.groupBy { it.key }.values.map { it.first() }
-        assertTrue(firstByKey.all { it.items.size == 1 && it.error == null })
+        assertTrue(painted.size >= 2)
+        assertEquals(rails.map { it.key }, painted.first().map { it.key })
+        assertTrue(painted.first().all { it.items.size == 1 && it.error == null })
         assertTrue(rails.all { it.items.size == 1 && it.error?.contains("Showing saved results") == true })
     }
 

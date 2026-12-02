@@ -1,5 +1,6 @@
 package com.axolet.tandem.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -10,7 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -95,7 +98,22 @@ fun TandemApp(model: TandemModel) {
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         Box(Modifier.fillMaxSize()) {
             when (state.tab) {
-                AppTab.DISCOVER -> DiscoverScreen(model, state, discoverList, discoverMenu)
+                AppTab.DISCOVER -> DiscoverScreen(
+                    model,
+                    DiscoverFeedState(
+                        rails = state.rails,
+                        loadingHome = state.loadingHome,
+                        homeError = state.homeError,
+                        library = state.library,
+                        continueWatching = state.continueWatching,
+                        continueDetailsOnTap = state.continueDetailsOnTap,
+                        watched = state.watched,
+                        inProgressIds = state.inProgressIds,
+                        settingsLoaded = state.settingsLoaded,
+                    ),
+                    discoverList,
+                    discoverMenu,
+                )
                 AppTab.SEARCH -> SearchScreen(model, state)
                 AppTab.PARTY -> TogetherScreen(model, state)
                 AppTab.SETTINGS -> SettingsScreen(model, state)
@@ -112,22 +130,28 @@ fun TandemApp(model: TandemModel) {
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
-        key(state.tab) { DetailRoute(
+        // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
+        BackHandler(
+            enabled = !inPip && !state.sourceSheet && !state.roomSheet &&
+                (detailVisible || playerFullscreen && !showTracks),
+        ) {
+            if (playerFullscreen) model.minimizePlayer() else model.closeDetail()
+        }
+
+        key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
-            backEnabled = !state.sourceSheet && !state.roomSheet,
-            onBack = model::closeDetail,
+            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it },
         ) {
             DetailScreen(model, state, state.detail ?: lastDetail)
         } }
 
-        PredictiveVisibility(
+        AnimatedVisibility(
             visible = playerFullscreen,
-            backEnabled = !inPip && !state.sourceSheet && !state.roomSheet && !showTracks,
             enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
                 fadeIn(tween(160)),
             exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } +
                 fadeOut(tween(180)),
-            onBack = model::minimizePlayer,
         ) {
             PlayerScreen(model, state, showTracks, onShowTracks = { showTracks = it })
         }

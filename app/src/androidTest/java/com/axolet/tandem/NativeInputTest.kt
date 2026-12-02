@@ -1,12 +1,14 @@
 package com.axolet.tandem
 
 import android.graphics.Bitmap
+import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.axolet.tandem.ui.AppTab
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
@@ -38,9 +41,20 @@ class NativeInputTest {
         screenshot("search-typed")
         compose.onAllNodes(hasContentDescription("Dune") and hasClickAction()).onFirst().performClick()
         compose.waitUntil(30_000) { model.state.value.detail != null && !model.state.value.loadingDetail }
-        compose.onNodeWithText("Overview").assertIsDisplayed()
+        val overview = compose.onNodeWithText("Overview")
+        overview.assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
         screenshot("detail-input")
+        val detailBounds = overview.getUnclippedBoundsInRoot()
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnIdle {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(160f, 0f, 0.6f, BackEventCompat.EDGE_LEFT))
+        }
+        assertEquals(detailBounds, overview.getUnclippedBoundsInRoot())
+        compose.runOnIdle { back.onBackPressed() }
+        compose.waitUntil(5_000) { model.state.value.detail == null }
+        compose.onNodeWithText("Overview").assertDoesNotExist()
         compose.runOnIdle { model.selectTab(AppTab.SETTINGS) }
         compose.onNodeWithText("Stremio account").assertIsDisplayed()
         compose.waitForIdle()

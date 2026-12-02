@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -68,23 +69,24 @@ class AddonRepository internal constructor(
     /**
      * Popular movies and series, their top-rated counterparts, and the honestly-labelled "New"
      * catalogs. A rail is only present when the addon actually advertises that catalog.
-     * [onRail] runs serially on the caller's dispatcher.
+     * [onSnapshot] receives rows in display order, including loading slots for cache misses.
      */
     suspend fun home(
-        onRail: (order: List<String>, rail: CatalogRail) -> Unit = { _, _ -> },
+        onSnapshot: suspend (List<CatalogRail>) -> Unit = {},
     ): List<CatalogRail> = coroutineScope {
         val relevant = withContext(Dispatchers.IO) { installedFor("catalog") }
         val refresh = async(Dispatchers.IO) { loadManifests(relevant, refresh = true) }
         // The installed descriptors already tell us where to ask for catalogs. Refresh them
         // alongside those requests so a slow manifest cannot hold up the first rows.
         val knownTargets = withContext(Dispatchers.IO) { resolveRails(relevant.mapNotNull(::knownManifest)) }
-        val knownRails = loadRails(knownTargets, onRail)
-        val targets = resolveRails(refresh.await())
+        val knownRails = loadRails(knownTargets, onSnapshot)
+        val manifests = refresh.await()
+        val targets = withContext(Dispatchers.IO) { resolveRails(manifests) }
         if (targets.isEmpty()) {
             throw AddonException("The addons don't offer any browsable catalogs right now.")
         }
         if (targets == knownTargets) knownRails
-        else loadRails(targets, onRail, knownTargets.zip(knownRails).toMap())
+        else loadRails(targets, onSnapshot, knownTargets.zip(knownRails).toMap())
     }
 
     /** Publish matching catalogs as they finish, then return the full ranked set. */
@@ -386,27 +388,57 @@ class AddonRepository internal constructor(
 
     private suspend fun loadRails(
         targets: List<RailTarget>,
-        onRail: (List<String>, CatalogRail) -> Unit,
+        onSnapshot: suspend (List<CatalogRail>) -> Unit,
         loaded: Map<RailTarget, CatalogRail> = emptyMap(),
     ): List<CatalogRail> = coroutineScope {
-        val order = targets.map { it.key }
-        val callbackLock = Any()
-        targets.map { target ->
-            async {
-                loaded[target]?.let { return@async it }
-                val (entry, preview) = withContext(Dispatchers.IO) {
+        if (targets.isEmpty()) return@coroutineScope emptyList()
+        val cached = targets.map { target ->
+            async(homeCacheDispatcher) {
+                if (target in loaded) null else {
                     val entry = readCached(target.url, CATALOG_TTL_MS)
                     entry to entry?.let { runCatching { parseRail(target, it.body) }.getOrNull() }
                 }
-                if (preview != null) {
-                    synchronized(callbackLock) { onRail(order, preview) }
-                    if (entry?.isFresh(CATALOG_TTL_MS, clock()) == true) return@async preview
-                }
-                val rail = withContext(Dispatchers.IO) { loadRail(target, entry, preview) }
-                if (rail != preview) synchronized(callbackLock) { onRail(order, rail) }
-                rail
             }
         }.awaitAll()
+        val rows = targets.mapIndexed { index, target ->
+            loaded[target] ?: cached[index]?.second ?: CatalogRail(target.key, target.title, target.type, loading = true)
+        }.toMutableList()
+        val pending = targets.indices.filter { index ->
+            val (entry, preview) = cached[index] ?: return@filter false
+            preview == null || entry?.isFresh(CATALOG_TTL_MS, clock()) != true
+        }
+        val completed = Channel<Pair<Int, CatalogRail>>(pending.size)
+        for (index in pending) {
+            launch(Dispatchers.IO) {
+                val (entry, preview) = checkNotNull(cached[index])
+                completed.send(index to loadRail(targets[index], entry, preview))
+            }
+        }
+        // A warm launch can paint the entire saved feed in one pass.
+        onSnapshot(rows.toList())
+        var remaining = pending.size
+        var firstBatch = true
+        while (remaining > 0) {
+            val before = rows.toList()
+            val (index, rail) = completed.receive()
+            rows[index] = rail
+            remaining--
+            while (remaining > 0) {
+                val reply = completed.tryReceive().getOrNull()
+                if (reply == null) {
+                    // Coalesce the first burst. Later arrivals fill their slots immediately.
+                    if (!firstBatch) break
+                    firstBatch = false
+                    delay(HOME_BATCH_MS)
+                    continue
+                }
+                val (next, resolved) = reply
+                rows[next] = resolved
+                remaining--
+            }
+            if (rows != before) onSnapshot(rows.toList())
+        }
+        rows.toList()
     }
 
     private fun parseRail(target: RailTarget, body: String): CatalogRail =
@@ -676,6 +708,8 @@ class AddonRepository internal constructor(
 
         const val MANIFEST_TIMEOUT_MS = 4_000L
         const val CATALOG_TIMEOUT_MS = 12_000L
+        const val HOME_BATCH_MS = 80L
+        val homeCacheDispatcher = Dispatchers.IO.limitedParallelism(3)
         const val META_TIMEOUT_MS = 12_000L
         const val STREAM_TIMEOUT_MS = 25_000L
 
