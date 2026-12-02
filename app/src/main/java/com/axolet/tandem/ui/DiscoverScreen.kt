@@ -31,18 +31,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -214,20 +208,15 @@ private fun DiscoverPoster(
     openLabel: String = "View details",
     menuActions: () -> List<DiscoverMenuAction>,
 ) {
-    var cardOrigin by remember { mutableStateOf(Offset.Zero) }
-    var visibleBounds by remember { mutableStateOf(Rect.Zero) }
-    val layer = rememberGraphicsLayer()
-    DisposableEffect(layer, menu) {
-        onDispose { if (menu.active?.layer === layer) menu.active = null }
+    val anchor = remember { DiscoverPosterAnchor() }
+    DisposableEffect(anchor, menu) {
+        onDispose { if (menu.active?.anchor === anchor) menu.active = null }
     }
     val haptics = rememberHaptics()
     Column(
         Modifier
             .width(116.dp)
-            .onGloballyPositioned {
-                cardOrigin = it.positionInRoot()
-                visibleBounds = it.boundsInRoot()
-            }
+            .onGloballyPositioned { anchor.coordinates = it }
             .combinedClickable(
                 interactionSource = null,
                 indication = null,
@@ -235,8 +224,12 @@ private fun DiscoverPoster(
                 onClickLabel = openLabel,
                 onLongClickLabel = "Show actions",
                 onLongClick = {
-                    if (menu.active == null && !visibleBounds.isEmpty) {
-                        menu.active = DiscoverPosterSelection(item.name, layer, cardOrigin, visibleBounds, menuActions())
+                    val coordinates = anchor.coordinates
+                    if (menu.active == null && coordinates != null && coordinates.isAttached) {
+                        val bounds = coordinates.boundsInRoot()
+                        if (!bounds.isEmpty) {
+                            menu.active = DiscoverPosterSelection(item.name, anchor, coordinates.positionInRoot(), bounds, menuActions())
+                        }
                     }
                 },
                 onClick = {
@@ -250,8 +243,8 @@ private fun DiscoverPoster(
                 if (resume != null) stateDescription = "${(resume.fraction * 100).toInt()} percent watched"
             }
             .drawWithContent {
-                if (menu.active?.layer === layer) {
-                    layer.record { this@drawWithContent.drawContent() }
+                if (menu.active?.anchor === anchor) {
+                    menu.layer.record { this@drawWithContent.drawContent() }
                 } else {
                     drawContent()
                 }
@@ -272,24 +265,14 @@ internal fun DiscoverArtwork(
     progress: Float?,
     contentDescription: String? = null,
 ) {
-    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(WpPosterShape)) {
-        val artworkSemantics = if (contentDescription == null) Modifier.clearAndSetSemantics { } else Modifier
-        Poster(
-            poster,
-            Modifier.fillMaxSize().then(artworkSemantics),
-            contentDescription = contentDescription,
-            fadeIn = false,
-        )
-        if (progress != null) {
-            Box(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Wp.Tertiary),
-            ) {
-                Box(
-                    Modifier.fillMaxWidth(progress.coerceIn(0.02f, 1f)).height(3.dp).background(Wp.Accent),
-                )
-            }
-        }
-    }
+    val artworkSemantics = if (contentDescription == null) Modifier.clearAndSetSemantics { } else Modifier
+    Poster(
+        poster,
+        Modifier.fillMaxWidth().aspectRatio(2f / 3f).then(artworkSemantics),
+        contentDescription = contentDescription,
+        fadeIn = false,
+        progress = progress,
+    )
 }
 
 /** Titles the owner saved on this phone; the rail previews them and "See all" opens the shelf. */

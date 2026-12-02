@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.dismiss
@@ -59,13 +60,17 @@ import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-internal class DiscoverPosterMenuState {
+internal class DiscoverPosterMenuState(val layer: GraphicsLayer) {
     var active by mutableStateOf<DiscoverPosterSelection?>(null)
+}
+
+internal class DiscoverPosterAnchor {
+    var coordinates: LayoutCoordinates? = null
 }
 
 internal data class DiscoverPosterSelection(
     val title: String,
-    val layer: GraphicsLayer,
+    val anchor: DiscoverPosterAnchor,
     val origin: Offset,
     val visibleBounds: Rect,
     val actions: List<DiscoverMenuAction>,
@@ -83,7 +88,7 @@ private val MenuRowType = WpType.Sub.copy(fontSize = 14.sp, lineHeight = 18.sp)
 private val MenuShape = ContinuousCornerShape(14.dp)
 
 @Composable
-internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: () -> Unit) {
+internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, layer: GraphicsLayer, onDismiss: () -> Unit) {
     val insets = WindowInsets.safeDrawing
     val doubleTapTimeout = LocalViewConfiguration.current.doubleTapTimeoutMillis
     val reveal = remember(selection) { Animatable(0f) }
@@ -134,7 +139,7 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
             val progress = visibleFraction()
             val bounds = selection.visibleBounds
             val origin = selection.origin
-            val layerSize = selection.layer.size
+            val layerSize = layer.size
             val right = origin.x + layerSize.width
             val bottom = origin.y + layerSize.height
             val scale = 1f + 0.035f * progress
@@ -153,7 +158,7 @@ internal fun DiscoverPosterMenu(selection: DiscoverPosterSelection, onDismiss: (
             ) {
                 translate(origin.x, origin.y - 3.dp.toPx() * progress) {
                     scale(scale, scale, pivot = Offset(pivotX, 0f)) {
-                        drawLayer(selection.layer)
+                        drawLayer(layer)
                     }
                 }
             }

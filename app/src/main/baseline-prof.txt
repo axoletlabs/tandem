@@ -17,3 +17,6 @@ HSPLcom/axolet/tandem/ui/DiscoverScreenKt;->RailSection(**)V
 HSPLcom/axolet/tandem/ui/DiscoverScreenKt;->BrowsePosters(**)V
 HSPLcom/axolet/tandem/ui/DiscoverScreenKt;->DiscoverPoster(**)V
 HSPLcom/axolet/tandem/ui/DiscoverScreenKt;->DiscoverArtwork(**)V
+HSPLcom/axolet/tandem/ui/DiscoverScreenKt$**;->invoke(**)**
+HSPLcom/axolet/tandem/ui/ComponentsKt;->Poster(**)V
+HSPLcom/axolet/tandem/ui/ComponentsKt;->SectionTitle(**)V

@@ -71,10 +71,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -82,7 +85,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -93,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -103,6 +106,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -769,7 +773,32 @@ fun Poster(
     shape: Shape = WpPosterShape,
     contentDescription: String? = null,
     fadeIn: Boolean = true,
+    progress: Float? = null,
 ) {
+    val frame = modifier.clip(shape).background(Wp.Group)
+    val artwork = if (progress == null) frame else frame.drawWithContent {
+        drawContent()
+        val height = 3.dp.toPx()
+        val y = size.height - height
+        val width = size.width * progress.coerceIn(0.02f, 1f)
+        val start = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+        drawRect(Wp.Tertiary, topLeft = Offset(0f, y), size = Size(size.width, height))
+        drawRect(Wp.Accent, topLeft = Offset(start, y), size = Size(width, height))
+    }
+    var failed by remember(url) { mutableStateOf(false) }
+    if (url.isNullOrBlank() || failed) {
+        Box(
+            artwork.semantics {
+                contentDescription?.let { this.contentDescription = it }
+                stateDescription = "Artwork unavailable"
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(WpIcons.Photo, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(28.dp))
+        }
+        return
+    }
+
     val context = LocalContext.current
     val request = remember(context, url, fadeIn) {
         ImageRequest.Builder(context).data(url).apply {
@@ -777,33 +806,15 @@ fun Poster(
         }.build()
     }
     var loaded by remember(url) { mutableStateOf(false) }
-    var failed by remember(url) { mutableStateOf(false) }
-    Box(modifier.clip(shape).background(Wp.Group), contentAlignment = Alignment.Center) {
-        if (!url.isNullOrBlank()) {
-            AsyncImage(
-                model = request,
-                imageLoader = SingletonImageLoader.get(context),
-                contentDescription = contentDescription,
-                // Coil's own crossfade already skips decoded memory hits. A second alpha ramp
-                // here made every scroll-back wash in from blank.
-                modifier = Modifier.fillMaxSize().semantics {
-                    stateDescription = when {
-                        loaded -> "Artwork loaded"
-                        failed -> "Artwork unavailable"
-                        else -> "Artwork loading"
-                    }
-                },
-                contentScale = ContentScale.Crop,
-                placeholder = ColorPainter(Wp.Group),
-                error = ColorPainter(Wp.Group),
-                onSuccess = { loaded = true; failed = false },
-                onError = { loaded = false; failed = true },
-            )
-        }
-        if (failed || url.isNullOrBlank()) {
-            Icon(WpIcons.Photo, contentDescription = "Artwork unavailable", tint = Wp.SecondaryLabel, modifier = Modifier.size(28.dp))
-        }
-    }
+    AsyncImage(
+        model = request,
+        imageLoader = SingletonImageLoader.get(context),
+        contentDescription = contentDescription,
+        modifier = artwork.semantics { stateDescription = if (loaded) "Artwork loaded" else "Artwork loading" },
+        contentScale = ContentScale.Crop,
+        onSuccess = { loaded = true },
+        onError = { failed = true },
+    )
 }
 
 /** Search poster with room for a title and its subtitle on separate lines. */

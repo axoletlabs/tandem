@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -89,7 +90,8 @@ fun TandemApp(model: TandemModel) {
     val discoverList = androidx.compose.runtime.saveable.rememberSaveable(
         saver = androidx.compose.foundation.lazy.LazyListState.Saver,
     ) { androidx.compose.foundation.lazy.LazyListState() }
-    val discoverMenu = remember { DiscoverPosterMenuState() }
+    val discoverMenuLayer = rememberGraphicsLayer()
+    val discoverMenu = remember(discoverMenuLayer) { DiscoverPosterMenuState(discoverMenuLayer) }
     LaunchedEffect(state.tab, state.detail, state.playback.visible, inPip) {
         if (state.tab != AppTab.DISCOVER || state.detail != null || state.playback.visible || inPip) {
             discoverMenu.active = null
@@ -192,7 +194,7 @@ fun TandemApp(model: TandemModel) {
         )
 
         discoverMenu.active?.let { selection ->
-            DiscoverPosterMenu(selection, onDismiss = { discoverMenu.active = null })
+            DiscoverPosterMenu(selection, discoverMenu.layer, onDismiss = { discoverMenu.active = null })
         }
     }
 }
