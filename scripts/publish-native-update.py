@@ -48,7 +48,7 @@ with (destination / ".tandem-publish.lock").open("w") as lock:
             raise SystemExit("Invalid manifest")
         accepted_urls = {
             f"https://{host}/apk/tandem-{code}.apk"
-            for host in ("tandem.axolet.com", "stremio.imlucky.me", "tandem.imlucky.me")
+            for host in ("tandem.axolet.com",)
         }
         if manifest.get("url") not in accepted_urls:
             raise SystemExit("Unexpected update URL")
@@ -62,7 +62,7 @@ with (destination / ".tandem-publish.lock").open("w") as lock:
         if alt_url is not None:
             accepted_alt = {
                 f"https://{host}/apk/tandem-{code}-armv7.apk"
-                for host in ("tandem.axolet.com", "stremio.imlucky.me", "tandem.imlucky.me")
+                for host in ("tandem.axolet.com",)
             }
             if alt_url not in accepted_alt:
                 raise SystemExit("Unexpected 32-bit update URL")

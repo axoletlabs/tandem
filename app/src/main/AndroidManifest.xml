@@ -53,10 +53,6 @@
                     android:scheme="https"
                     android:host="tandem.axolet.com"
                     android:pathPrefix="/j/" />
-                <data
-                    android:scheme="https"
-                    android:host="tandem.imlucky.me"
-                    android:pathPrefix="/j/" />
             </intent-filter>
         </activity>
         <activity

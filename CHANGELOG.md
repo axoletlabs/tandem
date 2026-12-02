@@ -1,3 +1,7 @@
+Tandem 0.1.35
+
+- Links on tandem.imlucky.me no longer open Tandem. The app registers only tandem.axolet.com, the one host that actually serves it.
+
 Tandem 0.1.34
 
 - The room relay now lives at tandem.axolet.com/relay. A relay address saved by an older build moves to the new one automatically, so rooms keep working without retyping anything.
