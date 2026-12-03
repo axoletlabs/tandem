@@ -1,3 +1,8 @@
+Tandem 0.1.40
+
+- Tandem is open source under the MIT licence. About Tandem links to the source code, and its licence section lists the libraries Tandem is built on.
+- About Tandem no longer names the creator.
+
 Tandem 0.1.39
 
 - Press and hold an action button, like the trailer, watched and library buttons on a title, and a small hint names it. The same hold works on the player and sheet close buttons.

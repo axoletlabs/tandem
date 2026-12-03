@@ -265,7 +265,7 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         WpText("About Tandem", WpType.Body, Wp.Label)
                         WpText(
-                            "Version ${BuildConfig.VERSION_NAME} · made by Lucky",
+                            "Version ${BuildConfig.VERSION_NAME} · MIT licence",
                             WpType.Micro,
                             Wp.SecondaryLabel,
                             Modifier.padding(top = 1.dp),

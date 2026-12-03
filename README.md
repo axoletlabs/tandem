@@ -34,8 +34,14 @@ that is not committed to this repository - see `signing/README.md` for how signi
 
 ## Links
 
+- Source: https://github.com/axoletlabs/tandem
 - Releases: https://github.com/axoletlabs/tandem/releases/tag/android-latest
 - Download: https://tandem.axolet.com
+
+## Licence
+
+Tandem is open source under the MIT licence. See [LICENSE](LICENSE). The libraries it is built
+on keep their own licences; `assets/licenses` carries the Inter font text.
 
 ## Not affiliated with Stremio
 

@@ -99,33 +99,28 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
         Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(top = 12.dp),
     )
     Spacer(Modifier.height(22.dp))
-    InsetGroup(header = "Made by") {
-        GroupRow {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                WpText("Lucky", WpType.Body, Wp.Label)
-                WpText("Axolet", WpType.Micro, Wp.SecondaryLabel, Modifier.padding(top = 1.dp))
-            }
-        }
-        GroupDivider()
+    InsetGroup(header = "Links") {
         GroupRow(onClick = { openLink(context, "https://tandem.axolet.com") }) {
             WpText("Website", WpType.Body, Wp.Label, Modifier.weight(1f))
             WpText("tandem.axolet.com", WpType.Body, Wp.SecondaryLabel)
             Spacer(Modifier.width(6.dp))
-            Icon(
-                WpIcons.ArrowUpRight,
-                contentDescription = null,
-                tint = Wp.Tertiary,
-                modifier = Modifier.size(14.dp),
-            )
+            Arrow()
+        }
+        GroupDivider()
+        GroupRow(onClick = { openLink(context, "https://github.com/axoletlabs/tandem") }) {
+            WpText("Source code", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText("GitHub", WpType.Body, Wp.SecondaryLabel)
+            Spacer(Modifier.width(6.dp))
+            Arrow()
         }
     }
     Spacer(Modifier.height(18.dp))
     InsetGroup(
         header = "Licence",
-        footer = "Tandem itself is closed source. © 2026 Axolet. All rights reserved.",
+        footer = "Tandem is open source under the MIT licence. © 2026 Axolet.",
     ) {
         GroupRow(onClick = onOpenLicences) {
-            WpText("Open-source licences", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText("Libraries and their licences", WpType.Body, Wp.Label, Modifier.weight(1f))
             Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
         }
     }
@@ -137,6 +132,17 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
         Wp.SecondaryLabel,
         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         textAlign = TextAlign.Center,
+    )
+}
+
+/** The external-link mark that says a link leaves the app. */
+@Composable
+private fun Arrow() {
+    Icon(
+        WpIcons.ArrowUpRight,
+        contentDescription = null,
+        tint = Wp.Tertiary,
+        modifier = Modifier.size(14.dp),
     )
 }
 
@@ -178,7 +184,7 @@ private fun Identity() {
 @Composable
 private fun LicencesBody() {
     WpText(
-        "Tandem is built with open-source software. Each library keeps its own licence and copyright.",
+        "Tandem's own code is MIT licensed. The libraries it uses keep their own licences and copyright.",
         WpType.Sub,
         Wp.SecondaryLabel,
         Modifier.padding(horizontal = WpMetrics.ScreenMargin),
