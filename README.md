@@ -40,8 +40,9 @@ that is not committed to this repository - see `signing/README.md` for how signi
 
 ## Licence
 
-Tandem is open source under the MIT licence. See [LICENSE](LICENSE). The libraries it is built
-on keep their own licences; `assets/licenses` carries the Inter font text.
+Tandem is MIT licensed, see [LICENSE](LICENSE). It is not open source yet: the source will be
+published at https://github.com/axoletlabs/tandem when it opens. The libraries it is built on
+keep their own licences; `assets/licenses` carries the Inter font text.
 
 ## Not affiliated with Stremio
 

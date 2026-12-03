@@ -106,18 +106,11 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
             Spacer(Modifier.width(6.dp))
             Arrow()
         }
-        GroupDivider()
-        GroupRow(onClick = { openLink(context, "https://github.com/axoletlabs/tandem") }) {
-            WpText("Source code", WpType.Body, Wp.Label, Modifier.weight(1f))
-            WpText("GitHub", WpType.Body, Wp.SecondaryLabel)
-            Spacer(Modifier.width(6.dp))
-            Arrow()
-        }
     }
     Spacer(Modifier.height(18.dp))
     InsetGroup(
         header = "Licence",
-        footer = "Tandem is open source under the MIT licence. © 2026 Axolet.",
+        footer = "Tandem is MIT licensed and will be open sourced. © 2026 Axolet.",
     ) {
         GroupRow(onClick = onOpenLicences) {
             WpText("Libraries and their licences", WpType.Body, Wp.Label, Modifier.weight(1f))
