@@ -1,6 +1,6 @@
 Tandem 0.1.40
 
-- Tandem is MIT licensed and will be open sourced; the licence text lives in the repository. About Tandem says so, and its licence section lists the libraries Tandem is built on.
+- Tandem is MIT licensed and will be open sourced; the licence text lives in the repository. About Tandem links to the source code, and its licence section lists the libraries Tandem is built on.
 - About Tandem no longer names the creator.
 
 Tandem 0.1.39

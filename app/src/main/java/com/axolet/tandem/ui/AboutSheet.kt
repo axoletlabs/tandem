@@ -106,6 +106,13 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
             Spacer(Modifier.width(6.dp))
             Arrow()
         }
+        GroupDivider()
+        GroupRow(onClick = { openLink(context, "https://github.com/axoletlabs/tandem") }) {
+            WpText("Source code", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText("GitHub", WpType.Body, Wp.SecondaryLabel)
+            Spacer(Modifier.width(6.dp))
+            Arrow()
+        }
     }
     Spacer(Modifier.height(18.dp))
     InsetGroup(
