@@ -59,6 +59,7 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
     val settings = state.settings
     val account = state.account
     var storageOpen by remember { mutableStateOf(false) }
+    var aboutOpen by remember { mutableStateOf(false) }
     // Sizes are on disk: measure them off the main thread whenever this screen opens.
     LaunchedEffect(Unit) { model.refreshStorage() }
     // The update check lives here now: opening Settings is the automatic check, and its result
@@ -255,6 +256,24 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
 
         item {
             InsetGroup(header = "Artwork") { ArtworkRow() }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            InsetGroup {
+                GroupRow(onClick = { aboutOpen = true }) {
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        WpText("About Tandem", WpType.Body, Wp.Label)
+                        WpText(
+                            "Version ${BuildConfig.VERSION_NAME} · made by Lucky",
+                            WpType.Micro,
+                            Wp.SecondaryLabel,
+                            Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
+                }
+            }
             Spacer(Modifier.height(24.dp))
         }
 
@@ -274,6 +293,7 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
     // Account, add-on and library sheets live in TandemApp: they can be opened from any tab and
     // must keep the same chrome wherever they come from.
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
+    if (aboutOpen) AboutSheet(onDismiss = { aboutOpen = false })
 }
 
 /**

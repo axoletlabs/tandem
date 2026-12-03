@@ -1,3 +1,7 @@
+Tandem 0.1.38
+
+- Settings ends with About Tandem: the build you are running, who makes it, a link to tandem.axolet.com, the licence terms, and the open-source libraries Tandem is built on.
+
 Tandem 0.1.37
 
 - Discover starts faster on older phones: the first screen draws before the account, room and update checks run, saved rails take their places without jumping, and Continue watching is there on the first frame.
