@@ -14,8 +14,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -61,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +76,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
@@ -106,9 +111,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
@@ -277,6 +288,7 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 /** Translucent circle with an icon, floating over art or video. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CircleIconButton(
     icon: ImageVector,
@@ -285,40 +297,125 @@ fun CircleIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     tint: Color = Wp.Label,
+    tooltip: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    var tipTick by remember { mutableIntStateOf(0) }
     Box(
         modifier = modifier
             .pressScale(pressed, minScale = 0.9f)
             .size(size)
             .clip(CircleShape)
             .background(if (pressed) Wp.Tertiary else Wp.Scrim)
-            .clickable(interactionSource = interaction, indication = null) {
-                haptics.tap()
-                onClick()
-            },
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                },
+                onLongClick = if (tooltip != null) {
+                    {
+                        haptics.tap()
+                        tipTick++
+                    }
+                } else {
+                    null
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(size * 0.52f))
+        if (tooltip != null) HoldTooltip(tipTick, tooltip)
     }
 }
 
 /** Plain icon hit area, no background. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun IconButtonPlain(icon: ImageVector, contentDescription: String, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 44.dp, glyph: Dp = 22.dp) {
+fun IconButtonPlain(icon: ImageVector, contentDescription: String, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 44.dp, glyph: Dp = 22.dp, tooltip: String? = null) {
+    val haptics = rememberHaptics()
+    var tipTick by remember { mutableIntStateOf(0) }
     Box(
         modifier = modifier
             .size(size)
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
+                onLongClick = if (tooltip != null) {
+                    {
+                        haptics.tap()
+                        tipTick++
+                    }
+                } else {
+                    null
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(glyph))
+        if (tooltip != null) HoldTooltip(tipTick, tooltip)
+    }
+}
+
+/**
+ * A small graphite pill above a control, raised by a long-press and gone 1.6s later.
+ * Call it inside the control's own Box so the pill anchors to that control and a parent
+ * clip cannot cut it off: the popup lives in its own window.
+ */
+@Composable
+fun HoldTooltip(tick: Int, text: String) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(tick) {
+        if (tick == 0) return@LaunchedEffect
+        visible = true
+        delay(1600)
+        visible = false
+    }
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(160), label = "Hold tooltip")
+    if (alpha <= 0f) return
+    val density = LocalDensity.current
+    val margin = with(density) { 8.dp.roundToPx() }
+    val gap = with(density) { 6.dp.roundToPx() }
+    val position = remember(density) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val x = (anchorBounds.center.x - popupContentSize.width / 2)
+                    .coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin))
+                // Above the control when there is room, otherwise just under it.
+                val above = anchorBounds.top - popupContentSize.height - gap
+                val y = if (above >= margin) above else anchorBounds.bottom + gap
+                return IntOffset(x, y)
+            }
+        }
+    }
+    Popup(
+        popupPositionProvider = position,
+        properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false),
+    ) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    this.alpha = alpha
+                    scaleX = 0.94f + 0.06f * alpha
+                    scaleY = 0.94f + 0.06f * alpha
+                }
+                .shadow(10.dp, RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(9.dp))
+                .background(Wp.Raised)
+                .border(0.5.dp, Wp.Separator, RoundedCornerShape(9.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            WpText(text, WpType.Caption, Wp.Label, maxLines = 1)
+        }
     }
 }
 

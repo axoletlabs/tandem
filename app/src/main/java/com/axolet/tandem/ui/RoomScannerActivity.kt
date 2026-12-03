@@ -183,6 +183,7 @@ private fun ScannerScreen(
                 modifier = Modifier.clip(CircleShape).background(Wp.Group),
                 size = WpMetrics.MinTouch,
                 glyph = 18.dp,
+                tooltip = "Close",
             )
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -230,6 +231,7 @@ private fun ScannerScreen(
                         onClick = onTorch,
                         modifier = Modifier.background(if (torchOn) Wp.AccentPressed else Wp.Group, CircleShape),
                         size = WpMetrics.MinTouch,
+                        tooltip = if (torchOn) "Turn flashlight off" else "Turn flashlight on",
                     )
                 }
                 QuietButton("Enter code instead", onClick = onEnterCode)

@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +62,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,6 +126,7 @@ private fun DetailControls(
             modifier = Modifier.clip(CircleShape).background(Wp.Canvas.copy(alpha = 0.75f)),
             size = WpMetrics.MinTouch,
             glyph = 18.dp,
+            tooltip = "Back",
         )
         actions()
     }
@@ -163,6 +166,7 @@ private fun DetailContent(
                     onClick = onOpenTrailer,
                     size = WpMetrics.MinTouch,
                     glyph = 20.dp,
+                    tooltip = "Watch trailer",
                 )
             }
             DetailToggle(
@@ -695,6 +699,7 @@ private fun DetailPlaybackActions(
     )
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DetailToggle(
     selected: Boolean,
@@ -705,26 +710,34 @@ private fun DetailToggle(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    var tipTick by remember { mutableIntStateOf(0) }
     Box(
         Modifier
             .size(WpMetrics.MinTouch)
             .pressScale(pressed, minScale = 0.9f)
             .clip(CircleShape)
             .background(if (pressed) Wp.PressedRaised else Color.Transparent)
-            .toggleable(
-                value = selected,
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Checkbox,
-                onValueChange = {
+                onClick = {
                     haptics.tap()
                     onClick()
                 },
+                onLongClick = {
+                    haptics.tap()
+                    tipTick++
+                },
             )
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                toggleableState = ToggleableState(selected)
+            },
         contentAlignment = Alignment.Center,
     ) {
         content()
+        HoldTooltip(tipTick, label)
     }
 }
 

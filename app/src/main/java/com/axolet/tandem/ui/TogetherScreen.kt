@@ -156,6 +156,7 @@ private fun ProfileOnboarding(model: TandemModel) {
                     onClick = sheet::close,
                     size = 40.dp,
                     glyph = 17.dp,
+                    tooltip = "Close",
                 )
             }
             when (step) {

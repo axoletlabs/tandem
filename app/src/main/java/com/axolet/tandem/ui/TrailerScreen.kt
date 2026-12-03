@@ -90,6 +90,7 @@ internal fun TrailerFlyout(videoIds: List<String>, title: String, onDismiss: () 
                 onClick = { sheet.close() },
                 size = WpMetrics.MinTouch,
                 glyph = 17.dp,
+                tooltip = "Close",
             )
         }
         // Square media block: a WebView is a real view and does not follow Compose's rounded clip.

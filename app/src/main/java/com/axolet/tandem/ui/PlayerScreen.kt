@@ -344,6 +344,7 @@ private fun TopBar(
             icon = WpIcons.ChevronLeft,
             contentDescription = "Minimize player",
             onClick = model::minimizePlayer,
+            tooltip = "Minimize",
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

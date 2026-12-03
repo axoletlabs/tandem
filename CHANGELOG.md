@@ -1,3 +1,7 @@
+Tandem 0.1.39
+
+- Press and hold an action button, like the trailer, watched and library buttons on a title, and a small hint names it. The same hold works on the player and sheet close buttons.
+
 Tandem 0.1.38
 
 - Settings ends with About Tandem: the build you are running, who makes it, a link to tandem.axolet.com, the licence terms, and the open-source libraries Tandem is built on.
