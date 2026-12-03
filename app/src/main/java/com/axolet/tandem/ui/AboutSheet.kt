@@ -96,7 +96,7 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
         "Watch films and shows together with a friend, in perfect sync, from two different screens.",
         WpType.Sub,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(top = 12.dp),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset).padding(top = 12.dp),
     )
     Spacer(Modifier.height(22.dp))
     InsetGroup(header = "Links") {
@@ -114,25 +114,16 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
             Arrow()
         }
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(22.dp))
     InsetGroup(
         header = "Licence",
         footer = "Tandem is MIT licensed and will be open sourced. © 2026 Axolet.",
     ) {
         GroupRow(onClick = onOpenLicences) {
-            WpText("Libraries and their licences", WpType.Body, Wp.Label, Modifier.weight(1f))
+            WpText("Open-source licences", WpType.Body, Wp.Label, Modifier.weight(1f))
             Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
         }
     }
-    Spacer(Modifier.height(22.dp))
-    WpText(
-        "Tandem is an independent project, not affiliated with, endorsed or sponsored by Stremio. " +
-            "Stremio is a trademark of its respective owner.",
-        WpType.Micro,
-        Wp.SecondaryLabel,
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        textAlign = TextAlign.Center,
-    )
 }
 
 /** The external-link mark that says a link leaves the app. */
@@ -160,11 +151,12 @@ private fun Identity() {
                 .background(colorResource(R.color.tandem_background)),
             contentAlignment = Alignment.Center,
         ) {
-            // The launcher foreground includes a transparent margin for adaptive icon masks.
+            // The launcher foreground carries a transparent margin for adaptive icon masks, so it
+            // is drawn larger than the tile and clipped: the mark then fills it like the real icon.
             Image(
                 painterResource(R.drawable.tandem_foreground),
                 contentDescription = null,
-                modifier = Modifier.requiredSize(82.dp),
+                modifier = Modifier.requiredSize(96.dp),
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -187,7 +179,7 @@ private fun LicencesBody() {
         "Tandem's own code is MIT licensed. The libraries it uses keep their own licences and copyright.",
         WpType.Sub,
         Wp.SecondaryLabel,
-        Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset),
     )
     Spacer(Modifier.height(22.dp))
     InsetGroup(
@@ -208,12 +200,16 @@ private fun LicencesBody() {
 /** Name to licence, kept in the order the stack is built on. */
 private val libraryLicences = listOf(
     "Inter" to "SIL OFL 1.1",
+    "AndroidX" to "Apache 2.0",
     "Jetpack Compose" to "Apache 2.0",
-    "AndroidX and Media3" to "Apache 2.0",
+    "Media3 and ExoPlayer" to "Apache 2.0",
+    "Guava" to "Apache 2.0",
     "Kotlin, coroutines and serialization" to "Apache 2.0",
     "OkHttp" to "Apache 2.0",
+    "Okio" to "Apache 2.0",
     "Coil" to "Apache 2.0",
-    "libtorrent4j" to "BSD 3-Clause",
+    "libtorrent4j" to "MIT",
+    "libtorrent" to "BSD 3-Clause",
     "ZXing" to "Apache 2.0",
 )
 

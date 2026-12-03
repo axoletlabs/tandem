@@ -1,3 +1,8 @@
+Tandem 0.1.41
+
+- About Tandem is tidier: the app mark fills its tile, one Links list holds the website and the source code, and the licence sits in a single entry. The Stremio note stays at the bottom of Settings.
+- The licence list now names everything Tandem ships: AndroidX, Compose, Media3, Guava, Kotlin, OkHttp, Okio, Coil, libtorrent4j (MIT), libtorrent (BSD 3-Clause) and ZXing.
+
 Tandem 0.1.40
 
 - Tandem is MIT licensed and will be open sourced; the licence text lives in the repository. About Tandem links to the source code, and its licence section lists the libraries Tandem is built on.
