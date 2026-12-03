@@ -1,3 +1,9 @@
+Tandem 0.1.37
+
+- Discover starts faster on older phones: the first screen draws before the account, room and update checks run, saved rails take their places without jumping, and Continue watching is there on the first frame.
+- Title details put the year, runtime and rating in one line under the artwork, and the season picker moves into the Episodes header. A title now slides in from the side.
+- Back from a title or the player uses the phone's standard gesture instead of the custom preview. Sheets, the poster menu and the trailer keep the finger-following preview.
+
 Tandem 0.1.36
 
 - Sign in to Stremio with a QR code: Tandem shows a code, you approve it on Stremio's own site, and Tandem signs in as soon as Stremio confirms. No Stremio password is typed into Tandem on this path. Email and password, or a pasted sign-in token, stay available.
