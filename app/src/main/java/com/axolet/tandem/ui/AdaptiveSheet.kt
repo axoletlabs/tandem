@@ -171,11 +171,13 @@ private fun SheetPanel(
                 .background(Color.Black.copy(alpha = if (trailing) 0.42f else 0.58f))
                 .pointerInput(dismissible) { detectTapGestures { if (dismissible) sheet.close() } },
         )
-        val safeEdges = if (bottom) WindowInsetsSides.Horizontal + WindowInsetsSides.Top else WindowInsetsSides.All
         val safeInsets = WindowInsets.safeDrawing
-        BoxWithConstraints(
-            Modifier.fillMaxSize().windowInsetsPadding(safeInsets.only(safeEdges)).imePadding(),
-        ) {
+        val outerInsets = if (bottom) {
+            safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        } else {
+            safeInsets
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(outerInsets).imePadding()) {
             val margin = if (bottom) 0.dp else 12.dp
             val maxPanelWidth = when (placement) {
                 SheetPlacement.Trailing -> minOf(maxWidth * 0.58f, 520.dp)
