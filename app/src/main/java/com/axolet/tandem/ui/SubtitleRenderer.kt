@@ -183,6 +183,7 @@ fun SubtitleOverlay(
         val cueSpacing = with(density) { (fontSizePx * 0.22f).toDp() }
         val sideMargin = (maxWidth - animatedEndInset).coerceAtLeast(0.dp) * 0.05f
         val edgeMargin = maxHeight * clean.marginFraction
+        val positionedCueMargin = maxHeight * 0.04f
 
         Box(Modifier.fillMaxSize().padding(end = animatedEndInset)) {
             if (bitmapCues.isNotEmpty()) {
@@ -271,7 +272,7 @@ fun SubtitleOverlay(
                     Box(
                         Modifier
                             .align(BiasAlignment(hBias, vBias))
-                            .padding(vertical = maxHeight * 0.04f),
+                            .padding(vertical = positionedCueMargin),
                     ) {
                         SubtitleCueBlock(
                             cue = cue,
