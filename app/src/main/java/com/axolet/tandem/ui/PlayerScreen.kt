@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.heightIn
@@ -109,7 +110,12 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
     val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
-    var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
+    val layout = LocalTandemLayout.current
+    val density = LocalDensity.current
+    val defaultFit = if (layout.width < layout.height) PlayerFit.FIT else PlayerFit.FILL
+    var fitOverride by rememberSaveable { mutableStateOf<PlayerFit?>(null) }
+    val fit = fitOverride ?: defaultFit
+    var timelineHeight by remember { mutableStateOf(88.dp) }
 
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
@@ -143,8 +149,8 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
         SubtitleOverlay(
             cues = cues,
             style = state.settings.subtitles,
-            bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !showTracks) 88.dp else 0.dp,
-            modifier = Modifier.fillMaxSize(),
+            bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !showTracks) timelineHeight else 0.dp,
+            modifier = Modifier.fillMaxSize().safeHorizontalPadding(),
         )
 
         // Buffering indicator stays visible in PiP: it is playback state, not chrome.
@@ -176,7 +182,8 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
                     state = state,
                     fit = fit,
                     isGuest = isGuest,
-                    onCycleFit = { fit = fit.next() },
+                    onCycleFit = { fitOverride = fit.next() },
+                    onTimelineHeight = { timelineHeight = with(density) { it.toDp() } },
                     onOpenTracks = { onShowTracks(true) },
                     onOpenRoom = { model.showRoom(true) },
                 )
@@ -195,6 +202,7 @@ private fun Controls(
     fit: PlayerFit,
     isGuest: Boolean,
     onCycleFit: () -> Unit,
+    onTimelineHeight: (Int) -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
 ) {
@@ -205,7 +213,8 @@ private fun Controls(
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val hasError = playback.error != null
 
-    Column(Modifier.fillMaxSize()) {
+    val short = LocalTandemLayout.current.short
+    Column(Modifier.fillMaxSize().safeHorizontalPadding()) {
         val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) state.engineStatus.copy(phase = EnginePhase.READY) else state.engineStatus
         TopBar(
             model = model,
@@ -267,7 +276,7 @@ private fun Controls(
                     Box(
                         Modifier
                             .pressScale(playPressed, minScale = 0.92f)
-                            .size(84.dp)
+                            .size(if (short) 68.dp else 84.dp)
                             .clickable(interactionSource = playInteraction, indication = null) {
                                 haptics.tap()
                                 model.togglePlayback()
@@ -310,6 +319,7 @@ private fun Controls(
                 subtitlesOn = subtitlesOn,
                 onCycleFit = onCycleFit,
                 onOpenTracks = onOpenTracks,
+                modifier = Modifier.onSizeChanged { onTimelineHeight(it.height) },
             )
         }
     }
@@ -552,11 +562,12 @@ private fun Timeline(
     subtitlesOn: Boolean,
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,11 +52,13 @@ import com.axolet.tandem.update.UpdateState
 
 @Composable
 fun SettingsScreen(model: TandemModel, state: UiState) {
-    SettingsContent(model, state)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        SettingsContent(model, state, Modifier.widthIn(max = 660.dp))
+    }
 }
 
 @Composable
-private fun SettingsContent(model: TandemModel, state: UiState) {
+private fun SettingsContent(model: TandemModel, state: UiState, modifier: Modifier) {
     val settings = state.settings
     val account = state.account
     var storageOpen by remember { mutableStateOf(false) }
@@ -67,7 +70,7 @@ private fun SettingsContent(model: TandemModel, state: UiState) {
     LaunchedEffect(Unit) { model.checkForUpdates() }
 
     LazyColumn(
-        Modifier
+        modifier
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding(),

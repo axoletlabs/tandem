@@ -1084,7 +1084,7 @@ internal fun WpSheet(
         return
     }
     // Keep modal sheets cleanly below the status bar with iOS-like breathing room above the handle.
-    val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(240.dp)
+    val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(0.dp)
     val scope = rememberCoroutineScope()
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val backPreview = remember { Animatable(0f) }
@@ -1181,7 +1181,7 @@ private fun InlineSheet(
 
     val maxHeight = minOf(
         windowHeightDp * 0.92f,
-        (windowHeightDp - safeTop - 16.dp).coerceAtLeast(240.dp),
+        (windowHeightDp - safeTop - 16.dp).coerceAtLeast(0.dp),
     )
     Box(Modifier.fillMaxSize().zIndex(2f)) {
         Box(
@@ -1194,6 +1194,8 @@ private fun InlineSheet(
         Column(
             modifier
                 .align(Alignment.BottomCenter)
+                .safeHorizontalPadding()
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
                 .graphicsLayer {

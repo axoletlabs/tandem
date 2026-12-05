@@ -75,6 +75,7 @@ internal fun DiscoverScreen(
     listState: LazyListState,
     menu: DiscoverPosterMenuState,
 ) {
+    val layout = LocalTandemLayout.current
     Column(Modifier.fillMaxSize().statusBarsPadding().semantics {
         if (menu.active != null) hideFromAccessibility()
     }) {
@@ -82,10 +83,10 @@ internal fun DiscoverScreen(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = WpMetrics.ScreenMargin, vertical = 6.dp)
-                .padding(top = 8.dp),
+                .padding(top = if (layout.wide && layout.short) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WpText("Discover", WpType.LargeTitle, Wp.Label, Modifier.weight(1f))
+            WpText("Discover", if (layout.wide && layout.short) WpType.RailTitle else WpType.LargeTitle, Wp.Label)
         }
 
         // The first layout only needs placeholders. Start the lazy list once the saved rows
@@ -215,7 +216,7 @@ private fun DiscoverPoster(
     val haptics = rememberHaptics()
     Column(
         Modifier
-            .width(116.dp)
+            .width(LocalTandemLayout.current.catalogPosterWidth)
             .onGloballyPositioned { anchor.coordinates = it }
             .combinedClickable(
                 interactionSource = null,
@@ -383,6 +384,7 @@ private fun LoadingRail() {
 @Composable
 private fun LoadingPosters() {
     val titleHeight = with(LocalDensity.current) { WpType.Micro.lineHeight.toDp() }
+    val posterWidth = LocalTandemLayout.current.catalogPosterWidth
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -392,8 +394,8 @@ private fun LoadingPosters() {
             .padding(start = WpMetrics.ScreenMargin, bottom = 7.dp + titleHeight),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        repeat(6) {
-            Box(Modifier.size(116.dp, 174.dp).background(Wp.Group, WpPosterShape))
+        repeat((LocalTandemLayout.current.width / (posterWidth + 12.dp)).toInt() + 1) {
+            Box(Modifier.size(posterWidth, posterWidth * 1.5f).background(Wp.Group, WpPosterShape))
         }
     }
 }

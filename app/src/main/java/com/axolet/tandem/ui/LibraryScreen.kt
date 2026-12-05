@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.MediaItem
@@ -77,19 +76,22 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
 
     // The tall sheet: capped below the status bar and shorter than a full page, with the grid
     // owning the only vertical scroll inside it.
-    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
+    val layout = LocalTandemLayout.current
+    val maxSheetHeight = layout.height * if (layout.short) 1f else 0.82f
     WpSheet(onDismiss = onDismiss) { sheet ->
         Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
             SheetTitleRow("Library", onDismiss = sheet::close)
-            WpText(
-                subtitle(state),
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp),
-            )
+            if (!layout.short) {
+                WpText(
+                    subtitle(state),
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp),
+                )
+            }
 
-            SourceBanner(state, onOpenAccount = { model.showAccount(true) })
-            Spacer(Modifier.height(12.dp))
+            SourceBanner(state, compact = layout.short, onOpenAccount = { model.showAccount(true) })
+            Spacer(Modifier.height(if (layout.short) 6.dp else 12.dp))
 
             Segmented(
                 options = listOf("All", "Movies", "Series", "Watched"),
@@ -101,7 +103,7 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = WpMetrics.GroupTextInset)
-                    .padding(top = 10.dp, bottom = 6.dp),
+                    .padding(top = if (layout.short) 3.dp else 10.dp, bottom = if (layout.short) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 WpText(
@@ -264,7 +266,7 @@ private fun LibraryCell(
  * grid is showing and what a change would mean, and it is also the way back to the account.
  */
 @Composable
-private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
+private fun SourceBanner(state: UiState, compact: Boolean, onOpenAccount: () -> Unit) {
     val onAccount = state.settings.librarySource == LibrarySource.STREMIO
     val signedIn = state.account != null
     Row(
@@ -274,7 +276,7 @@ private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
             .clip(WpGroupShape)
             .background(Wp.Group)
             .clickableNoRipple(onOpenAccount)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -302,20 +304,22 @@ private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
                 WpType.SubMedium,
                 Wp.Label,
             )
-            WpText(
-                when {
-                    onAccount && state.sync.busy -> "Syncing with Stremio…"
-                    onAccount && state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
-                    onAccount -> "Every change reaches your account."
-                    signedIn -> "Saved here. Your account is signed in but not used."
-                    else -> "Saved here. Sign in to use your account library."
-                },
-                WpType.Micro,
-                Wp.SecondaryLabel,
-                Modifier.padding(top = 1.dp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!compact || state.sync.busy) {
+                WpText(
+                    when {
+                        onAccount && state.sync.busy -> "Syncing with Stremio…"
+                        onAccount && state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
+                        onAccount -> "Every change reaches your account."
+                        signedIn -> "Saved here. Your account is signed in but not used."
+                        else -> "Saved here. Sign in to use your account library."
+                    },
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 1.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         WpText(if (signedIn) "Change" else "Sign in", WpType.SubMedium, Wp.Accent)
     }

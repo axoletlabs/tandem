@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
                     playingListenerAttached = true
                 }
                 if (!inPip.value) {
-                    requestedOrientation = if (visible) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER
+                    requestedOrientation = playbackOrientation(visible)
                 }
                 immersive = visible
                 setPlayerImmersive(visible)
@@ -202,16 +202,19 @@ class MainActivity : ComponentActivity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
             setPlayerImmersive(false)
         } else {
-            requestedOrientation = if (model.state.value.playback.visible) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_USER
-            }
             immersive = model.state.value.playback.visible
+            requestedOrientation = playbackOrientation(immersive, newConfig)
             setPlayerImmersive(immersive)
         }
         updatePipParams()
     }
+
+    private fun playbackOrientation(visible: Boolean, configuration: Configuration = resources.configuration): Int =
+        if (visible && configuration.smallestScreenWidthDp < 600 && !isInMultiWindowMode) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_USER
+        }
 
     /**
      * True fullscreen while the player is open: both system bars go away and a swipe only

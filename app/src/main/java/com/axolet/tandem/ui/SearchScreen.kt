@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -40,6 +41,8 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SearchScreen(model: TandemModel, state: UiState) {
+    val layout = LocalTandemLayout.current
+    val compactHeader = layout.wide && layout.short
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var handledFocus by remember { mutableIntStateOf(state.searchFocus) }
@@ -60,11 +63,14 @@ fun SearchScreen(model: TandemModel, state: UiState) {
             .statusBarsPadding()
             .imePadding(),
     ) {
-        LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
+        if (!compactHeader) LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
         SearchField(
             value = state.query,
             onValueChange = model::search,
-            modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+            modifier = Modifier
+                .padding(start = WpMetrics.ScreenMargin, end = WpMetrics.ScreenMargin, top = if (compactHeader) 6.dp else 0.dp)
+                .widthIn(max = 540.dp)
+                .fillMaxWidth(),
             focusRequester = focusRequester,
             onSubmit = {
                 keyboard?.hide()
@@ -148,8 +154,13 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
             }
         }
     }
+    val layout = LocalTandemLayout.current
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = when {
+            layout.expanded -> GridCells.Adaptive(minSize = 128.dp)
+            layout.wide -> GridCells.Adaptive(minSize = 104.dp)
+            else -> GridCells.Fixed(3)
+        },
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(

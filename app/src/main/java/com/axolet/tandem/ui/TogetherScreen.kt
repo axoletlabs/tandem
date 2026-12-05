@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -83,34 +84,30 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
     val canManageRoom = room.role == RoomRole.HOST &&
         (room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING)
     var panel by rememberSaveable(room.code, canManageRoom) { mutableStateOf<RoomPanel?>(null) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LargeTitle(
-            "Together",
-            Modifier.widthIn(max = RoomColumnWidth).fillMaxWidth().padding(top = 12.dp, bottom = 16.dp),
-        )
-        Column(
-            Modifier
-                .widthIn(max = RoomColumnWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = rememberTabBarPadding().calculateBottomPadding()),
-        ) {
-            when (room.phase) {
-                RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state)
-                RoomPhase.CONNECTING -> ConnectingContent(room, onCancel = model::leaveRoom)
-                RoomPhase.LIVE, RoomPhase.RECONNECTING -> RoomContent(
-                    model,
-                    state,
-                    onShowQr = { panel = RoomPanel.INVITE },
-                    onEndRoom = { panel = RoomPanel.END_ROOM },
-                    onLeaveRoom = model::leaveRoom,
-                )
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+        val split = maxWidth >= 740.dp &&
+            (room.role != RoomRole.GUEST || room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR) &&
+            room.phase != RoomPhase.CONNECTING
+        val short = LocalTandemLayout.current.short
+        val contentWidth = if (split) 1000.dp else RoomColumnWidth
+        Column(Modifier.widthIn(max = contentWidth).fillMaxWidth()) {
+            LargeTitle("Together", Modifier.padding(top = if (short) 4.dp else 12.dp, bottom = if (short) 8.dp else 16.dp))
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(bottom = rememberTabBarPadding().calculateBottomPadding()),
+            ) {
+                when (room.phase) {
+                    RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state, split)
+                    RoomPhase.CONNECTING -> ConnectingContent(room, onCancel = model::leaveRoom)
+                    RoomPhase.LIVE, RoomPhase.RECONNECTING -> RoomContent(
+                        model,
+                        state,
+                        onShowQr = { panel = RoomPanel.INVITE },
+                        onEndRoom = { panel = RoomPanel.END_ROOM },
+                        onLeaveRoom = model::leaveRoom,
+                        split = split,
+                    )
+                }
             }
         }
     }
@@ -287,7 +284,7 @@ private fun OnboardingPoint(title: String, body: String) {
 }
 
 @Composable
-private fun IdleContent(model: TandemModel, state: UiState) {
+private fun IdleContent(model: TandemModel, state: UiState, split: Boolean) {
     val joinFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -299,7 +296,18 @@ private fun IdleContent(model: TandemModel, state: UiState) {
             enterCode = false
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
+    val profile: @Composable () -> Unit = {
+        if (!state.settings.namePrompted || state.settings.name.isBlank()) {
+            InsetGroup {
+                GroupRow(onClick = model::openProfilePrompt) {
+                    RoomRowIcon(WpIcons.Person, tint = Wp.SecondaryLabel)
+                    WpText("Set your room name", WpType.Body, modifier = Modifier.weight(1f))
+                    RoomChevron()
+                }
+            }
+        }
+    }
+    RoomColumns(split, primary = {
         InsetGroup {
             GroupRow(onClick = {
                 focusManager.clearFocus()
@@ -324,19 +332,36 @@ private fun IdleContent(model: TandemModel, state: UiState) {
                 RoomChevron()
             }
         }
+        if (split) {
+            profile()
+        }
+    }, secondary = {
         InsetGroup(header = "Join a room", footer = state.room.message?.takeIf { it.isNotBlank() }) {
             JoinRow(model, state.joinDraft, joinFocus)
             GroupDivider(indent = 48.dp)
             ScanRow(model, onEnterCode = { enterCode = true })
         }
-        if (!state.settings.namePrompted || state.settings.name.isBlank()) {
-            InsetGroup {
-                GroupRow(onClick = model::openProfilePrompt) {
-                    RoomRowIcon(WpIcons.Person, tint = Wp.SecondaryLabel)
-                    WpText("Set your room name", WpType.Body, modifier = Modifier.weight(1f))
-                    RoomChevron()
-                }
-            }
+        if (!split) {
+            profile()
+        }
+    })
+}
+
+@Composable
+private fun RoomColumns(
+    split: Boolean,
+    primary: @Composable () -> Unit,
+    secondary: @Composable () -> Unit,
+) {
+    if (split) {
+        Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) { primary() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) { secondary() }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
+            primary()
+            secondary()
         }
     }
 }
@@ -423,10 +448,11 @@ private fun RoomContent(
     onShowQr: () -> Unit,
     onEndRoom: () -> Unit,
     onLeaveRoom: () -> Unit,
+    split: Boolean = false,
 ) {
     val room = state.room
     val isHost = room.role == RoomRole.HOST
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(RoomSectionSpacing)) {
+    RoomColumns(split && isHost, primary = {
         val connectionNote = when {
             !state.online && room.local -> "The Wi-Fi connection is down."
             !state.online -> "You’re offline. The room will reconnect when you’re back online."
@@ -444,6 +470,7 @@ private fun RoomContent(
         if (isHost) {
             RoomCodeGroup(room, onShowQr)
         }
+    }, secondary = {
         RosterGroup(model, room, isHost)
         if (isHost && room.requests.isNotEmpty()) RequestTrayGroup(model, room)
         if (!isHost) GuestRequestGroup(model, room)
@@ -457,7 +484,7 @@ private fun RoomContent(
                 WpText(if (isHost) "End room" else "Leave room", WpType.Body, Wp.Red)
             }
         }
-    }
+    })
 }
 
 @Composable

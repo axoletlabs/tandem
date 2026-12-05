@@ -265,7 +265,11 @@ private fun TrailerFullscreen(video: View, title: String, onDismiss: () -> Unit)
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(activity, window) {
             val previousOrientation = activity?.requestedOrientation
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (activity != null && activity.resources.configuration.smallestScreenWidthDp < 600 &&
+                !activity.isInMultiWindowMode
+            ) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
             if (window != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     window.attributes = window.attributes.apply {
