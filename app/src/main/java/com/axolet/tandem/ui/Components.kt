@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +49,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -100,9 +105,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -126,6 +135,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.axolet.tandem.data.MediaItem
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -447,21 +457,26 @@ fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Mod
     val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "knob")
     val trackColor = if (checked) Wp.Accent else Wp.Tertiary
     val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = modifier
             .width(WpMetrics.MinTouch)
             .height(WpMetrics.MinTouch)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                interactionSource = interaction,
                 indication = null,
             ) {
                 haptics.tap()
-                onChange(!checked)
+                onChange(it)
             },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
+                .pressScale(pressed)
                 .width(51.dp)
                 .height(31.dp)
                 .clip(RoundedCornerShape(15.5.dp))
@@ -500,27 +515,33 @@ fun Segmented(
             .background(trackColor),
     ) {
         val itemWidth = maxWidth / options.size
-        val thumbX by animateDpAsState(itemWidth * selected, label = "thumb")
-        Box(
-            Modifier
-                .offset(x = thumbX)
-                .width(itemWidth)
-                .fillMaxHeight()
-                .padding(2.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(if (accent) Wp.Accent else Color(0xFF636366)),
-        )
-        Row(Modifier.fillMaxSize()) {
+        if (selected in options.indices) {
+            val thumbX by animateDpAsState(itemWidth * selected, label = "thumb")
+            Box(
+                Modifier
+                    .offset(x = thumbX)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (accent) Wp.Accent else Color(0xFF636366)),
+            )
+        }
+        Row(Modifier.fillMaxSize().selectableGroup()) {
             options.forEachIndexed { index, option ->
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                        .selectable(
+                            selected = index == selected,
+                            role = Role.RadioButton,
+                            interactionSource = interaction,
                             indication = null,
                         ) {
-                            if (index != selected) haptics.tap()
+                            haptics.tap()
                             onSelect(index)
                         },
                     contentAlignment = Alignment.Center,
@@ -529,6 +550,7 @@ fun Segmented(
                         option,
                         if (accent) WpType.SubMedium else WpType.Caption,
                         if (index == selected) Wp.Label else Wp.SecondaryLabel,
+                        Modifier.pressScale(pressed),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -570,10 +592,8 @@ fun CupertinoSlider(
 
     val padPx = with(density) { 12.dp.toPx() }
 
-    fun emitAt(x: Float) {
-        val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
-        val f = ((x - padPx) / usable).coerceIn(0f, 1f)
-        val raw = latestStart.value + f * latestSpan.value
+    fun emitValue(value: Float): Boolean {
+        val raw = value.coerceIn(latestStart.value, latestEnd.value)
         val snapped = if (latestStep.value > 0f) {
             val s = latestStep.value
             val count = kotlin.math.round((raw - latestStart.value) / s)
@@ -581,11 +601,17 @@ fun CupertinoSlider(
         } else {
             raw
         }
-        if (kotlin.math.abs(snapped - lastEmitted) > 1e-4f) {
-            if (latestStep.value > 0f) haptics.tap()
-            lastEmitted = snapped
-            latestValueChange.value(snapped)
-        }
+        if (kotlin.math.abs(snapped - lastEmitted) <= 1e-4f) return false
+        if (latestStep.value > 0f) haptics.tap()
+        lastEmitted = snapped
+        latestValueChange.value(snapped)
+        return true
+    }
+
+    fun emitAt(x: Float) {
+        val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
+        val fraction = ((x - padPx) / usable).coerceIn(0f, 1f)
+        emitValue(latestStart.value + fraction * latestSpan.value)
     }
 
     val thumbRadius by animateDpAsState(if (dragging) 12.dp else 10.dp, label = "slider-thumb")
@@ -599,7 +625,14 @@ fun CupertinoSlider(
             .fillMaxWidth()
             .height(36.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(valueRange, step) {
+            .semantics {
+                val steps = if (step > 0f) ((span / step).roundToInt() - 1).coerceAtLeast(0) else 0
+                progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange, steps)
+                setProgress { requested ->
+                    emitValue(requested).also { changed -> if (changed) latestFinished.value() }
+                }
+            }
+            .pointerInput(valueRange, step, padPx) {
                 detectTapGestures { offset ->
                     emitAt(offset.x)
                     latestFinished.value()
@@ -1059,6 +1092,7 @@ internal fun WpSheet(
      * while a film is playing.
      */
     modal: Boolean = true,
+    sidePanel: Boolean = false,
     onBackToParent: (() -> Unit)? = null,
     content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
@@ -1078,6 +1112,7 @@ internal fun WpSheet(
             windowHeightDp = windowHeightDp,
             safeTop = safeTop,
             modifier = modifier,
+            sidePanel = sidePanel,
             onBack = onBackToParent,
             content = content,
         )
@@ -1157,6 +1192,7 @@ private fun InlineSheet(
     windowHeightDp: Dp,
     safeTop: Dp,
     modifier: Modifier,
+    sidePanel: Boolean,
     onBack: (() -> Unit)?,
     content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
@@ -1183,33 +1219,45 @@ private fun InlineSheet(
         windowHeightDp * 0.92f,
         (windowHeightDp - safeTop - 16.dp).coerceAtLeast(240.dp),
     )
-    Box(Modifier.fillMaxSize().zIndex(2f)) {
+    BoxWithConstraints(Modifier.fillMaxSize().zIndex(2f)) {
+        val panelLayout = if (sidePanel) {
+            Modifier.align(Alignment.CenterEnd).width(minOf(maxWidth * 0.55f, 388.dp)).fillMaxHeight()
+        } else {
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight)
+        }
+        val shape = if (sidePanel) {
+            RoundedCornerShape(topStart = WpMetrics.GroupCorner, bottomStart = WpMetrics.GroupCorner)
+        } else {
+            WpSheetShape
+        }
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = (1f - hiddenFraction.value) * (1f - 0.38f * backPreview.value) }
-                .background(Color(0x99000000))
+                .background(Color.Black.copy(alpha = if (sidePanel) 0.32f else 0.60f))
                 .then(if (dismissible) Modifier.clickableNoRipple(sheet::close) else Modifier),
         )
         Column(
             modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                .then(panelLayout)
                 .graphicsLayer {
                     val hidden = hiddenFraction.value
-                    translationY = size.height * (hidden + (1f - hidden) * 0.24f * backPreview.value)
+                    val offset = hidden + (1f - hidden) * 0.24f * backPreview.value
+                    if (sidePanel) translationX = size.width * offset else translationY = size.height * offset
                 }
-                .clip(WpSheetShape)
+                .clip(shape)
                 .background(Wp.Raised)
                 // Swallow taps on the panel so the video behind it never toggles controls.
-                .clickableNoRipple {}
+                .pointerInput(Unit) { detectTapGestures {} }
                 .navigationBarsPadding()
-                .padding(bottom = 6.dp),
+                .then(if (sidePanel) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier)
+                .padding(top = if (sidePanel) 4.dp else 0.dp, bottom = 6.dp),
         ) {
             // The handle is part of the panel, so it is centered here rather than relying on the
             // Material sheet's own dragHandle slot, which the in-window variant does not use.
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+            if (!sidePanel) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+            }
             CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
         }
     }

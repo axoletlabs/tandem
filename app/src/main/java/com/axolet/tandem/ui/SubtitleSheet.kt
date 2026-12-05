@@ -5,13 +5,18 @@ package com.axolet.tandem.ui
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +32,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -40,15 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -64,8 +72,6 @@ private enum class PreviewScene(val label: String, val dot: Color) {
     fun next(): PreviewScene = entries[(ordinal + 1) % entries.size]
 }
 
-private class StyleRef(var value: SubtitleStyle)
-
 /** Section rhythm: cards are separated by this much air, everywhere in the sheet. */
 private val SectionGap = 14.dp
 
@@ -79,7 +85,7 @@ private val SectionGap = 14.dp
 @Composable
 fun SubtitleAppearanceSheet(
     style: SubtitleStyle,
-    onChange: (SubtitleStyle, Boolean) -> Unit,
+    onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // A bottom-sheet dialog reports a configuration taller than the display, so the physical
@@ -101,22 +107,22 @@ fun SubtitleAppearanceSheet(
 }
 
 /**
- * In-player customizer body inside [TrackSheet] (`modal = false`), replacing the track list in
- * place with a Back chevron so system bars stay hidden while watching.
+ * Shared customizer. In the player a Back chevron returns to the track list in the same window.
  */
 @Composable
 fun SubtitleCustomizerBody(
     style: SubtitleStyle,
-    onChange: (SubtitleStyle, Boolean) -> Unit,
+    onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onDismiss: () -> Unit,
     onBack: (() -> Unit)? = null,
+    compactPreview: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         SheetTitleRow("Subtitle appearance", onDismiss = onDismiss, onBack = onBack)
         SubtitleCustomizerContent(
             style = style,
             onChange = onChange,
-            includeResetRow = true,
+            compactPreview = compactPreview,
             modifier = Modifier.weight(1f),
         )
     }
@@ -125,23 +131,20 @@ fun SubtitleCustomizerBody(
 @Composable
 private fun SubtitleCustomizerContent(
     style: SubtitleStyle,
-    onChange: (SubtitleStyle, Boolean) -> Unit,
-    includeResetRow: Boolean,
+    onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
+    compactPreview: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val latestOnChange = rememberUpdatedState(onChange)
-    val liveStyle = remember { StyleRef(style) }
-    var dirty by remember { mutableStateOf(false) }
-    if (!dirty) liveStyle.value = style
-    val handleChange: (SubtitleStyle, Boolean) -> Unit = { next, persist ->
-        liveStyle.value = next
-        dirty = !persist
-        latestOnChange.value(next, persist)
+    var pendingSliderEdit by remember { mutableStateOf(false) }
+    val handleChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit = { persist, change ->
+        pendingSliderEdit = !persist
+        latestOnChange.value(persist, change)
     }
     val commitLive: () -> Unit = {
-        if (dirty) {
-            dirty = false
-            latestOnChange.value(liveStyle.value, true)
+        if (pendingSliderEdit) {
+            pendingSliderEdit = false
+            latestOnChange.value(true) { it }
         }
     }
     DisposableEffect(Unit) {
@@ -156,11 +159,14 @@ private fun SubtitleCustomizerContent(
     val config = LocalConfiguration.current
     val widthDp = if (containerSize.width > 0) with(density) { containerSize.width.toDp() } else config.screenWidthDp.dp
     val heightDp = if (containerSize.height > 0) with(density) { containerSize.height.toDp() } else config.screenHeightDp.dp
-    val isLandscape = widthDp > heightDp && heightDp < 540.dp
-    val maxPreviewHeight = (heightDp * 0.22f).coerceIn(118.dp, 196.dp)
-    val landscapePreviewHeight = (heightDp * 0.44f).coerceIn(112.dp, 210.dp)
+    val splitPreview = !compactPreview && widthDp > heightDp && heightDp < 540.dp
+    val maxPreviewHeight = when {
+        compactPreview -> (heightDp * 0.25f).coerceIn(64.dp, 116.dp)
+        splitPreview -> (heightDp * 0.44f).coerceIn(112.dp, 210.dp)
+        else -> (heightDp * 0.22f).coerceIn(118.dp, 196.dp)
+    }
 
-    if (isLandscape) {
+    if (splitPreview) {
         Row(modifier.fillMaxWidth()) {
             Column(
                 Modifier
@@ -170,17 +176,15 @@ private fun SubtitleCustomizerContent(
                 SubtitlePreview(
                     style = style,
                     scene = scene,
-                    maxPreviewHeight = landscapePreviewHeight,
+                    maxPreviewHeight = maxPreviewHeight,
                     onCycleScene = { scene = scene.next() },
                 )
             }
             ControlsColumn(
                 style = style,
-                liveStyle = liveStyle,
                 scrollState = scrollState,
                 onChange = handleChange,
                 onCommit = commitLive,
-                includeResetRow = includeResetRow,
                 modifier = Modifier.weight(0.56f),
             )
         }
@@ -192,15 +196,14 @@ private fun SubtitleCustomizerContent(
                 maxPreviewHeight = maxPreviewHeight,
                 onCycleScene = { scene = scene.next() },
                 modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                fullWidth = compactPreview,
             )
             Spacer(Modifier.height(12.dp))
             ControlsColumn(
                 style = style,
-                liveStyle = liveStyle,
                 scrollState = scrollState,
                 onChange = handleChange,
                 onCommit = commitLive,
-                includeResetRow = includeResetRow,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -208,232 +211,189 @@ private fun SubtitleCustomizerContent(
 }
 
 /**
- * The whole control list, top to bottom, in one scroll: templates, then type, readability, the
- * box, placement and the override. A fade on whichever edge still has content shows that the
- * list continues instead of looking chopped.
+ * A single scroll for all the controls beneath or beside the preview.
  */
 @Composable
 private fun ControlsColumn(
     style: SubtitleStyle,
-    liveStyle: StyleRef,
     scrollState: androidx.compose.foundation.ScrollState,
-    onChange: (SubtitleStyle, Boolean) -> Unit,
+    onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onCommit: () -> Unit,
-    includeResetRow: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.fillMaxWidth()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState),
+    Column(modifier.fillMaxSize().verticalScroll(scrollState)) {
+        val active = style.matchingPreset()
+        InsetGroup(header = if (active == null) "Template · Custom" else "Template") {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Segmented(
+                    options = SubtitlePreset.All.map { preset ->
+                        // "Contrast" fits four equal segments; the preset keeps its full name.
+                        if (preset.id == "high_contrast") "Contrast" else preset.label
+                    },
+                    selected = SubtitlePreset.All.indexOfFirst { it.id == active?.id },
+                    onSelect = { index ->
+                        onChange(true, SubtitlePreset.All[index]::applyTo)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    trackColor = Wp.Pressed,
+                    accent = true,
+                )
+            }
+        }
+        Spacer(Modifier.height(SectionGap))
+
+        InsetGroup(header = "Type") {
+            SliderSettingRow(
+                label = "Size",
+                valueLabel = "${(style.scale * 100).roundToInt()}%",
+                value = style.scale,
+                range = SubtitleStyle.MIN_SCALE..SubtitleStyle.MAX_SCALE,
+                step = 0.05f,
+                onValueChange = { onChange(false) { current -> current.copy(scale = it) } },
+                onValueChangeFinished = onCommit,
+            )
+            GroupDivider()
+            SegmentedSettingRow(
+                label = "Font",
+                options = SubtitleFont.entries.map { it.label },
+                selected = style.font.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(font = SubtitleFont.entries[idx]) } },
+            )
+            GroupDivider()
+            SegmentedSettingRow(
+                label = "Weight",
+                options = SubtitleWeight.entries.map { it.label },
+                selected = style.weight.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(weight = SubtitleWeight.entries[idx]) } },
+            )
+        }
+        Spacer(Modifier.height(SectionGap))
+
+        InsetGroup(header = "Readability") {
+            ColorSwatchRow(
+                label = "Color",
+                options = SubtitleColors.Text,
+                selectedArgb = style.textColor,
+                onSelect = { argb -> onChange(true) { it.copy(textColor = argb) } },
+            )
+            GroupDivider()
+            SliderSettingRow(
+                label = "Opacity",
+                valueLabel = "${(style.textOpacity * 100).roundToInt()}%",
+                value = style.textOpacity,
+                range = SubtitleStyle.MIN_TEXT_OPACITY..1f,
+                step = 0.05f,
+                onValueChange = { onChange(false) { current -> current.copy(textOpacity = it) } },
+                onValueChangeFinished = onCommit,
+            )
+            GroupDivider()
+            SegmentedSettingRow(
+                label = "Edge",
+                options = SubtitleEdge.entries.map { it.label },
+                selected = style.edge.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(edge = SubtitleEdge.entries[idx]) } },
+            )
+        }
+        Spacer(Modifier.height(SectionGap))
+
+        InsetGroup(
+            header = "Box",
+            footer = if (style.background == SubtitleBackground.NONE) {
+                "Choose Rounded for a pill behind dialogue, or Bar for a full-width strip."
+            } else {
+                null
+            },
         ) {
-            // Templates are one segmented control, the same component as Font and Weight.
-            InsetGroup(header = "Template") {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    val active = style.matchingPreset()
-                    Segmented(
-                        options = SubtitlePreset.All.map { preset ->
-                            // "Contrast" fits four equal segments; the preset keeps its full name.
-                            if (preset.id == "high_contrast") "Contrast" else preset.label
-                        },
-                        selected = SubtitlePreset.All.indexOfFirst { it.id == active?.id },
-                        onSelect = { index ->
-                            onChange(SubtitlePreset.All[index].applyTo(style), true)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        trackColor = Wp.Pressed,
-                        accent = true,
+            SegmentedSettingRow(
+                label = "Style",
+                options = SubtitleBackground.entries.map { it.label },
+                selected = style.background.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(background = SubtitleBackground.entries[idx]) } },
+            )
+            AnimatedVisibility(visible = style.background != SubtitleBackground.NONE) {
+                Column {
+                    GroupDivider()
+                    ColorSwatchRow(
+                        label = "Color",
+                        options = SubtitleColors.Background,
+                        selectedArgb = style.backgroundColor,
+                        onSelect = { argb -> onChange(true) { it.copy(backgroundColor = argb) } },
+                    )
+                    GroupDivider()
+                    SliderSettingRow(
+                        label = "Opacity",
+                        valueLabel = "${(style.backgroundOpacity * 100).roundToInt()}%",
+                        value = style.backgroundOpacity,
+                        range = SubtitleStyle.MIN_BG_OPACITY..1f,
+                        step = 0.05f,
+                        onValueChange = { onChange(false) { current -> current.copy(backgroundOpacity = it) } },
+                        onValueChangeFinished = onCommit,
                     )
                 }
             }
-            Spacer(Modifier.height(SectionGap))
+        }
+        Spacer(Modifier.height(SectionGap))
 
-            InsetGroup(header = "Type") {
-                SliderSettingRow(
-                    label = "Size",
-                    valueLabel = "${(style.scale * 100).roundToInt()}%",
-                    value = style.scale,
-                    range = SubtitleStyle.MIN_SCALE..SubtitleStyle.MAX_SCALE,
-                    step = 0.05f,
-                    onValueChange = { onChange(liveStyle.value.copy(scale = it), false) },
-                    onValueChangeFinished = onCommit,
-                )
-                GroupDivider()
-                SegmentedSettingRow(
-                    label = "Font",
-                    options = SubtitleFont.entries.map { it.label },
-                    selected = style.font.ordinal,
-                    onSelect = { idx -> onChange(style.copy(font = SubtitleFont.entries[idx]), true) },
-                )
-                GroupDivider()
-                SegmentedSettingRow(
-                    label = "Weight",
-                    options = SubtitleWeight.entries.map { it.label },
-                    selected = style.weight.ordinal,
-                    onSelect = { idx -> onChange(style.copy(weight = SubtitleWeight.entries[idx]), true) },
-                )
+        InsetGroup(header = "Placement") {
+            SegmentedSettingRow(
+                label = "Anchor",
+                options = SubtitlePlacement.entries.map { it.label },
+                selected = style.placement.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(placement = SubtitlePlacement.entries[idx]) } },
+            )
+            AnimatedVisibility(visible = style.placement != SubtitlePlacement.MIDDLE) {
+                Column {
+                    GroupDivider()
+                    SliderSettingRow(
+                        label = if (style.placement == SubtitlePlacement.TOP) "Top margin" else "Bottom margin",
+                        valueLabel = "${(style.marginFraction * 100).roundToInt()}%",
+                        value = style.marginFraction,
+                        range = 0f..SubtitleStyle.MAX_MARGIN_FRACTION,
+                        step = 0.01f,
+                        onValueChange = { onChange(false) { current -> current.copy(marginFraction = it) } },
+                        onValueChangeFinished = onCommit,
+                    )
+                }
             }
-            Spacer(Modifier.height(SectionGap))
+            GroupDivider()
+            SegmentedSettingRow(
+                label = "Alignment",
+                options = SubtitleAlign.entries.map { it.label },
+                selected = style.align.ordinal,
+                onSelect = { idx -> onChange(true) { it.copy(align = SubtitleAlign.entries[idx]) } },
+            )
+        }
+        Spacer(Modifier.height(SectionGap))
 
-            InsetGroup(header = "Readability") {
-                ColorSwatchRow(
-                    label = "Color",
-                    options = SubtitleColors.Text,
-                    selectedArgb = style.textColor,
-                    onSelect = { argb -> onChange(style.copy(textColor = argb), true) },
-                )
-                GroupDivider()
-                SliderSettingRow(
-                    label = "Opacity",
-                    valueLabel = "${(style.textOpacity * 100).roundToInt()}%",
-                    value = style.textOpacity,
-                    range = SubtitleStyle.MIN_TEXT_OPACITY..1f,
-                    step = 0.05f,
-                    onValueChange = { onChange(liveStyle.value.copy(textOpacity = it), false) },
-                    onValueChangeFinished = onCommit,
-                )
-                GroupDivider()
-                SegmentedSettingRow(
-                    label = "Edge",
-                    options = SubtitleEdge.entries.map { it.label },
-                    selected = style.edge.ordinal,
-                    onSelect = { idx -> onChange(style.copy(edge = SubtitleEdge.entries[idx]), true) },
-                )
-            }
-            Spacer(Modifier.height(SectionGap))
+        InsetGroup(
+            header = "Override",
+            footer = "Use your appearance settings over the subtitle file’s own styling. These controls apply to text subtitles.",
+        ) {
+            SwitchRow(
+                title = "Override embedded styles",
+                checked = style.overrideEmbedded,
+                onChange = { enabled -> onChange(true) { it.copy(overrideEmbedded = enabled) } },
+            )
+        }
 
-            InsetGroup(
-                header = "Box",
-                footer = if (style.background == SubtitleBackground.NONE) {
-                    "Choose Rounded for a pill behind dialogue, or Bar for a full-width strip."
-                } else {
-                    null
+        Spacer(Modifier.height(SectionGap))
+        val isDefault = style.normalized() == SubtitleStyle()
+        InsetGroup {
+            GroupRow(
+                onClick = if (isDefault) null else {
+                    { onChange(true) { SubtitleStyle() } }
                 },
             ) {
-                SegmentedSettingRow(
-                    label = "Style",
-                    options = SubtitleBackground.entries.map { it.label },
-                    selected = style.background.ordinal,
-                    onSelect = { idx -> onChange(style.copy(background = SubtitleBackground.entries[idx]), true) },
-                )
-                AnimatedVisibility(visible = style.background != SubtitleBackground.NONE) {
-                    Column {
-                        GroupDivider()
-                        ColorSwatchRow(
-                            label = "Color",
-                            options = SubtitleColors.Background,
-                            selectedArgb = style.backgroundColor,
-                            onSelect = { argb -> onChange(style.copy(backgroundColor = argb), true) },
-                        )
-                        GroupDivider()
-                        SliderSettingRow(
-                            label = "Opacity",
-                            valueLabel = "${(style.backgroundOpacity * 100).roundToInt()}%",
-                            value = style.backgroundOpacity,
-                            range = SubtitleStyle.MIN_BG_OPACITY..1f,
-                            step = 0.05f,
-                            onValueChange = { onChange(liveStyle.value.copy(backgroundOpacity = it), false) },
-                            onValueChangeFinished = onCommit,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(SectionGap))
-
-            InsetGroup(header = "Placement") {
-                SegmentedSettingRow(
-                    label = "Anchor",
-                    options = SubtitlePlacement.entries.map { it.label },
-                    selected = style.placement.ordinal,
-                    onSelect = { idx -> onChange(style.copy(placement = SubtitlePlacement.entries[idx]), true) },
-                )
-                AnimatedVisibility(visible = style.placement != SubtitlePlacement.MIDDLE) {
-                    Column {
-                        GroupDivider()
-                        SliderSettingRow(
-                            label = if (style.placement == SubtitlePlacement.TOP) "Top margin" else "Bottom margin",
-                            valueLabel = "${(style.marginFraction * 100).roundToInt()}%",
-                            value = style.marginFraction,
-                            range = 0f..SubtitleStyle.MAX_MARGIN_FRACTION,
-                            step = 0.01f,
-                            onValueChange = { onChange(liveStyle.value.copy(marginFraction = it), false) },
-                            onValueChangeFinished = onCommit,
-                        )
-                    }
-                }
-                GroupDivider()
-                SegmentedSettingRow(
-                    label = "Alignment",
-                    options = SubtitleAlign.entries.map { it.label },
-                    selected = style.align.ordinal,
-                    onSelect = { idx -> onChange(style.copy(align = SubtitleAlign.entries[idx]), true) },
+                WpText(
+                    "Reset to default",
+                    WpType.Body,
+                    if (isDefault) Wp.SecondaryLabel else Wp.Accent,
+                    Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(SectionGap))
-
-            InsetGroup(
-                header = "Override",
-                footer = "Applies your look even when a subtitle file sets its own font, color, or position.",
-            ) {
-                SwitchRow(
-                    title = "Video styling",
-                    checked = style.overrideEmbedded,
-                    onChange = { onChange(style.copy(overrideEmbedded = it), true) },
-                )
-            }
-
-            if (includeResetRow) {
-                Spacer(Modifier.height(SectionGap))
-                val isDefault = style.normalized() == SubtitleStyle()
-                InsetGroup {
-                    GroupRow(
-                        onClick = if (isDefault) null else {
-                            { onChange(SubtitleStyle(), true) }
-                        },
-                    ) {
-                        WpText(
-                            "Reset to default",
-                            WpType.Body,
-                            if (isDefault) Wp.SecondaryLabel else Wp.Accent,
-                            Modifier.weight(1f),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-            // Clear of the gesture bar so the last row never sits on the system bar.
-            Spacer(Modifier.navigationBarsPadding().height(26.dp))
         }
-        if (scrollState.canScrollBackward) {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Wp.Raised,
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
-        if (scrollState.canScrollForward) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.45f to Wp.Raised.copy(alpha = 0.88f),
-                            1f to Wp.Raised,
-                        ),
-                    ),
-            )
-        }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -444,29 +404,42 @@ private fun SubtitlePreview(
     maxPreviewHeight: Dp,
     onCycleScene: () -> Unit,
     modifier: Modifier = Modifier,
+    fullWidth: Boolean = false,
 ) {
     val sampleText = remember {
         SpannableString("Wait for me — it's almost time.\nWe'll never make it before dawn.").apply {
             setSpan(StyleSpan(Typeface.ITALIC), 0, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(0xFFFFD60A.toInt()), length - 5, length - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
     val sampleCues = remember(sampleText) {
         listOf(Cue.Builder().setText(sampleText).build())
     }
     val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val badgeAlign = if (style.placement == SubtitlePlacement.TOP) Alignment.BottomEnd else Alignment.TopEnd
+    val frame = if (fullWidth) {
+        Modifier.fillMaxWidth().height(maxPreviewHeight)
+    } else {
+        Modifier.heightIn(max = maxPreviewHeight).aspectRatio(16f / 9f)
+    }
 
     Box(
         modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier
-                .heightIn(max = maxPreviewHeight)
-                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = false)
+            frame
+                .pressScale(pressed)
                 .clip(WpGroupShape)
                 .border(0.5.dp, Color.White.copy(alpha = 0.12f), WpGroupShape)
-                .clickableNoRipple {
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "Change preview scene",
+                ) {
                     haptics.tap()
                     onCycleScene()
                 },
@@ -505,34 +478,11 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
     Canvas(modifier) {
         when (scene) {
             PreviewScene.MIXED -> {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color(0xFF6E8098),
-                        0.42f to Color(0xFF46536A),
-                        0.70f to Color(0xFF2B3444),
-                        1f to Color(0xFF161B25),
-                    ),
-                )
-                // Moon: a soft halo first, then a body that fades instead of a flat disc.
-                val moon = Offset(size.width * 0.27f, size.height * 0.30f)
-                val moonR = size.minDimension * 0.105f
+                drawRect(Color(0xFF52637B))
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x40E8EFF8), Color(0x00E8EFF8)),
-                        center = moon,
-                        radius = moonR * 2.4f,
-                    ),
-                    radius = moonR * 2.4f,
-                    center = moon,
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFF2F6FB), Color(0xFFCBD5E2)),
-                        center = Offset(moon.x - moonR * 0.3f, moon.y - moonR * 0.3f),
-                        radius = moonR * 1.5f,
-                    ),
-                    radius = moonR,
-                    center = moon,
+                    color = Color(0xFFE7EEF7),
+                    radius = size.minDimension * 0.105f,
+                    center = Offset(size.width * 0.27f, size.height * 0.30f),
                 )
                 // Far ridge, then the darker ridge in front of it.
                 val far = Path().apply {
@@ -571,13 +521,7 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                 drawPath(near, color = Color(0xFF1D2430))
             }
             PreviewScene.BRIGHT -> {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color(0xFFEDF1F6),
-                        0.55f to Color(0xFFCFD8E2),
-                        1f to Color(0xFF9EAAB8),
-                    ),
-                )
+                drawRect(Color(0xFFE1E7EF))
                 val haze = Path().apply {
                     moveTo(0f, size.height * 0.70f)
                     cubicTo(
@@ -604,13 +548,7 @@ private fun PreviewBackdrop(scene: PreviewScene, modifier: Modifier = Modifier) 
                 drawPath(front, color = Color(0xFF6F7C8B))
             }
             PreviewScene.DARK -> {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color(0xFF171A20),
-                        0.5f to Color(0xFF0E1014),
-                        1f to Color(0xFF050609),
-                    ),
-                )
+                drawRect(Color(0xFF101319))
                 val ridge = Path().apply {
                     moveTo(0f, size.height * 0.78f)
                     cubicTo(
@@ -651,6 +589,7 @@ private fun SliderSettingRow(
         CupertinoSlider(
             value = value,
             onValueChange = onValueChange,
+            modifier = Modifier.semantics { contentDescription = label },
             onValueChangeFinished = onValueChangeFinished,
             valueRange = range,
             step = step,
@@ -680,8 +619,7 @@ private fun SegmentedSettingRow(
 }
 
 /**
- * One row of colors: every swatch is the same size in the same slot, and selection is a ring that
- * sits outside the dot, so the chosen color never changes the row's geometry (yellow included).
+ * Color choices wrap when the panel is narrow so every swatch keeps a full-sized tap target.
  */
 @Composable
 private fun ColorSwatchRow(
@@ -701,42 +639,56 @@ private fun ColorSwatchRow(
                 Wp.SecondaryLabel,
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { option ->
-                val isSelected = option.argb == cleanSelected
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = WpMetrics.MinTouch)
-                        .semantics {
-                            contentDescription = option.label
-                            selected = isSelected
-                        }
-                        .clickableNoRipple {
-                            haptics.tap()
-                            onSelect(option.argb)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        if (isSelected) {
+        Spacer(Modifier.height(6.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val capacity = (maxWidth / WpMetrics.MinTouch).toInt().coerceAtLeast(1)
+            val rows = (options.size + capacity - 1) / capacity
+            val columns = (options.size + rows - 1) / rows
+            Column(Modifier.fillMaxWidth()) {
+                options.chunked(columns).forEach { colors ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        colors.forEach { option ->
+                            val isSelected = option.argb == cleanSelected
+                            val color = Color(option.argb)
+                            val interaction = remember { MutableInteractionSource() }
+                            val pressed by interaction.collectIsPressedAsState()
                             Box(
                                 Modifier
-                                    .size(36.dp)
-                                    .border(2.dp, Wp.Accent, CircleShape),
-                            )
+                                    .size(WpMetrics.MinTouch)
+                                    .semantics { contentDescription = "$label: ${option.label}" }
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        interactionSource = interaction,
+                                        indication = null,
+                                    ) {
+                                        haptics.tap()
+                                        onSelect(option.argb)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val ring = if (isSelected) Modifier.border(2.dp, Wp.Accent, CircleShape) else Modifier
+                                Box(
+                                    Modifier.size(36.dp).pressScale(pressed).then(ring),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.size(28.dp).background(color, CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                WpIcons.Check,
+                                                contentDescription = null,
+                                                tint = if (color.luminance() > 0.45f) Color.Black else Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(option.argb))
-                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
-                        )
                     }
                 }
             }

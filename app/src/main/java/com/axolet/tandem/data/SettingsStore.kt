@@ -49,23 +49,19 @@ class SettingsStore(context: Context) {
         }
         val relay = settings.relayUrl.trim().replaceFirst(Regex("^https://"), "wss://").replaceFirst(Regex("^http://"), "ws://")
         require(relay.matches(Regex("wss?://[^\\s/]+(?:/[^\\s]*)?"))) { "Use a full ws:// or wss:// room address." }
-        val subtitles = settings.subtitles.normalized()
-        val settled = settings.copy(name = name, stremioUrl = engine, relayUrl = relay, subtitles = subtitles)
+        val settled = settings.copy(name = name, stremioUrl = engine, relayUrl = relay)
         val custom = if (settled.enginePreset == EnginePreset.CUSTOM) engine else settled.customStremioUrl
         preferences.edit().putString("name", name).putString("engine", settled.engineMode.name)
             .putString("stremioUrl", engine).putBoolean("localRooms", settled.localRooms).putString("relayUrl", relay)
             .putString("customStremioUrl", custom)
             .putBoolean("engineCustom", settled.enginePreset == EnginePreset.CUSTOM)
             .putBoolean("namePrompted", settled.namePrompted)
-            .putString("subtitles", SubtitleStyleCodec.encode(subtitles))
             .putString("librarySource", settled.librarySource.name).apply()
         return settled.copy(customStremioUrl = custom)
     }
 
-    fun saveSubtitles(style: SubtitleStyle): SubtitleStyle {
-        val normalized = style.normalized()
-        preferences.edit().putString("subtitles", SubtitleStyleCodec.encode(normalized)).apply()
-        return normalized
+    fun saveSubtitles(style: SubtitleStyle) {
+        preferences.edit().putString("subtitles", SubtitleStyleCodec.encode(style)).apply()
     }
 
     /** The shelf switch writes one key, so flipping it never disturbs the engine settings. */

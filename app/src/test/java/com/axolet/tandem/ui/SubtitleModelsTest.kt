@@ -21,6 +21,9 @@ class SubtitleModelsTest {
             marginFraction = 0.14f,
             align = SubtitleAlign.RIGHT,
             overrideEmbedded = false,
+            background = SubtitleBackground.BAR,
+            backgroundColor = 0xFF0B1D36L,
+            backgroundOpacity = 0.90f,
         )
         SubtitlePreset.All.forEach { preset ->
             val applied = preset.applyTo(customBase)
@@ -34,6 +37,9 @@ class SubtitleModelsTest {
             assertEquals(0.14f, applied.marginFraction, 0.001f)
             assertEquals(SubtitleAlign.RIGHT, applied.align)
             assertFalse(applied.overrideEmbedded)
+            assertEquals(SubtitleBackground.BAR, applied.background)
+            assertEquals(0xFF0B1D36L, applied.backgroundColor)
+            assertEquals(0.90f, applied.backgroundOpacity, 0.001f)
         }
     }
 

@@ -87,12 +87,13 @@ internal fun cueToAnnotatedString(
                 when (span) {
                     is StyleSpan -> when (span.style) {
                         Typeface.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
-                        Typeface.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, end)
-                        Typeface.BOLD_ITALIC -> addStyle(
-                            SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic),
-                            start,
-                            end,
-                        )
+                        Typeface.BOLD -> if (!overrideEmbedded) {
+                            addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, end)
+                        }
+                        Typeface.BOLD_ITALIC -> {
+                            val weight = if (overrideEmbedded) null else FontWeight.Bold
+                            addStyle(SpanStyle(fontWeight = weight, fontStyle = FontStyle.Italic), start, end)
+                        }
                     }
                     is UnderlineSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, end)
                     is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
@@ -133,9 +134,9 @@ private fun alignmentFor(cue: Cue, style: SubtitleStyle): Pair<Alignment.Horizon
         }
     }
     return when (style.align) {
-        SubtitleAlign.LEFT -> Alignment.Start to TextAlign.Start
+        SubtitleAlign.LEFT -> Alignment.Start to TextAlign.Left
         SubtitleAlign.CENTER -> Alignment.CenterHorizontally to TextAlign.Center
-        SubtitleAlign.RIGHT -> Alignment.End to TextAlign.End
+        SubtitleAlign.RIGHT -> Alignment.End to TextAlign.Right
     }
 }
 
@@ -212,17 +213,11 @@ fun SubtitleOverlay(
                 } else {
                     0.dp
                 }
-                val columnHAlign = when (clean.align) {
-                    SubtitleAlign.LEFT -> Alignment.Start
-                    SubtitleAlign.CENTER -> Alignment.CenterHorizontally
-                    SubtitleAlign.RIGHT -> Alignment.End
-                }
                 Column(
                     modifier = Modifier
                         .align(boxAlign)
                         .fillMaxWidth()
                         .padding(top = topPad, bottom = bottomPad),
-                    horizontalAlignment = columnHAlign,
                     verticalArrangement = Arrangement.spacedBy(cueSpacing),
                 ) {
                     unpositioned.forEach { cue ->
@@ -239,6 +234,7 @@ fun SubtitleOverlay(
                             bgPadV = bgPadV,
                             bgCorner = bgCorner,
                             sideMargin = sideMargin,
+                            modifier = Modifier.align(alignmentFor(cue, clean).first),
                         )
                     }
                 }
@@ -302,6 +298,7 @@ private fun SubtitleCueBlock(
     bgPadV: Dp,
     bgCorner: Dp,
     sideMargin: Dp,
+    modifier: Modifier = Modifier,
 ) {
     val rawText = cue.text ?: return
     val (boxAlign, textAlign) = alignmentFor(cue, style)
@@ -328,7 +325,7 @@ private fun SubtitleCueBlock(
     when (style.background) {
         SubtitleBackground.BAR -> {
             Box(
-                Modifier
+                modifier
                     .fillMaxWidth()
                     .background(bgColor)
                     .padding(horizontal = sideMargin, vertical = bgPadV),
@@ -339,7 +336,7 @@ private fun SubtitleCueBlock(
         }
         SubtitleBackground.ROUNDED -> {
             Box(
-                Modifier.padding(horizontal = sideMargin),
+                modifier.padding(horizontal = sideMargin),
                 contentAlignment = contentAlignment,
             ) {
                 Box(
@@ -354,7 +351,7 @@ private fun SubtitleCueBlock(
         }
         SubtitleBackground.NONE -> {
             Box(
-                Modifier.padding(horizontal = sideMargin),
+                modifier.padding(horizontal = sideMargin),
                 contentAlignment = contentAlignment,
             ) {
                 renderText()

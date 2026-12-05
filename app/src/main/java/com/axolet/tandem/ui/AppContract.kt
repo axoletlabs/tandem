@@ -279,7 +279,7 @@ interface TandemModel {
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
     fun showSubtitleSettings(show: Boolean)
-    fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean = true)
+    fun updateSubtitleStyle(persist: Boolean, change: (SubtitleStyle) -> SubtitleStyle)
     fun selectEnginePreset(preset: EnginePreset)
     fun saveProfileName(name: String)
     fun openProfilePrompt()

@@ -93,11 +93,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -121,7 +123,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override val progress = mutableProgress.asStateFlow()
     private val mutableCues = MutableStateFlow<List<Cue>>(emptyList())
     override val cues = mutableCues.asStateFlow()
-    private var subtitleSaveJob: Job? = null
+    private val subtitleSaves = Channel<SubtitleStyle>(Channel.CONFLATED)
+    private val subtitleSaveJob = viewModelScope.launch(Dispatchers.IO) {
+        for (style in subtitleSaves) settingsStore.saveSubtitles(style)
+    }
     private val addonStore by lazy { AddonStore(app, OkHttpTransport(app.client)) }
     private val repository by lazy { AddonRepository(app, app.client) { addonStore.enabled() } }
     private val room by lazy { WatchRoom(app.client, viewModelScope) }
@@ -152,6 +157,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var storageScanJob: Job? = null
     private var currentMedia: EngineMedia? = null
     private var activeSubtitle: SubtitleOption? = null
+    private var selectAddonWhenReady = false
     private var currentSource: StreamOption? = null
     private var currentItem: MediaItem? = null
     private var lastRemote: PlaybackSnapshot? = null
@@ -1054,6 +1060,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     private companion object {
         const val PLAYBACK_TAG = "TandemPlayback"
+        const val ADDON_SUBTITLE_TRACK_ID = "tandem-addon-subtitle"
 
         /** Resume points are cheap; saving every few seconds keeps "Continue watching" honest. */
         const val PROGRESS_INTERVAL_MS = 8_000L
@@ -1167,6 +1174,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 listOf(
                     PlayerItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
                         .setMimeType(AddonProtocol.subtitleMimeType(subtitle.url))
+                        .setId(ADDON_SUBTITLE_TRACK_ID)
                         .setLanguage(subtitle.lang.take(12))
                         .setLabel(subtitle.lang)
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
@@ -1174,7 +1182,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 ),
             )
         }
+        selectAddonWhenReady = false
         player.setMediaItem(builder.build(), position)
+        if (subtitle != null) {
+            selectAddonWhenReady = true
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        }
         player.prepare()
         player.playWhenReady = playing
     }
@@ -2266,6 +2282,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun selectSubtitle(subtitle: SubtitleOption?) {
+        if (subtitle == null) {
+            selectTrack("text:off")
+            return
+        }
         val media = currentMedia ?: return
         val position = player.currentPosition.coerceAtLeast(0)
         val playing = player.playWhenReady
@@ -2279,7 +2299,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             subtitle = subtitle,
         )
         mutableState.update {
-            it.copy(selectedSubtitle = subtitle?.id, playback = it.playback.copy(buffering = true))
+            it.copy(playback = it.playback.copy(buffering = true))
         }
     }
 
@@ -2578,7 +2598,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             mutableState.update { current ->
                 current.copy(
-                    settings = saved,
+                    settings = saved.copy(subtitles = current.settings.subtitles),
                     engineAvailable = if (engineChanged) null else current.engineAvailable,
                     engineTestMessage = if (engineChanged) null else current.engineTestMessage,
                     engineChecking = !engineChanged && current.engineChecking,
@@ -2598,17 +2618,12 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         mutableState.update { it.copy(subtitleSheet = show) }
     }
 
-    override fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean) {
-        val normalized = style.normalized()
-        mutableState.update { current ->
-            current.copy(settings = current.settings.copy(subtitles = normalized))
+    override fun updateSubtitleStyle(persist: Boolean, change: (SubtitleStyle) -> SubtitleStyle) {
+        val updated = mutableState.updateAndGet { current ->
+            val style = change(current.settings.subtitles).normalized()
+            current.copy(settings = current.settings.copy(subtitles = style))
         }
-        if (persist) {
-            subtitleSaveJob?.cancel()
-            subtitleSaveJob = viewModelScope.launch(Dispatchers.IO) {
-                runCatching { settingsStore.saveSubtitles(normalized) }
-            }
-        }
+        if (persist) subtitleSaves.trySend(updated.settings.subtitles)
     }
 
     override fun probeEngine() = checkSelectedEngine(force = true)
@@ -2664,26 +2679,56 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     override fun selectTrack(id: String) {
         val parts = id.split(':')
         val builder = player.trackSelectionParameters.buildUpon()
-        if (id == "text:off") builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        else if (parts.size == 3) {
+        if (id == "text:off") {
+            activeSubtitle = null
+            selectAddonWhenReady = false
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else if (parts.size == 3) {
             val type = parts[0].toIntOrNull() ?: return
             val group = player.currentTracks.groups.getOrNull(parts[1].toIntOrNull() ?: return) ?: return
             val index = parts[2].toIntOrNull() ?: return
+            if (group.type != type || index !in 0 until group.length) return
+            if (type == C.TRACK_TYPE_TEXT) {
+                activeSubtitle = null
+                selectAddonWhenReady = false
+            }
             builder.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
         }
         player.trackSelectionParameters = builder.build()
     }
 
     private fun refreshTracks(tracks: Tracks) {
+        var addonSelected = false
         fun options(type: Int) = tracks.groups.flatMapIndexed { groupIndex, group ->
-            if (group.type != type) emptyList() else (0 until group.length).filter { group.isTrackSupported(it) }.map { trackIndex ->
+            if (group.type != type) emptyList() else (0 until group.length).filter { group.isTrackSupported(it) }.mapNotNull { trackIndex ->
                 val format = group.getTrackFormat(trackIndex)
+                // Media3 prefixes sidecar format IDs with the child index when merging sources.
+                if (type == C.TRACK_TYPE_TEXT && format.id?.substringAfterLast(':') == ADDON_SUBTITLE_TRACK_ID) {
+                    addonSelected = group.isTrackSelected(trackIndex)
+                    if (selectAddonWhenReady) {
+                        selectAddonWhenReady = false
+                        if (!addonSelected) {
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                                .build()
+                        }
+                    }
+                    return@mapNotNull null
+                }
                 val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
                 PlayerTrack("$type:$groupIndex:$trackIndex", format.label ?: language ?: if (type == C.TRACK_TYPE_AUDIO) "Audio ${trackIndex + 1}" else "Subtitles ${trackIndex + 1}", group.isTrackSelected(trackIndex))
             }
         }
         val text = options(C.TRACK_TYPE_TEXT)
-        mutableState.update { it.copy(audioTracks = options(C.TRACK_TYPE_AUDIO), subtitleTracks = listOf(PlayerTrack("text:off", "Off", text.none { track -> track.selected })) + text) }
+        val audio = options(C.TRACK_TYPE_AUDIO)
+        val off = PlayerTrack("text:off", "Off", !addonSelected && text.none { it.selected })
+        mutableState.update {
+            it.copy(
+                audioTracks = audio,
+                subtitleTracks = listOf(off) + text,
+                selectedSubtitle = activeSubtitle?.id?.takeIf { addonSelected },
+            )
+        }
     }
 
     private fun message(message: String) { mutableState.update { it.copy(message = message) } }
@@ -2842,6 +2887,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         room.close()
         streamProxy.close()
         engineStatusJob?.cancel()
+        subtitleSaves.close()
         subtitleSaveJob?.cancel()
         engine?.close()
         updater.close()

@@ -3,6 +3,7 @@
 
 package com.axolet.tandem.ui
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -106,6 +107,8 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
     val bufferedMs = progress.bufferedMs
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val inPip = LocalInPictureInPicture.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val sidePanelOpen = showTracks && landscape
     val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -167,7 +170,7 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
                     },
             )
             AnimatedVisibility(
-                visible = controlsVisible || playback.error != null,
+                visible = (controlsVisible || playback.error != null) && !sidePanelOpen,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(220)),
             ) {
@@ -183,7 +186,7 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
             }
         }
         if (showTracks && !inPip) {
-            TrackSheet(model, state, onDismiss = { onShowTracks(false) })
+            TrackSheet(model, state, sidePanel = landscape, onDismiss = { onShowTracks(false) })
         }
     }
 }
@@ -691,13 +694,14 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 
 /** Audio and subtitle picks in one raised sheet. */
 @Composable
-private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
+private fun TrackSheet(model: TandemModel, state: UiState, sidePanel: Boolean, onDismiss: () -> Unit) {
     val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
     var customizingSubtitles by remember { mutableStateOf(false) }
 
     WpSheet(
         onDismiss = onDismiss,
         modal = false,
+        sidePanel = sidePanel,
         onBackToParent = if (customizingSubtitles) ({ customizingSubtitles = false }) else null,
     ) { sheet ->
         if (customizingSubtitles) {
@@ -706,11 +710,13 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                 onChange = model::updateSubtitleStyle,
                 onDismiss = sheet::close,
                 onBack = { customizingSubtitles = false },
+                compactPreview = sidePanel,
             )
             return@WpSheet
         }
         SheetTitleRow("Audio & subtitles", onDismiss = sheet::close)
-        LazyColumn(Modifier.heightIn(max = maxListHeight)) {
+        val listSize = if (sidePanel) Modifier.weight(1f) else Modifier.heightIn(max = maxListHeight)
+        LazyColumn(listSize.fillMaxWidth()) {
             item {
                 GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -786,16 +792,6 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                         if (state.selectedSubtitle == option.id) {
                             Spacer(Modifier.width(8.dp))
                             Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-                if (state.selectedSubtitle != null) {
-                    item {
-                        GroupDivider()
-                        GroupRow(onClick = {
-                            sheet.closeThen { model.selectSubtitle(null) }
-                        }, pressedColor = Wp.PressedRaised) {
-                            WpText("Turn off", WpType.Body, Wp.Label, Modifier.weight(1f))
                         }
                     }
                 }

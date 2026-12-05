@@ -86,15 +86,11 @@ object SubtitleColors {
 }
 
 /**
- * Curated visual templates. Templates govern look (font, weight, color, opacity, edge,
- * background) without clobbering the user's preferred sizing or screen placement.
- *
- * Four templates, no more: each one is a complete look, and "Bar" is a box option rather than a
- * template of its own.
+ * Curated text templates. Size, background, and placement are independent preferences.
  *
  * They follow player convention rather than arbitrary taste: subtitle text is always fully
  * opaque, and presets differ by typeface, weight and edge treatment. Readability comes from
- * the outline, the shadow or the background box, never from dimming the words.
+ * the outline, the shadow or the user's background box.
  */
 @Immutable
 data class SubtitlePreset(
@@ -105,9 +101,6 @@ data class SubtitlePreset(
     val textColor: Long,
     val textOpacity: Float,
     val edge: SubtitleEdge,
-    val background: SubtitleBackground,
-    val backgroundColor: Long,
-    val backgroundOpacity: Float,
 ) {
     fun applyTo(current: SubtitleStyle): SubtitleStyle = current.copy(
         font = font,
@@ -115,25 +108,12 @@ data class SubtitlePreset(
         textColor = textColor,
         textOpacity = textOpacity,
         edge = edge,
-        background = background,
-        backgroundColor = backgroundColor,
-        backgroundOpacity = backgroundOpacity,
     ).normalized()
 
     fun matches(style: SubtitleStyle): Boolean {
         val clean = style.normalized()
-        if (clean.font != font || clean.weight != weight || clean.textColor != textColor ||
-            !approxEqual(clean.textOpacity, snap(textOpacity, 0.05f)) || clean.edge != edge ||
-            clean.background != background
-        ) {
-            return false
-        }
-        return if (background == SubtitleBackground.NONE) {
-            true
-        } else {
-            clean.backgroundColor == backgroundColor &&
-                approxEqual(clean.backgroundOpacity, snap(backgroundOpacity, 0.05f))
-        }
+        return clean.font == font && clean.weight == weight && clean.textColor == textColor &&
+            approxEqual(clean.textOpacity, snap(textOpacity, 0.05f)) && clean.edge == edge
     }
 
     companion object {
@@ -146,9 +126,6 @@ data class SubtitlePreset(
                 textColor = 0xFFFFFFFFL,
                 textOpacity = 1.0f,
                 edge = SubtitleEdge.SHADOW,
-                background = SubtitleBackground.NONE,
-                backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.65f,
             ),
             SubtitlePreset(
                 id = "cinema",
@@ -158,9 +135,6 @@ data class SubtitlePreset(
                 textColor = 0xFFF5EFE0L,
                 textOpacity = 1.0f,
                 edge = SubtitleEdge.SHADOW,
-                background = SubtitleBackground.NONE,
-                backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.65f,
             ),
             SubtitlePreset(
                 id = "high_contrast",
@@ -170,9 +144,6 @@ data class SubtitlePreset(
                 textColor = 0xFFFFFFFFL,
                 textOpacity = 1.0f,
                 edge = SubtitleEdge.OUTLINE,
-                background = SubtitleBackground.NONE,
-                backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.65f,
             ),
             SubtitlePreset(
                 id = "minimal",
@@ -182,9 +153,6 @@ data class SubtitlePreset(
                 textColor = 0xFFFFFFFFL,
                 textOpacity = 1.0f,
                 edge = SubtitleEdge.SHADOW,
-                background = SubtitleBackground.NONE,
-                backgroundColor = 0xFF000000L,
-                backgroundOpacity = 0.65f,
             ),
         )
     }
@@ -223,7 +191,7 @@ data class SubtitleStyle(
         if (clean == SubtitleStyle()) return "Default"
         val pct = "${(clean.scale * 100).roundToInt()}%"
         val preset = clean.matchingPreset()?.label
-        val head = preset ?: clean.font.label
+        val head = preset ?: "Custom"
         return "$head · $pct · ${clean.placement.label}"
     }
 
