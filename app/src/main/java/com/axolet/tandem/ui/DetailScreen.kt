@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
@@ -92,16 +93,20 @@ fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
         detail?.let { listOfNotNull(it.trailer) + it.alternateTrailers }.orEmpty()
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        Column(Modifier.fillMaxSize().safeHorizontalPadding()) {
-            if (detail == null && state.loadingDetail) {
-                DetailSkeleton(onBack = model::closeDetail)
-            } else if (detail != null) {
-                DetailContent(
-                    model = model,
-                    state = state,
-                    detail = detail,
-                    onOpenTrailer = if (trailers.isEmpty()) null else ({ trailerOpen = true }),
-                )
+        BoxWithConstraints(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
+            val contentWidth = minOf(maxWidth, 1140.dp)
+            Column(Modifier.width(contentWidth).fillMaxHeight()) {
+                if (detail == null && state.loadingDetail) {
+                    DetailSkeleton(onBack = model::closeDetail)
+                } else if (detail != null) {
+                    DetailContent(
+                        model = model,
+                        state = state,
+                        detail = detail,
+                        contentWidth = contentWidth,
+                        onOpenTrailer = if (trailers.isEmpty()) null else ({ trailerOpen = true }),
+                    )
+                }
             }
         }
         if (trailerOpen && detail != null && state.detail?.id == detail.id && trailers.isNotEmpty() && !state.playback.visible) {
@@ -140,6 +145,7 @@ private fun DetailContent(
     model: TandemModel,
     state: UiState,
     detail: MediaItem,
+    contentWidth: Dp,
     onOpenTrailer: (() -> Unit)?,
 ) {
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase == RoomPhase.LIVE
@@ -190,7 +196,7 @@ private fun DetailContent(
     }
     val layout = LocalTandemLayout.current
     val wide = layout.wide
-    val artworkWidth = if (wide) (layout.width * 0.39f).coerceIn(220.dp, 440.dp) else 0.dp
+    val artworkWidth = if (wide) (contentWidth * 0.37f).coerceIn(180.dp, 420.dp) else 0.dp
     // Keep the list and its item keys in place when the artwork moves out of the scroll.
     val listState = key(detail.id) { rememberLazyListState() }
     if (wide) {
@@ -625,34 +631,36 @@ private fun EpisodeMenu(
     onToggleWatched: () -> Unit,
 ) {
     WpSheet(onDismiss = onDismiss) { sheet ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
-            WpText("S${episode.season}E${episode.episode}", WpType.Micro, Wp.SecondaryLabel)
-            WpText(episode.title, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        InsetGroup {
-            GroupRow(onClick = { sheet.closeThen(onToggleWatched) }) {
-                Icon(
-                    if (watched) WpIcons.Xmark else WpIcons.Check,
-                    contentDescription = null,
-                    tint = Wp.Accent,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                WpText(
-                    if (watched) "Mark as unwatched" else "Mark as watched",
-                    WpType.Body,
-                    Wp.Accent,
-                    Modifier.weight(1f),
-                )
+        SheetScrollBody {
+            Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
+                WpText("S${episode.season}E${episode.episode}", WpType.Micro, Wp.SecondaryLabel)
+                WpText(episode.title, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        }
-        Spacer(Modifier.height(10.dp))
-        InsetGroup {
-            GroupRow(onClick = sheet::close) {
-                WpText("Cancel", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
+            InsetGroup {
+                GroupRow(onClick = { sheet.closeThen(onToggleWatched) }) {
+                    Icon(
+                        if (watched) WpIcons.Xmark else WpIcons.Check,
+                        contentDescription = null,
+                        tint = Wp.Accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    WpText(
+                        if (watched) "Mark as unwatched" else "Mark as watched",
+                        WpType.Body,
+                        Wp.Accent,
+                        Modifier.weight(1f),
+                    )
+                }
             }
+            Spacer(Modifier.height(10.dp))
+            InsetGroup {
+                GroupRow(onClick = sheet::close) {
+                    WpText("Cancel", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
+                }
+            }
+            Spacer(Modifier.navigationBarsPadding().height(14.dp))
         }
-        Spacer(Modifier.navigationBarsPadding().height(14.dp))
     }
 }
 
@@ -734,7 +742,9 @@ private fun DetailPlaybackActions(
     PrimaryButton(
         playLabel,
         onClick = onPlay,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 12.dp, bottom = 18.dp),
+        modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin)
+            .widthIn(max = if (LocalTandemLayout.current.wide) 420.dp else Dp.Infinity)
+            .fillMaxWidth().padding(top = 12.dp, bottom = 18.dp),
     )
 }
 

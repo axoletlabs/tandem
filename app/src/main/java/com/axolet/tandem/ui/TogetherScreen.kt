@@ -143,7 +143,7 @@ private fun ProfileOnboarding(model: TandemModel) {
     var name by remember { mutableStateOf("") }
     val canContinue = name.isNotBlank()
     WpSheet(onDismiss = model::dismissProfilePrompt) { sheet ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        SheetScrollBody(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
                 IconButtonPlain(
@@ -776,44 +776,42 @@ fun RoomSheet(model: TandemModel, state: UiState) {
     val dismiss = { model.showRoom(false) }
     val showQr = openPanel == RoomPanel.INVITE
     val confirming = openPanel == RoomPanel.END_ROOM
-    key(confirming) {
-        WpSheet(
-            onDismiss = if (confirming) closePanel else dismiss,
-            modal = !state.playback.visible,
-            onBackToParent = if (showQr) closePanel else null,
-        ) { sheet ->
-            if (confirming) {
-                RoomSheetBody {
-                    EndRoomConfirmation(
-                        onCancel = sheet::close,
-                        onEndRoom = { sheet.close(model::leaveRoom) },
-                    )
-                }
-                return@WpSheet
+    WpSheet(
+        onDismiss = dismiss,
+        modal = !state.playback.visible,
+        onBackToParent = if (showQr || confirming) closePanel else null,
+    ) { sheet ->
+        if (confirming) {
+            RoomSheetBody {
+                EndRoomConfirmation(
+                    onCancel = closePanel,
+                    onEndRoom = { sheet.close(model::leaveRoom) },
+                )
             }
-            val leaveRoom = { sheet.close(model::leaveRoom) }
-            SheetTitleRow(
-                title = if (showQr) "Scan to join" else "Watch together",
-                onDismiss = if (finished) leaveRoom else sheet::close,
-                onBack = if (showQr) closePanel else null,
-            )
-            if (showQr) {
-                RoomSheetBody { RoomInviteContent(room) }
-            } else {
-                RoomSheetBody(scroll = controlsScroll) {
-                    when {
-                        active -> RoomContent(
-                            model,
-                            state,
-                            onShowQr = { panel = RoomPanel.INVITE },
-                            onEndRoom = { sheet.close { panel = RoomPanel.END_ROOM } },
-                            onLeaveRoom = leaveRoom,
-                        )
-                        room.phase == RoomPhase.CONNECTING -> ConnectingContent(room, onCancel = leaveRoom)
-                        finished -> RoomOutcome(model, room)
-                        else -> Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
-                            PrimaryButton("Host a room", onClick = model::hostRoom, modifier = Modifier.fillMaxWidth())
-                        }
+            return@WpSheet
+        }
+        val leaveRoom = { sheet.close(model::leaveRoom) }
+        SheetTitleRow(
+            title = if (showQr) "Scan to join" else "Watch together",
+            onDismiss = if (finished) leaveRoom else sheet::close,
+            onBack = if (showQr) closePanel else null,
+        )
+        if (showQr) {
+            RoomSheetBody { RoomInviteContent(room) }
+        } else {
+            RoomSheetBody(scroll = controlsScroll) {
+                when {
+                    active -> RoomContent(
+                        model,
+                        state,
+                        onShowQr = { panel = RoomPanel.INVITE },
+                        onEndRoom = { panel = RoomPanel.END_ROOM },
+                        onLeaveRoom = leaveRoom,
+                    )
+                    room.phase == RoomPhase.CONNECTING -> ConnectingContent(room, onCancel = leaveRoom)
+                    finished -> RoomOutcome(model, room)
+                    else -> Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
+                        PrimaryButton("Host a room", onClick = model::hostRoom, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }

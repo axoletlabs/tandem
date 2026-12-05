@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,13 +47,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -103,6 +105,7 @@ private fun TandemContent(model: TandemModel) {
     ) { androidx.compose.foundation.lazy.LazyListState() }
     val discoverMenuLayer = rememberGraphicsLayer()
     val discoverMenu = remember(discoverMenuLayer) { DiscoverPosterMenuState(discoverMenuLayer) }
+    LaunchedEffect(layout) { discoverMenu.active = null }
     LaunchedEffect(state.tab, state.detail, state.playback.visible, inPip) {
         if (state.tab != AppTab.DISCOVER || state.detail != null || state.playback.visible || inPip) {
             discoverMenu.active = null
@@ -110,7 +113,7 @@ private fun TandemContent(model: TandemModel) {
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         Box(Modifier.fillMaxSize().safeHorizontalPadding()) {
-            Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth)) {
+            Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
                 when (state.tab) {
                     AppTab.DISCOVER -> DiscoverScreen(
                         model,
@@ -134,13 +137,13 @@ private fun TandemContent(model: TandemModel) {
                 }
             }
             if (!inPip) {
-                val alignment = if (layout.wide) Alignment.CenterStart else Alignment.BottomCenter
+                val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
                 TabBar(model, state.tab, Modifier.align(alignment))
             }
         }
 
         val playerFullscreen = state.playback.visible
-        var showTracks by remember(playerFullscreen) { mutableStateOf(false) }
+        var showTracks by rememberSaveable(playerFullscreen) { mutableStateOf(false) }
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
@@ -154,6 +157,7 @@ private fun TandemContent(model: TandemModel) {
 
         key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
+            modifier = if (layout.expanded) Modifier.safeHorizontalPadding().padding(start = layout.railWidth).clipToBounds() else Modifier,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it },
             exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it },
         ) {
@@ -216,9 +220,16 @@ private fun TandemContent(model: TandemModel) {
 private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
     val layout = LocalTandemLayout.current
     val short = layout.short
+    var lastSearchTap by remember { mutableLongStateOf(0L) }
     val select: (AppTab) -> Unit = { tab ->
-        if (tab == AppTab.SEARCH && selected == tab) model.focusSearch()
-        else model.selectTab(tab)
+        if (tab == AppTab.SEARCH) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (selected == tab || now - lastSearchTap < 400L) model.focusSearch()
+            else model.selectTab(tab)
+            lastSearchTap = now
+        } else {
+            model.selectTab(tab)
+        }
     }
     val destinations = listOf(
         Triple(AppTab.DISCOVER, "Discover", WpIcons.Discover),
@@ -227,22 +238,22 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
         Triple(AppTab.SETTINGS, "Settings", WpIcons.Settings),
     )
     if (layout.wide) {
-        Row(
-            modifier.width(layout.railWidth).fillMaxHeight().background(Wp.Canvas),
+        Column(
+            modifier
+                .width(layout.railWidth)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 6.dp, top = if (short) 6.dp else 14.dp, bottom = 8.dp)
+                .verticalScroll(rememberScrollState())
+                .clip(WpGroupShape)
+                .background(Wp.Group)
+                .padding(4.dp),
         ) {
-            Column(
-                Modifier.weight(1f).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
-                    .verticalScroll(rememberScrollState()).padding(vertical = if (short) 4.dp else 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp),
-            ) {
-                destinations.forEach { (tab, label, icon) ->
-                    TabItem(label, icon, selected == tab, Modifier.width(64.dp).height(54.dp), rail = true) {
-                        select(tab)
-                    }
+            destinations.forEach { (tab, label, icon) ->
+                TabItem(label, icon, selected == tab, Modifier.fillMaxWidth().height(48.dp), rail = true) {
+                    select(tab)
                 }
             }
-            Box(Modifier.fillMaxHeight().width(0.5.dp).background(Wp.Separator))
         }
     } else {
         Column(modifier.fillMaxWidth().background(Wp.Canvas).navigationBarsPadding()) {
@@ -271,21 +282,34 @@ private fun TabItem(
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
     val color = if (isSelected) Wp.Accent else Wp.SecondaryLabel
-    Column(
-        modifier
-            .pressScale(pressed)
-            .clip(WpButtonShape)
-            .background(if (rail && isSelected) Wp.Group else Color.Transparent)
-            .selectable(selected = isSelected, role = Role.Tab, interactionSource = interaction, indication = null) {
-                haptics.tap()
-                onClick()
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(if (rail) 22.dp else 25.dp))
-        Spacer(Modifier.height(3.dp))
-        WpText(label, WpType.Caption, color, maxLines = 1, overflow = TextOverflow.Clip)
+    val target = modifier
+        .pressScale(pressed)
+        .clip(WpButtonShape)
+        .selectable(selected = isSelected, role = Role.Tab, interactionSource = interaction, indication = null) {
+            haptics.tap()
+            onClick()
+        }
+    if (rail) {
+        Row(
+            target
+                .background(if (isSelected || pressed) Wp.Raised else Color.Transparent)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(19.dp))
+            WpText(label, WpType.Caption, if (isSelected) color else Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        Column(
+            target,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
+            Spacer(Modifier.height(3.dp))
+            WpText(label, WpType.Caption, color, maxLines = 1, overflow = TextOverflow.Clip)
+        }
     }
 }
 
@@ -484,7 +508,9 @@ private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modi
         visible = message != null,
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = 10.dp),
+            .safeHorizontalPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 440.dp),
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it },
         exit = fadeOut(tween(200)),
     ) {
@@ -523,7 +549,9 @@ private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier 
         modifier = modifier
             .zIndex(2f)
             .statusBarsPadding()
-            .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+            .safeHorizontalPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 500.dp),
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it },
         exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it },
     ) {

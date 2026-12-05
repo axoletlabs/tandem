@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -310,17 +311,19 @@ private fun Controls(
             }
             val subtitlesOn = state.selectedSubtitle != null ||
                 state.subtitleTracks.any { it.selected && it.id != "text:off" }
-            Timeline(
-                model = model,
-                positionMs = positionMs,
-                bufferedMs = bufferedMs,
-                durationMs = durationMs,
-                fit = fit,
-                subtitlesOn = subtitlesOn,
-                onCycleFit = onCycleFit,
-                onOpenTracks = onOpenTracks,
-                modifier = Modifier.onSizeChanged { onTimelineHeight(it.height) },
-            )
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Timeline(
+                    model = model,
+                    positionMs = positionMs,
+                    bufferedMs = bufferedMs,
+                    durationMs = durationMs,
+                    fit = fit,
+                    subtitlesOn = subtitlesOn,
+                    onCycleFit = onCycleFit,
+                    onOpenTracks = onOpenTracks,
+                    modifier = Modifier.widthIn(max = 760.dp).onSizeChanged { onTimelineHeight(it.height) },
+                )
+            }
         }
     }
 }
@@ -347,7 +350,7 @@ private fun TopBar(
                 ),
             )
             .statusBarsPadding()
-            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
+            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = if (LocalTandemLayout.current.short) 6.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircleIconButton(
@@ -453,13 +456,14 @@ private fun ErrorPanel(
                 .padding(horizontal = WpMetrics.ScreenMargin)
                 .clip(WpGroupShape)
                 .background(Wp.Raised)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             WpText(message, WpType.Sub, Wp.Label, textAlign = TextAlign.Center)
             Spacer(Modifier.height(14.dp))
             if (showSourceAction) {
-                PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.width(200.dp))
+                PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.widthIn(max = 200.dp).fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
             }
             WpText(
@@ -703,8 +707,7 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 /** Audio and subtitle picks in one raised sheet. */
 @Composable
 private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
-    var customizingSubtitles by remember { mutableStateOf(false) }
+    var customizingSubtitles by rememberSaveable { mutableStateOf(false) }
 
     WpSheet(
         onDismiss = onDismiss,
@@ -721,7 +724,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
             return@WpSheet
         }
         SheetTitleRow("Audio & subtitles", onDismiss = sheet::close)
-        LazyColumn(Modifier.heightIn(max = maxListHeight)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             item {
                 GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {

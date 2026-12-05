@@ -14,19 +14,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,70 +68,60 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var signInSubmitted by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val passwordFocus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-
-    key(confirmSignOut) {
-        val cancelSignOut = { confirmSignOut = false }
-        WpSheet(onDismiss = if (confirmSignOut) cancelSignOut else onDismiss) { sheet ->
-            LaunchedEffect(signInSubmitted, account) {
-                if (signInSubmitted && account != null) sheet.close()
-            }
-            // Approval reaches the view model, so a completed QR sign-in leaves the sheet the
-            // same way a typed one does instead of showing a stale waiting line.
-            LaunchedEffect(state.linkSignIn) {
-                if (state.linkSignIn is LinkSignIn.SigningIn) signInSubmitted = true
-            }
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding(),
-            ) {
-                if (confirmSignOut) {
-                    SheetTitleRow("Sign out", onDismiss = sheet::close)
-                    SignOutBody(
-                        onCancel = sheet::close,
-                        onSignOut = {
-                            sheet.close {
-                                onDismiss()
-                                model.signOut()
-                            }
+    val cancelSignOut = { confirmSignOut = false }
+    WpSheet(onDismiss = onDismiss, onBackToParent = cancelSignOut.takeIf { confirmSignOut }) { sheet ->
+        val focusManager = LocalFocusManager.current
+        LaunchedEffect(signInSubmitted, account) {
+            if (signInSubmitted && account != null) sheet.close()
+        }
+        // Approval reaches the view model, so a completed QR sign-in leaves the sheet the
+        // same way a typed one does instead of showing a stale waiting line.
+        LaunchedEffect(state.linkSignIn) {
+            if (state.linkSignIn is LinkSignIn.SigningIn) signInSubmitted = true
+        }
+        SheetScrollBody {
+            if (confirmSignOut) {
+                SheetTitleRow("Sign out", onDismiss = sheet::close, onBack = cancelSignOut)
+                SignOutBody(
+                    onCancel = cancelSignOut,
+                    onSignOut = { sheet.closeThen(model::signOut) },
+                )
+                Spacer(Modifier.height(12.dp))
+            } else {
+                SheetTitleRow("Stremio account", onDismiss = sheet::close)
+                if (account == null || signInSubmitted) {
+                    SignInBody(
+                        model = model,
+                        state = state,
+                        mode = mode,
+                        onMode = { mode = it },
+                        email = email,
+                        onEmail = { email = it },
+                        password = password,
+                        onPassword = { password = it },
+                        token = token,
+                        onToken = { token = it },
+                        reveal = reveal,
+                        onReveal = { reveal = !reveal },
+                        passwordFocus = passwordFocus,
+                        onNextField = { passwordFocus.requestFocus() },
+                        onSubmit = {
+                            focusManager.clearFocus()
+                            signInSubmitted = true
                         },
                     )
-                    Spacer(Modifier.height(12.dp))
                 } else {
-                    SheetTitleRow("Stremio account", onDismiss = sheet::close)
-                    if (account == null || signInSubmitted) {
-                        SignInBody(
-                            model = model,
-                            state = state,
-                            mode = mode,
-                            onMode = { mode = it },
-                            email = email,
-                            onEmail = { email = it },
-                            password = password,
-                            onPassword = { password = it },
-                            token = token,
-                            onToken = { token = it },
-                            reveal = reveal,
-                            onReveal = { reveal = !reveal },
-                            passwordFocus = passwordFocus,
-                            onNextField = { passwordFocus.requestFocus() },
-                            onSubmit = {
-                                focusManager.clearFocus()
-                                signInSubmitted = true
-                            },
-                        )
-                    } else {
-                        SignedInBody(
-                            model = model,
-                            state = state,
-                            account = account,
-                            onSignOut = { sheet.close { confirmSignOut = true } },
-                            onOpenLibrary = { sheet.closeThen(model::openLibrary) },
-                            onOpenAddons = { sheet.closeThen { model.showAddons(true) } },
-                        )
-                    }
+                    SignedInBody(
+                        model = model,
+                        state = state,
+                        account = account,
+                        onSignOut = { confirmSignOut = true },
+                        onOpenLibrary = { sheet.closeThen(model::openLibrary) },
+                        onOpenAddons = { sheet.closeThen { model.showAddons(true) } },
+                    )
                 }
-                Spacer(Modifier.height(12.dp))
             }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -339,6 +325,7 @@ private fun LinkSignInPanel(model: TandemModel, state: UiState) {
     val linkSignIn = state.linkSignIn
     val link = (linkSignIn as? LinkSignIn.Waiting)?.link.orEmpty()
     val failure = linkSignIn as? LinkSignIn.Failed
+    val qrSize = if (LocalTandemLayout.current.short) 120.dp else 176.dp
     WpText(
         "Scan this with your phone's camera, or open the link in a browser where you're signed " +
             "in to Stremio. Tandem signs in as soon as Stremio confirms.",
@@ -351,11 +338,11 @@ private fun LinkSignInPanel(model: TandemModel, state: UiState) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (link.isNotBlank()) {
-            QrCodeImage(text = link, size = 176.dp, contentDescription = "Stremio sign-in QR code")
+            QrCodeImage(text = link, size = qrSize, contentDescription = "Stremio sign-in QR code")
             Spacer(Modifier.height(12.dp))
             WpText(link, WpType.Micro, Wp.SecondaryLabel, textAlign = TextAlign.Center)
         } else {
-            Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(qrSize + 20.dp), contentAlignment = Alignment.Center) {
                 Spinner(size = 24.dp)
             }
         }

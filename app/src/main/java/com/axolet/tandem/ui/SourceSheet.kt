@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -51,7 +50,6 @@ import com.axolet.tandem.data.SourceEntry
 @Composable
 fun SourceSheet(model: TandemModel, state: UiState) {
     if (!state.sourceSheet) return
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.52f
     val entries = state.sourceEntries
     var filter by remember(entries) { mutableStateOf(SourceFilter()) }
     val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
@@ -73,19 +71,21 @@ fun SourceSheet(model: TandemModel, state: UiState) {
             }
             state.sourceError != null || entries.isEmpty() -> {
                 val error = state.sourceError
-                SourcesUnavailable(
-                    heading = if (error == null) "No sources found" else "Couldn’t load sources",
-                    message = error ?: noSourcesMessage(state.selectedEpisode != null),
-                    action = "Try again",
-                    onAction = model::showSources,
-                    onDismiss = sheet::close,
-                )
+                SheetScrollBody {
+                    SourcesUnavailable(
+                        heading = if (error == null) "No sources found" else "Couldn’t load sources",
+                        message = error ?: noSourcesMessage(state.selectedEpisode != null),
+                        action = "Try again",
+                        onAction = model::showSources,
+                        onDismiss = sheet::close,
+                    )
+                }
             }
             else -> {
                 SheetTitleRow("Sources", onDismiss = sheet::close)
                 FilterRow(entries, filter, onChange = { filter = it })
                 LazyColumn(
-                    Modifier.heightIn(max = maxListHeight),
+                    Modifier.fillMaxWidth().weight(1f, fill = false),
                     contentPadding = PaddingValues(bottom = 4.dp),
                 ) {
                     if (visible.isEmpty()) {

@@ -24,6 +24,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -95,12 +97,9 @@ internal fun TrailerFlyout(videoIds: List<String>, title: String, onDismiss: () 
         }
         // Square media block: a WebView is a real view and does not follow Compose's rounded clip.
         // 16:9 unless the sheet is too short to hold it whole, then it shortens rather than clip.
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            TrailerPlayer(
-                videoIds,
-                title,
-                Modifier.fillMaxWidth().height(minOf(maxWidth * 9f / 16f, maxHeight * 0.62f)),
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val videoWidth = minOf(maxWidth, maxHeight * 0.86f * (16f / 9f))
+            TrailerPlayer(videoIds, title, Modifier.width(videoWidth).aspectRatio(16f / 9f))
         }
         Spacer(Modifier.height(12.dp))
     }

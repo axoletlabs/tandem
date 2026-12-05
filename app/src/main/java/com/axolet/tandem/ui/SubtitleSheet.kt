@@ -10,8 +10,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,10 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -85,18 +81,12 @@ fun SubtitleAppearanceSheet(
     // A bottom-sheet dialog reports a configuration taller than the display, so the physical
     // display is the only honest yardstick here. 0.85 of it, plus the handle, lands the sheet at
     // about 89.5% of the screen: a little more of the list in view, still clearly a sheet.
-    val metrics = LocalContext.current.resources.displayMetrics
-    val displayDp = (metrics.heightPixels / metrics.density).dp
-    val cap = (displayDp * 0.85f).coerceAtMost(872.dp)
     WpSheet(onDismiss = onDismiss) { sheet ->
-        // The gesture bar keeps its own strip: content and the scroll fade stop above it.
-        Column(Modifier.fillMaxWidth().height(cap).navigationBarsPadding()) {
-            SubtitleCustomizerBody(
-                style = style,
-                onChange = onChange,
-                onDismiss = sheet::close,
-            )
-        }
+        SubtitleCustomizerBody(
+            style = style,
+            onChange = onChange,
+            onDismiss = sheet::close,
+        )
     }
 }
 
@@ -151,58 +141,54 @@ private fun SubtitleCustomizerContent(
     var scene by rememberSaveable { mutableStateOf(PreviewScene.MIXED) }
     val scrollState = rememberScrollState()
 
-    val density = LocalDensity.current
-    val containerSize = LocalWindowInfo.current.containerSize
-    val config = LocalConfiguration.current
-    val widthDp = if (containerSize.width > 0) with(density) { containerSize.width.toDp() } else config.screenWidthDp.dp
-    val heightDp = if (containerSize.height > 0) with(density) { containerSize.height.toDp() } else config.screenHeightDp.dp
-    val isLandscape = widthDp > heightDp && heightDp < 540.dp
-    val maxPreviewHeight = (heightDp * 0.22f).coerceIn(118.dp, 196.dp)
-    val landscapePreviewHeight = (heightDp * 0.44f).coerceIn(112.dp, 210.dp)
-
-    if (isLandscape) {
-        Row(modifier.fillMaxWidth()) {
-            Column(
-                Modifier
-                    .weight(0.44f)
-                    .padding(start = WpMetrics.ScreenMargin, top = 2.dp, bottom = 12.dp),
-            ) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val sideBySide = maxWidth >= 500.dp && maxHeight < 460.dp
+        val maxPreviewHeight = (maxHeight * 0.26f).coerceIn(56.dp, 196.dp)
+        val landscapePreviewHeight = minOf(maxHeight * 0.72f, 210.dp)
+        if (sideBySide) {
+            Row(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .weight(0.44f)
+                        .padding(start = WpMetrics.ScreenMargin, top = 2.dp, bottom = 12.dp),
+                ) {
+                    SubtitlePreview(
+                        style = style,
+                        scene = scene,
+                        maxPreviewHeight = landscapePreviewHeight,
+                        onCycleScene = { scene = scene.next() },
+                    )
+                }
+                ControlsColumn(
+                    style = style,
+                    liveStyle = liveStyle,
+                    scrollState = scrollState,
+                    onChange = handleChange,
+                    onCommit = commitLive,
+                    includeResetRow = includeResetRow,
+                    modifier = Modifier.weight(0.56f),
+                )
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
                 SubtitlePreview(
                     style = style,
                     scene = scene,
-                    maxPreviewHeight = landscapePreviewHeight,
+                    maxPreviewHeight = maxPreviewHeight,
                     onCycleScene = { scene = scene.next() },
+                    modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                )
+                Spacer(Modifier.height(12.dp))
+                ControlsColumn(
+                    style = style,
+                    liveStyle = liveStyle,
+                    scrollState = scrollState,
+                    onChange = handleChange,
+                    onCommit = commitLive,
+                    includeResetRow = includeResetRow,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            ControlsColumn(
-                style = style,
-                liveStyle = liveStyle,
-                scrollState = scrollState,
-                onChange = handleChange,
-                onCommit = commitLive,
-                includeResetRow = includeResetRow,
-                modifier = Modifier.weight(0.56f),
-            )
-        }
-    } else {
-        Column(modifier.fillMaxWidth()) {
-            SubtitlePreview(
-                style = style,
-                scene = scene,
-                maxPreviewHeight = maxPreviewHeight,
-                onCycleScene = { scene = scene.next() },
-                modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-            )
-            Spacer(Modifier.height(12.dp))
-            ControlsColumn(
-                style = style,
-                liveStyle = liveStyle,
-                scrollState = scrollState,
-                onChange = handleChange,
-                onCommit = commitLive,
-                includeResetRow = includeResetRow,
-                modifier = Modifier.weight(1f),
-            )
         }
     }
 }

@@ -6,15 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,12 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -61,7 +58,6 @@ import com.axolet.tandem.data.isCoreAddon
 fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var actionsFor by remember { mutableStateOf<String?>(null) }
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.56f
 
     // One sheet with three bodies. Two stacked modal sheets fight over the window and can
     // dismiss the wrong one, so the per-addon detail and the community list replace the list
@@ -88,12 +84,12 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                 onDismiss = sheet::close,
                 onBack = { model.showAddonHub(false) },
             )
-            HubBody(model, state, maxListHeight)
+            HubBody(model, state)
         } else {
             SheetTitleRow("Addons", onDismiss = sheet::close)
             // One list for the whole body: the install field, the installed rows and the way to
             // the community list all scroll together, so nothing is pushed off a short sheet.
-            LazyColumn(Modifier.fillMaxWidth().imePadding()) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 item(key = "install") {
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                         InsetGroup {
@@ -346,13 +342,11 @@ private fun AddonDetailBody(
 ) {
     var confirmRemove by remember(addon.transportUrl) { mutableStateOf(false) }
     val core = isCoreAddon(addon.transportUrl)
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
 
     SheetTitleRow(addon.name, onDismiss = sheet::close, onBack = onBack)
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = maxListHeight)
             .verticalScroll(rememberScrollState()),
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)) {
@@ -560,7 +554,7 @@ private fun AddonBadge(name: String, logo: String?, size: Dp) {
 }
 
 @Composable
-private fun HubBody(model: TandemModel, state: UiState, maxListHeight: Dp) {
+private fun ColumnScope.HubBody(model: TandemModel, state: UiState) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) }
 
@@ -603,74 +597,75 @@ private fun HubBody(model: TandemModel, state: UiState, maxListHeight: Dp) {
                     entry.description.contains(needle, true)
                 typeMatch && textMatch
             }
-            Column(Modifier.fillMaxWidth().imePadding()) {
-                SearchField(
-                    value = query,
-                    onValueChange = { query = it.take(60) },
-                    modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-                    placeholder = "Search addons",
-                )
-                Spacer(Modifier.height(10.dp))
-                Segmented(
-                    options = listOf("All", "Movies", "Series"),
-                    selected = filter,
-                    onSelect = { filter = it },
-                    modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = WpMetrics.GroupTextInset)
-                        .padding(top = 10.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WpText(
-                        if (shown.size == state.addonHub.size) {
-                            "${shown.size} addons"
-                        } else {
-                            "${shown.size} of ${state.addonHub.size}"
-                        },
-                        WpType.Sub,
-                        Wp.SecondaryLabel,
-                        Modifier.weight(1f),
-                    )
-                    Box(
-                        Modifier
-                            .heightIn(min = 30.dp)
-                            .clickableNoRipple(model::refreshAddonHub),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (state.addonHubLoading) {
-                            Spinner(size = 16.dp)
-                        } else {
-                            WpText("Refresh", WpType.SubMedium, Wp.Accent)
+            SearchField(
+                value = query,
+                onValueChange = { query = it.take(60) },
+                modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                placeholder = "Search addons",
+            )
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                item(key = "filters") {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        Segmented(
+                            options = listOf("All", "Movies", "Series"),
+                            selected = filter,
+                            onSelect = { filter = it },
+                            modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = WpMetrics.GroupTextInset)
+                                .padding(top = 10.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WpText(
+                                if (shown.size == state.addonHub.size) {
+                                    "${shown.size} addons"
+                                } else {
+                                    "${shown.size} of ${state.addonHub.size}"
+                                },
+                                WpType.Sub,
+                                Wp.SecondaryLabel,
+                                Modifier.weight(1f),
+                            )
+                            Box(
+                                Modifier
+                                    .heightIn(min = 30.dp)
+                                    .clickableNoRipple(model::refreshAddonHub),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.addonHubLoading) {
+                                    Spinner(size = 16.dp)
+                                } else {
+                                    WpText("Refresh", WpType.SubMedium, Wp.Accent)
+                                }
+                            }
                         }
                     }
                 }
                 if (shown.isEmpty()) {
-                    StateMessage(
-                        message = "No addons match that search.",
-                        actionLabel = "Clear",
-                        onAction = {
-                            query = ""
-                            filter = 0
-                        },
-                    )
+                    item(key = "empty") {
+                        StateMessage(
+                            message = "No addons match that search.",
+                            actionLabel = "Clear",
+                            onAction = {
+                                query = ""
+                                filter = 0
+                            },
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        Modifier.heightIn(max = maxListHeight),
-                        contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin, vertical = 4.dp),
-                    ) {
-                        items(shown, key = { it.transportUrl }) { entry ->
-                            Column {
-                                HubRow(
-                                    entry = entry,
-                                    installed = state.addons.any { it.transportUrl == entry.transportUrl },
-                                    busy = state.addonBusy,
-                                    onInstall = { model.addAddon(entry.transportUrl) },
-                                )
-                                Spacer(Modifier.height(8.dp))
-                            }
+                    items(shown, key = { it.transportUrl }) { entry ->
+                        Column(Modifier.padding(horizontal = WpMetrics.ScreenMargin)) {
+                            HubRow(
+                                entry = entry,
+                                installed = state.addons.any { it.transportUrl == entry.transportUrl },
+                                busy = state.addonBusy,
+                                onInstall = { model.addAddon(entry.transportUrl) },
+                            )
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
                 }

@@ -6,8 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,10 +28,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.CatalogRail
 import com.axolet.tandem.data.ContinueItem
@@ -82,8 +85,8 @@ internal fun DiscoverScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = WpMetrics.ScreenMargin, vertical = 6.dp)
-                .padding(top = if (layout.wide && layout.short) 0.dp else 8.dp),
+                .padding(horizontal = WpMetrics.ScreenMargin)
+                .padding(top = if (layout.wide && layout.short) 8.dp else 14.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WpText("Discover", if (layout.wide && layout.short) WpType.RailTitle else WpType.LargeTitle, Wp.Label)
@@ -171,27 +174,35 @@ private fun ContinueRail(
     titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+    val layout = LocalTandemLayout.current
+    val gap = 12.dp
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = if (layout.wide) 8.dp else 4.dp)) {
         SectionTitle("Continue watching", Modifier.padding(bottom = 10.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(entries, key = { it.item.id }) { entry ->
-                DiscoverPoster(
-                    item = entry.item,
-                    resume = entry,
-                    menu = menu,
-                    onOpen = { model.openContinue(entry) },
-                    openLabel = if (entry.item.id in detailsOnTap) "View details" else "Resume",
-                ) {
-                    buildList {
-                        add(DiscoverMenuAction("Resume", WpIcons.Play) { model.resumeContinue(entry) })
-                        add(DiscoverMenuAction("View details", WpIcons.Info) { model.openContinueDetails(entry) })
-                        addAll(titleActions(entry.item))
-                        add(DiscoverMenuAction("Remove", WpIcons.Xmark, destructive = true) {
-                            model.removeFromContinueWatching(entry.key)
-                        })
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val available = (maxWidth - WpMetrics.ScreenMargin * 2f).coerceAtLeast(0.dp)
+            val columns = minOf((available / 236.dp).toInt().coerceIn(2, 4), entries.size.coerceAtLeast(2))
+            val tileWidth = if (layout.wide) ((available - gap * (columns - 1)) / columns).coerceIn(184.dp, 338.dp) else null
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                items(entries, key = { it.item.id }) { entry ->
+                    DiscoverPoster(
+                        item = entry.item,
+                        resume = entry,
+                        tileWidth = tileWidth,
+                        menu = menu,
+                        onOpen = { model.openContinue(entry) },
+                        openLabel = if (entry.item.id in detailsOnTap) "View details" else "Resume",
+                    ) {
+                        buildList {
+                            add(DiscoverMenuAction("Resume", WpIcons.Play) { model.resumeContinue(entry) })
+                            add(DiscoverMenuAction("View details", WpIcons.Info) { model.openContinueDetails(entry) })
+                            addAll(titleActions(entry.item))
+                            add(DiscoverMenuAction("Remove", WpIcons.Xmark, destructive = true) {
+                                model.removeFromContinueWatching(entry.key)
+                            })
+                        }
                     }
                 }
             }
@@ -206,6 +217,7 @@ private fun DiscoverPoster(
     onOpen: () -> Unit,
     menu: DiscoverPosterMenuState,
     resume: ContinueItem? = null,
+    tileWidth: Dp? = null,
     openLabel: String = "View details",
     menuActions: () -> List<DiscoverMenuAction>,
 ) {
@@ -214,12 +226,15 @@ private fun DiscoverPoster(
         onDispose { if (menu.active?.anchor === anchor) menu.active = null }
     }
     val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Column(
         Modifier
-            .width(LocalTandemLayout.current.catalogPosterWidth)
+            .width(tileWidth ?: LocalTandemLayout.current.catalogPosterWidth)
+            .pressScale(pressed, minScale = 0.97f)
             .onGloballyPositioned { anchor.coordinates = it }
             .combinedClickable(
-                interactionSource = null,
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClickLabel = openLabel,
@@ -229,6 +244,7 @@ private fun DiscoverPoster(
                     if (menu.active == null && coordinates != null && coordinates.isAttached) {
                         val bounds = coordinates.boundsInRoot()
                         if (!bounds.isEmpty) {
+                            haptics.confirm()
                             menu.active = DiscoverPosterSelection(item.name, anchor, coordinates.positionInRoot(), bounds, menuActions())
                         }
                     }
@@ -251,11 +267,42 @@ private fun DiscoverPoster(
                 }
             },
     ) {
-        DiscoverArtwork(item.poster, resume?.fraction, contentDescription = item.name.takeIf { resume == null })
-        Spacer(Modifier.height(7.dp))
-        WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        resume?.episode?.let { episode ->
-            WpText("S${episode.season} E${episode.episode}", WpType.Micro, Wp.SecondaryLabel, maxLines = 1)
+        if (resume != null && tileWidth != null) {
+            ResumeTile(resume)
+        } else {
+            DiscoverArtwork(item.poster, resume?.fraction, contentDescription = item.name.takeIf { resume == null })
+            Spacer(Modifier.height(7.dp))
+            WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            resume?.episode?.let { episode ->
+                WpText("S${episode.season} E${episode.episode}", WpType.Micro, Wp.SecondaryLabel, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResumeTile(entry: ContinueItem) {
+    val compact = LocalTandemLayout.current.short
+    Row(
+        Modifier.fillMaxWidth().clip(WpGroupShape).background(Wp.Group).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val posterWidth = if (compact) 48.dp else 58.dp
+        Poster(
+            entry.item.poster,
+            Modifier.size(posterWidth, posterWidth * 1.5f).clearAndSetSemantics { },
+            fadeIn = false,
+        )
+        Column(Modifier.weight(1f).padding(end = 4.dp)) {
+            WpText(entry.item.name, WpType.SubMedium, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            entry.episode?.let { episode ->
+                WpText("S${episode.season} E${episode.episode}", WpType.Micro, Wp.SecondaryLabel, maxLines = 1)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Wp.Tertiary)) {
+                Box(Modifier.fillMaxWidth(entry.fraction.coerceIn(0f, 1f)).height(3.dp).background(Wp.Accent))
+            }
         }
     }
 }

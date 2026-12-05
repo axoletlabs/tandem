@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,19 +65,26 @@ fun SearchScreen(model: TandemModel, state: UiState) {
             .imePadding(),
     ) {
         if (!compactHeader) LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
-        SearchField(
-            value = state.query,
-            onValueChange = model::search,
-            modifier = Modifier
-                .padding(start = WpMetrics.ScreenMargin, end = WpMetrics.ScreenMargin, top = if (compactHeader) 6.dp else 0.dp)
-                .widthIn(max = 540.dp)
-                .fillMaxWidth(),
-            focusRequester = focusRequester,
-            onSubmit = {
-                keyboard?.hide()
-                if (state.searchError != null) model.search(state.query)
-            },
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)
+                .padding(top = if (compactHeader) 8.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (compactHeader) WpText("Search", WpType.RailTitle, Wp.Label)
+            SearchField(
+                value = state.query,
+                onValueChange = model::search,
+                modifier = Modifier
+                    .widthIn(max = 540.dp)
+                    .fillMaxWidth(),
+                focusRequester = focusRequester,
+                onSubmit = {
+                    keyboard?.hide()
+                    if (state.searchError != null) model.search(state.query)
+                },
+            )
+        }
         if (state.requestingTitle) {
             WpText(
                 "Pick a title to ask the host to play it.",

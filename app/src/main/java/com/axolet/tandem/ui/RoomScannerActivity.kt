@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -60,7 +63,7 @@ import com.journeyapps.barcodescanner.DefaultDecoderFactory
 
 private const val ScanMargin = 0.08
 
-/** Keeps the camera and its portrait window independent of the player and Together tab. */
+/** Keeps the camera lifecycle independent of playback and Together. */
 class RoomScannerActivity : ComponentActivity() {
     private lateinit var preview: BarcodeView
     private var scanning = false
@@ -149,6 +152,7 @@ class RoomScannerActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScannerScreen(
     preview: BarcodeView,
@@ -187,54 +191,69 @@ private fun ScannerScreen(
             )
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val viewport = minOf((maxWidth - 40.dp).coerceAtLeast(0.dp), maxHeight * 0.56f, 312.dp)
+            val sideBySide = maxWidth >= 600.dp && maxWidth > maxHeight + 80.dp
+            val viewport = minOf(
+                (maxWidth - 40.dp).coerceAtLeast(0.dp),
+                maxHeight * if (sideBySide) 0.84f else 0.53f,
+                360.dp,
+            )
+            val controlWidth = if (sideBySide) minOf(320.dp, maxWidth - viewport - 64.dp) else minOf(420.dp, maxWidth - 32.dp)
             Column(
-                Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(min = maxHeight)
-                    .padding(horizontal = WpMetrics.ScreenMargin, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Box(
-                    Modifier.size(viewport).clip(WpGroupShape).background(Wp.Group),
-                    contentAlignment = Alignment.Center,
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    maxItemsInEachRow = if (sideBySide) 2 else 1,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-                    if (cameraFailed) {
-                        Box(Modifier.fillMaxSize().background(Wp.Group))
-                    } else {
-                        ScanFrame(Modifier.fillMaxSize())
+                    Box(
+                        Modifier.size(viewport).clip(WpGroupShape).background(Wp.Group),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                        if (cameraFailed) {
+                            Box(Modifier.fillMaxSize().background(Wp.Group))
+                        } else {
+                            ScanFrame(Modifier.fillMaxSize())
+                        }
+                        if (!previewReady || cameraFailed) {
+                            Icon(WpIcons.Qr, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(36.dp))
+                        }
                     }
-                    if (!previewReady || cameraFailed) {
-                        Icon(WpIcons.Qr, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(36.dp))
+                    Column(
+                        Modifier.width(controlWidth.coerceAtLeast(0.dp)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WpText(
+                            when {
+                                cameraFailed -> "Camera unavailable. Enter the room code instead."
+                                invalidCode -> "That QR code isn’t a Tandem invite."
+                                !previewReady -> "Starting camera…"
+                                else -> "Fit the host’s room QR code inside the frame."
+                            },
+                            WpType.Sub,
+                            Wp.SecondaryLabel,
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            textAlign = TextAlign.Center,
+                        )
+                        if (onTorch != null) {
+                            CircleIconButton(
+                                icon = WpIcons.Flashlight,
+                                contentDescription = if (torchOn) "Turn flashlight off" else "Turn flashlight on",
+                                onClick = onTorch,
+                                modifier = Modifier.background(if (torchOn) Wp.AccentPressed else Wp.Group, CircleShape),
+                                size = WpMetrics.MinTouch,
+                                tooltip = if (torchOn) "Turn flashlight off" else "Turn flashlight on",
+                            )
+                        }
+                        QuietButton("Enter code instead", onClick = onEnterCode)
                     }
                 }
-                WpText(
-                    when {
-                        cameraFailed -> "Camera unavailable. Enter the room code instead."
-                        invalidCode -> "That QR code isn’t a Tandem invite."
-                        !previewReady -> "Starting camera…"
-                        else -> "Fit the host’s room QR code inside the frame."
-                    },
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    textAlign = TextAlign.Center,
-                )
-                if (onTorch != null) {
-                    CircleIconButton(
-                        icon = WpIcons.Flashlight,
-                        contentDescription = if (torchOn) "Turn flashlight off" else "Turn flashlight on",
-                        onClick = onTorch,
-                        modifier = Modifier.background(if (torchOn) Wp.AccentPressed else Wp.Group, CircleShape),
-                        size = WpMetrics.MinTouch,
-                        tooltip = if (torchOn) "Turn flashlight off" else "Turn flashlight on",
-                    )
-                }
-                QuietButton("Enter code instead", onClick = onEnterCode)
             }
         }
     }

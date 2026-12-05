@@ -2,9 +2,6 @@
 
 package com.axolet.tandem.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -32,19 +29,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -54,12 +46,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +55,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,21 +74,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -120,14 +104,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.axolet.tandem.data.MediaItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Single text entry point so the Inter scale is applied consistently. */
 @Composable
@@ -392,7 +374,8 @@ fun HoldTooltip(tick: Int, text: String) {
                     .coerceIn(margin, (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin))
                 // Above the control when there is room, otherwise just under it.
                 val above = anchorBounds.top - popupContentSize.height - gap
-                val y = if (above >= margin) above else anchorBounds.bottom + gap
+                val maxY = (windowSize.height - popupContentSize.height - margin).coerceAtLeast(margin)
+                val y = (if (above >= margin) above else anchorBounds.bottom + gap).coerceIn(margin, maxY)
                 return IntOffset(x, y)
             }
         }
@@ -408,13 +391,14 @@ fun HoldTooltip(tick: Int, text: String) {
                     scaleX = 0.94f + 0.06f * alpha
                     scaleY = 0.94f + 0.06f * alpha
                 }
+                .widthIn(max = 220.dp)
                 .shadow(10.dp, RoundedCornerShape(9.dp))
                 .clip(RoundedCornerShape(9.dp))
                 .background(Wp.Raised)
                 .border(0.5.dp, Wp.Separator, RoundedCornerShape(9.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
-            WpText(text, WpType.Caption, Wp.Label, maxLines = 1)
+            WpText(text, WpType.Caption, Wp.Label, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -986,10 +970,7 @@ fun SheetHandle() {
     )
 }
 
-/**
- * Centered sheet title with a Done button on the right. Every sheet carries a visible exit, so a
- * sheet can never trap the user behind a swipe gesture the panel has swallowed.
- */
+/** Sheet heading and controls share the available width, including large text sizes. */
 @Composable
 fun SheetTitleRow(
     title: String,
@@ -997,249 +978,39 @@ fun SheetTitleRow(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
 ) {
-    Box(modifier.fillMaxWidth().padding(start = 6.dp)) {
+    val haptics = rememberHaptics()
+    val doneInteraction = remember { MutableInteractionSource() }
+    val pressed by doneInteraction.collectIsPressedAsState()
+    Row(
+        modifier.fillMaxWidth().padding(start = if (onBack == null) WpMetrics.ScreenMargin else 4.dp, end = WpMetrics.ScreenMargin),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButtonPlain(WpIcons.ChevronLeft, "Back", Wp.Accent, onBack, glyph = 20.dp)
+        }
         WpText(
             title,
             WpType.Title,
             Wp.Label,
-            Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
-            maxLines = 1,
+            Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (onBack != null) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(WpIcons.ChevronLeft, contentDescription = "Back", tint = Wp.Accent, modifier = Modifier.size(20.dp))
-            }
-        }
-        // "Done" ends on the rail the group values use; its 48dp hit area grows left into the
-        // title's breathing room instead of hanging off the sheet's edge.
         Box(
             Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = WpMetrics.GroupTextInset)
                 .heightIn(min = WpMetrics.MinTouch)
                 .widthIn(min = WpMetrics.MinTouch)
-                .clickableNoRipple(onDismiss),
+                .pressScale(pressed)
+                .clickable(interactionSource = doneInteraction, indication = null) {
+                    haptics.tap()
+                    onDismiss()
+                }
+                .padding(start = 4.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
             WpText("Done", WpType.SubMedium, Wp.Accent)
         }
     }
-}
-
-/** Closes the panel before changing its owner or starting a follow-up action. */
-internal class SheetDismiss(
-    private val onDismiss: () -> Unit,
-    private val animateOut: (() -> Unit) -> Unit,
-) {
-    fun close() = animateOut(onDismiss)
-    fun close(onHidden: () -> Unit) = animateOut(onHidden)
-    fun closeThen(afterDismiss: () -> Unit) = close {
-        onDismiss()
-        afterDismiss()
-    }
-}
-
-/** Modal sheet shell: raised graphite, rounded top corners, custom handle. */
-@Composable
-internal fun WpSheet(
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** False for a step the user must complete: swipe, scrim tap and back cannot close it. */
-    dismissible: Boolean = true,
-    /**
-     * False draws the sheet inside the current window instead of a ModalBottomSheet dialog.
-     * The player uses that so no second window can take focus and bring the system bars back
-     * while a film is playing.
-     */
-    modal: Boolean = true,
-    onBackToParent: (() -> Unit)? = null,
-    content: @Composable ColumnScope.(SheetDismiss) -> Unit,
-) {
-    val density = LocalDensity.current
-    val containerHeightPx = LocalWindowInfo.current.containerSize.height
-    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val windowHeightDp = if (containerHeightPx > 0) {
-        with(density) { containerHeightPx.toDp() }
-    } else {
-        LocalConfiguration.current.screenHeightDp.dp + safeTop + navBottom
-    }
-    if (!modal) {
-        InlineSheet(
-            onDismiss = onDismiss,
-            dismissible = dismissible,
-            windowHeightDp = windowHeightDp,
-            safeTop = safeTop,
-            modifier = modifier,
-            onBack = onBackToParent,
-            content = content,
-        )
-        return
-    }
-    // Keep modal sheets cleanly below the status bar with iOS-like breathing room above the handle.
-    val maxContentHeight = (windowHeightDp - safeTop - navBottom - 17.dp - 16.dp).coerceAtLeast(0.dp)
-    val scope = rememberCoroutineScope()
-    val latestOnDismiss by rememberUpdatedState(onDismiss)
-    val backPreview = remember { Animatable(0f) }
-    var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var finished by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { value ->
-            dismissible || pendingClose != null || value != androidx.compose.material3.SheetValue.Hidden
-        },
-    )
-    val finish = {
-        if (!finished && !sheetState.isVisible) {
-            finished = true
-            (pendingClose ?: latestOnDismiss)()
-        }
-    }
-    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
-        if (pendingClose == null && !finished) {
-            pendingClose = action
-            scope.launch {
-                sheetState.hide()
-                finish()
-            }
-        }
-    }
-    ModalBottomSheet(
-        onDismissRequest = finish,
-        // A second tap or drag on the panel must not interrupt a confirmed action in flight.
-        modifier = modifier.graphicsLayer {
-            val progress = backPreview.value
-            // Material places the sheet below this modifier. Use its visible bottom as the pivot.
-            if (progress > 0f && size.height > 0f) {
-                transformOrigin = TransformOrigin(0.5f, 1f + sheetState.requireOffset() / size.height)
-            }
-            scaleX = 1f - 0.06f * progress
-            scaleY = 1f - 0.04f * progress
-            translationY = size.height * 0.08f * progress
-        }.then(if (pendingClose != null) Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                }
-            }
-        } else Modifier),
-        sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
-        shape = WpSheetShape,
-        containerColor = Wp.Raised,
-        contentColor = Wp.Label,
-        dragHandle = { SheetHandle() },
-        content = {
-            DialogBackDispatcher {
-                SheetBack(dismissible, backPreview, onBackToParent) {
-                    if (pendingClose == null && !finished) sheet.close()
-                }
-            }
-            Column(Modifier.fillMaxWidth().heightIn(max = maxContentHeight)) {
-                CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
-            }
-        },
-    )
-}
-
-/** The in-window sheet: same look as [WpSheet], no dialog window, no focus loss. */
-@Composable
-private fun InlineSheet(
-    onDismiss: () -> Unit,
-    dismissible: Boolean,
-    windowHeightDp: Dp,
-    safeTop: Dp,
-    modifier: Modifier,
-    onBack: (() -> Unit)?,
-    content: @Composable ColumnScope.(SheetDismiss) -> Unit,
-) {
-    val latestOnDismiss by rememberUpdatedState(onDismiss)
-    var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
-        if (pendingClose == null) pendingClose = action
-    }
-    val hiddenFraction = remember { Animatable(1f) }
-    val backPreview = remember { Animatable(0f) }
-    LaunchedEffect(pendingClose) {
-        val action = pendingClose
-        hiddenFraction.animateTo(
-            targetValue = if (action == null) 0f else 1f,
-            animationSpec = tween(300, easing = FastOutSlowInEasing),
-        )
-        action?.invoke()
-    }
-    SheetBack(dismissible, backPreview, onBack) {
-        if (pendingClose == null) sheet.close()
-    }
-
-    val maxHeight = minOf(
-        windowHeightDp * 0.92f,
-        (windowHeightDp - safeTop - 16.dp).coerceAtLeast(0.dp),
-    )
-    Box(Modifier.fillMaxSize().zIndex(2f)) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = (1f - hiddenFraction.value) * (1f - 0.38f * backPreview.value) }
-                .background(Color(0x99000000))
-                .then(if (dismissible) Modifier.clickableNoRipple(sheet::close) else Modifier),
-        )
-        Column(
-            modifier
-                .align(Alignment.BottomCenter)
-                .safeHorizontalPadding()
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .heightIn(max = maxHeight)
-                .graphicsLayer {
-                    val hidden = hiddenFraction.value
-                    translationY = size.height * (hidden + (1f - hidden) * 0.24f * backPreview.value)
-                }
-                .clip(WpSheetShape)
-                .background(Wp.Raised)
-                // Swallow taps on the panel so the video behind it never toggles controls.
-                .clickableNoRipple {}
-                .navigationBarsPadding()
-                .padding(bottom = 6.dp),
-        ) {
-            // The handle is part of the panel, so it is centered here rather than relying on the
-            // Material sheet's own dragHandle slot, which the in-window variant does not use.
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
-            CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
-        }
-    }
-}
-
-@Composable
-private fun SheetBack(
-    enabled: Boolean,
-    preview: Animatable<Float, AnimationVector1D>,
-    onBackToParent: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
-    val reset: suspend () -> Unit = {
-        preview.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
-    }
-    GestureBack(
-        enabled = enabled,
-        onProgress = { preview.snapTo(it) },
-        onCancel = reset,
-        onCommit = {
-            if (onBackToParent == null) {
-                onDismiss()
-            } else {
-                onBackToParent()
-                reset()
-            }
-        },
-    )
 }
 
 /** Row used inside a group as a radio choice: label + subline + blue check. */
