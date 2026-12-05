@@ -114,7 +114,7 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
 
-    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
@@ -147,6 +147,7 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
             cues = cues,
             style = state.settings.subtitles,
             bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !showTracks) 88.dp else 0.dp,
+            endControlsInset = if (sidePanelOpen) sidePanelWidth(maxWidth) else 0.dp,
             modifier = Modifier.fillMaxSize(),
         )
 

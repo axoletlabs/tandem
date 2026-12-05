@@ -11,7 +11,9 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -151,12 +153,18 @@ fun SubtitleOverlay(
     style: SubtitleStyle,
     modifier: Modifier = Modifier,
     bottomControlsInset: Dp = 0.dp,
+    endControlsInset: Dp = 0.dp,
 ) {
     if (cues.isEmpty()) return
     val clean = remember(style) { style.normalized() }
     val bitmapCues = remember(cues) { cues.filter { it.bitmap != null } }
     val textCues = remember(cues) { cues.filter { it.bitmap == null && !it.text.isNullOrBlank() } }
     val animatedBottomInset by animateDpAsState(bottomControlsInset, label = "sub-bottom-inset")
+    val animatedEndInset by animateDpAsState(
+        endControlsInset,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label = "sub-end-inset",
+    )
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -173,54 +181,98 @@ fun SubtitleOverlay(
         val bgPadV = with(density) { (fontSizePx * 0.30f).toDp() }
         val bgCorner = with(density) { (fontSizePx * 0.78f).toDp() }
         val cueSpacing = with(density) { (fontSizePx * 0.22f).toDp() }
-        val sideMargin = maxWidth * 0.05f
+        val sideMargin = (maxWidth - animatedEndInset).coerceAtLeast(0.dp) * 0.05f
         val edgeMargin = maxHeight * clean.marginFraction
 
-        if (bitmapCues.isNotEmpty()) {
-            AndroidView(
-                factory = { context ->
-                    SubtitleView(context).apply {
-                        isClickable = false
-                        isFocusable = false
-                    }
-                },
-                update = { view -> view.setCues(bitmapCues) },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        if (textCues.isNotEmpty()) {
-            val unpositioned = if (clean.overrideEmbedded) {
-                textCues
-            } else {
-                textCues.filter { it.line == Cue.DIMEN_UNSET }
-            }
-            val positioned = if (clean.overrideEmbedded) {
-                emptyList()
-            } else {
-                textCues.filter { it.line != Cue.DIMEN_UNSET }
+        Box(Modifier.fillMaxSize().padding(end = animatedEndInset)) {
+            if (bitmapCues.isNotEmpty()) {
+                AndroidView(
+                    factory = { context ->
+                        SubtitleView(context).apply {
+                            isClickable = false
+                            isFocusable = false
+                        }
+                    },
+                    update = { view -> view.setCues(bitmapCues) },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
-            if (unpositioned.isNotEmpty()) {
-                val boxAlign = when (clean.placement) {
-                    SubtitlePlacement.BOTTOM -> Alignment.BottomCenter
-                    SubtitlePlacement.MIDDLE -> Alignment.Center
-                    SubtitlePlacement.TOP -> Alignment.TopCenter
-                }
-                val topPad = if (clean.placement == SubtitlePlacement.TOP) edgeMargin else 0.dp
-                val bottomPad = if (clean.placement == SubtitlePlacement.BOTTOM) {
-                    maxOf(edgeMargin, animatedBottomInset)
+            if (textCues.isNotEmpty()) {
+                val unpositioned = if (clean.overrideEmbedded) {
+                    textCues
                 } else {
-                    0.dp
+                    textCues.filter { it.line == Cue.DIMEN_UNSET }
                 }
-                Column(
-                    modifier = Modifier
-                        .align(boxAlign)
-                        .fillMaxWidth()
-                        .padding(top = topPad, bottom = bottomPad),
-                    verticalArrangement = Arrangement.spacedBy(cueSpacing),
-                ) {
-                    unpositioned.forEach { cue ->
+                val positioned = if (clean.overrideEmbedded) {
+                    emptyList()
+                } else {
+                    textCues.filter { it.line != Cue.DIMEN_UNSET }
+                }
+
+                if (unpositioned.isNotEmpty()) {
+                    val boxAlign = when (clean.placement) {
+                        SubtitlePlacement.BOTTOM -> Alignment.BottomCenter
+                        SubtitlePlacement.MIDDLE -> Alignment.Center
+                        SubtitlePlacement.TOP -> Alignment.TopCenter
+                    }
+                    val topPad = if (clean.placement == SubtitlePlacement.TOP) edgeMargin else 0.dp
+                    val bottomPad = if (clean.placement == SubtitlePlacement.BOTTOM) {
+                        maxOf(edgeMargin, animatedBottomInset)
+                    } else {
+                        0.dp
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(boxAlign)
+                            .fillMaxWidth()
+                            .padding(top = topPad, bottom = bottomPad),
+                        verticalArrangement = Arrangement.spacedBy(cueSpacing),
+                    ) {
+                        unpositioned.forEach { cue ->
+                            SubtitleCueBlock(
+                                cue = cue,
+                                style = clean,
+                                fontSizePx = fontSizePx,
+                                fontSizeSp = fontSizeSp,
+                                lineHeightSp = lineHeightSp,
+                                strokeWidthPx = strokeWidthPx,
+                                outlinePadH = outlinePadH,
+                                outlinePadV = outlinePadV,
+                                bgPadH = bgPadH,
+                                bgPadV = bgPadV,
+                                bgCorner = bgCorner,
+                                sideMargin = sideMargin,
+                                modifier = Modifier.align(alignmentFor(cue, clean).first),
+                            )
+                        }
+                    }
+                }
+
+                positioned.forEach { cue ->
+                    val vBias = when (cue.lineType) {
+                        Cue.LINE_TYPE_FRACTION -> (cue.line * 2f - 1f).coerceIn(-0.90f, 0.90f)
+                        Cue.LINE_TYPE_NUMBER -> when {
+                            cue.line < 0f -> 0.84f
+                            cue.line <= 3f -> -0.84f
+                            else -> 0.72f
+                        }
+                        else -> 0.84f
+                    }
+                    val hBias = if (cue.position != Cue.DIMEN_UNSET) {
+                        (cue.position * 2f - 1f).coerceIn(-0.85f, 0.85f)
+                    } else {
+                        when (alignmentFor(cue, clean).first) {
+                            Alignment.Start -> -1f
+                            Alignment.End -> 1f
+                            else -> 0f
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .align(BiasAlignment(hBias, vBias))
+                            .padding(vertical = maxHeight * 0.04f),
+                    ) {
                         SubtitleCueBlock(
                             cue = cue,
                             style = clean,
@@ -234,50 +286,8 @@ fun SubtitleOverlay(
                             bgPadV = bgPadV,
                             bgCorner = bgCorner,
                             sideMargin = sideMargin,
-                            modifier = Modifier.align(alignmentFor(cue, clean).first),
                         )
                     }
-                }
-            }
-
-            positioned.forEach { cue ->
-                val vBias = when (cue.lineType) {
-                    Cue.LINE_TYPE_FRACTION -> (cue.line * 2f - 1f).coerceIn(-0.90f, 0.90f)
-                    Cue.LINE_TYPE_NUMBER -> when {
-                        cue.line < 0f -> 0.84f
-                        cue.line <= 3f -> -0.84f
-                        else -> 0.72f
-                    }
-                    else -> 0.84f
-                }
-                val hBias = if (cue.position != Cue.DIMEN_UNSET) {
-                    (cue.position * 2f - 1f).coerceIn(-0.85f, 0.85f)
-                } else {
-                    when (alignmentFor(cue, clean).first) {
-                        Alignment.Start -> -1f
-                        Alignment.End -> 1f
-                        else -> 0f
-                    }
-                }
-                Box(
-                    Modifier
-                        .align(BiasAlignment(hBias, vBias))
-                        .padding(vertical = maxHeight * 0.04f),
-                ) {
-                    SubtitleCueBlock(
-                        cue = cue,
-                        style = clean,
-                        fontSizePx = fontSizePx,
-                        fontSizeSp = fontSizeSp,
-                        lineHeightSp = lineHeightSp,
-                        strokeWidthPx = strokeWidthPx,
-                        outlinePadH = outlinePadH,
-                        outlinePadV = outlinePadV,
-                        bgPadH = bgPadH,
-                        bgPadV = bgPadV,
-                        bgCorner = bgCorner,
-                        sideMargin = sideMargin,
-                    )
                 }
             }
         }

@@ -1184,6 +1184,8 @@ internal fun WpSheet(
     )
 }
 
+internal fun sidePanelWidth(windowWidth: Dp): Dp = minOf(windowWidth * 0.55f, 388.dp)
+
 /** The in-window sheet: same look as [WpSheet], no dialog window, no focus loss. */
 @Composable
 private fun InlineSheet(
@@ -1221,7 +1223,7 @@ private fun InlineSheet(
     )
     BoxWithConstraints(Modifier.fillMaxSize().zIndex(2f)) {
         val panelLayout = if (sidePanel) {
-            Modifier.align(Alignment.CenterEnd).width(minOf(maxWidth * 0.55f, 388.dp)).fillMaxHeight()
+            Modifier.align(Alignment.CenterEnd).width(sidePanelWidth(maxWidth)).fillMaxHeight()
         } else {
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight)
         }
