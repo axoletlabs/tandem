@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -1236,7 +1238,7 @@ private fun InlineSheet(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = (1f - hiddenFraction.value) * (1f - 0.38f * backPreview.value) }
-                .background(Color.Black.copy(alpha = if (sidePanel) 0.32f else 0.60f))
+                .background(Color.Black.copy(alpha = if (sidePanel) 0.24f else 0.60f))
                 .then(if (dismissible) Modifier.clickableNoRipple(sheet::close) else Modifier),
         )
         Column(
@@ -1252,7 +1254,15 @@ private fun InlineSheet(
                 // Swallow taps on the panel so the video behind it never toggles controls.
                 .pointerInput(Unit) { detectTapGestures {} }
                 .navigationBarsPadding()
-                .then(if (sidePanel) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier)
+                .then(
+                    if (sidePanel) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(top = if (sidePanel) 4.dp else 0.dp, bottom = 6.dp),
         ) {
             // The handle is part of the panel, so it is centered here rather than relying on the

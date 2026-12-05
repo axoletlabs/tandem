@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -407,9 +408,9 @@ private fun SubtitlePreview(
     fullWidth: Boolean = false,
 ) {
     val sampleText = remember {
-        SpannableString("Wait for me — it's almost time.\nWe'll never make it before dawn.").apply {
+        SpannableString("Wait for me.\nThe sky is changing.").apply {
             setSpan(StyleSpan(Typeface.ITALIC), 0, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(0xFFFFD60A.toInt()), length - 5, length - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(0xFFFFD60A.toInt()), length - 9, length - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
     val sampleCues = remember(sampleText) {
@@ -449,6 +450,7 @@ private fun SubtitlePreview(
             SubtitleOverlay(
                 cues = sampleCues,
                 style = style,
+                minimumTextSize = if (fullWidth) 10.dp else 0.dp,
                 modifier = Modifier.fillMaxSize(),
             )
             Row(
@@ -589,7 +591,10 @@ private fun SliderSettingRow(
         CupertinoSlider(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.semantics { contentDescription = label },
+            modifier = Modifier.semantics {
+                contentDescription = label
+                stateDescription = valueLabel
+            },
             onValueChangeFinished = onValueChangeFinished,
             valueRange = range,
             step = step,

@@ -154,6 +154,7 @@ fun SubtitleOverlay(
     modifier: Modifier = Modifier,
     bottomControlsInset: Dp = 0.dp,
     endControlsInset: Dp = 0.dp,
+    minimumTextSize: Dp = 0.dp,
 ) {
     if (cues.isEmpty()) return
     val clean = remember(style) { style.normalized() }
@@ -171,7 +172,8 @@ fun SubtitleOverlay(
         val maxWidthPx = with(density) { maxWidth.toPx() }
         val maxHeightPx = with(density) { maxHeight.toPx() }
         val baseHeightPx = min(maxHeightPx, maxWidthPx * 0.60f).coerceAtLeast(1f)
-        val fontSizePx = baseHeightPx * 0.058f * clean.scale
+        val minTextSizePx = with(density) { minimumTextSize.toPx() }
+        val fontSizePx = maxOf(baseHeightPx * 0.058f, minTextSizePx) * clean.scale
         val fontSizeSp = with(density) { fontSizePx.toSp() }
         val lineHeightSp = with(density) { (fontSizePx * 1.26f).toSp() }
         val strokeWidthPx = (fontSizePx * 0.14f).coerceAtLeast(1.5f)
