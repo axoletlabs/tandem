@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -99,9 +101,9 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                             state = state,
                             mode = mode,
                             onMode = {
-                            focusManager.clearFocus()
-                            mode = it
-                        },
+                                focusManager.clearFocus()
+                                mode = it
+                            },
                             email = email,
                             onEmail = { email = it },
                             password = password,
@@ -194,13 +196,15 @@ private fun SignInBody(
         }
     }
 
-    WpText(
-        "Sign in and your library, watched marks and resume points are the ones your Stremio " +
-            "account already has. You can keep the library on this phone instead at any time.",
-        WpType.Sub,
-        Wp.SecondaryLabel,
-        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
-    )
+    if (!LocalTandemLayout.current.short) {
+        WpText(
+            "Sign in and your library, watched marks and resume points are the ones your Stremio " +
+                "account already has. You can keep the library on this phone instead at any time.",
+            WpType.Sub,
+            Wp.SecondaryLabel,
+            Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
+        )
+    }
     if (mode == SignInMode.SCAN) {
         LinkSignInPanel(model, state)
     } else {
@@ -334,41 +338,54 @@ private fun LinkSignInPanel(model: TandemModel, state: UiState) {
     val link = (linkSignIn as? LinkSignIn.Waiting)?.link.orEmpty()
     val failure = linkSignIn as? LinkSignIn.Failed
     val qrSize = if (LocalTandemLayout.current.short) 120.dp else 176.dp
-    WpText(
-        "Scan this with your phone's camera, or open the link in a browser where you're signed " +
-            "in to Stremio. Tandem signs in as soon as Stremio confirms.",
-        WpType.Sub,
-        Wp.SecondaryLabel,
-        Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
-    )
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val instructions: @Composable () -> Unit = {
+        WpText(
+            "Scan with your camera, or open the link in a browser signed in to Stremio.",
+            WpType.Sub,
+            Wp.SecondaryLabel,
+        )
         if (link.isNotBlank()) {
-            QrCodeImage(text = link, size = qrSize, contentDescription = "Stremio sign-in QR code")
-            Spacer(Modifier.height(12.dp))
-            WpText(link, WpType.Micro, Wp.SecondaryLabel, textAlign = TextAlign.Center)
-        } else {
-            Box(Modifier.size(qrSize + 20.dp), contentAlignment = Alignment.Center) {
-                Spinner(size = 24.dp)
-            }
+            WpText(link, WpType.Micro, Wp.SecondaryLabel)
         }
-        Spacer(Modifier.height(10.dp))
         if (failure != null) {
-            WpText(failure.message, WpType.Sub, Wp.Red, textAlign = TextAlign.Center)
+            WpText(failure.message, WpType.Sub, Wp.Red)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spinner(size = 16.dp)
                 Spacer(Modifier.width(8.dp))
                 WpText(
-                    if (linkSignIn == LinkSignIn.SigningIn) "Signing in…" else "Waiting for Stremio…",
+                    if (linkSignIn is LinkSignIn.SigningIn) "Signing in…" else "Waiting for Stremio…",
                     WpType.Sub,
                     Wp.SecondaryLabel,
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
+    }
+    val code: @Composable () -> Unit = {
+        if (link.isNotBlank()) {
+            QrCodeImage(text = link, size = qrSize, contentDescription = "Stremio sign-in QR code")
+        } else if (failure == null) {
+            Box(Modifier.size(qrSize + 20.dp), contentAlignment = Alignment.Center) {
+                Spinner(size = 24.dp)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin, vertical = 10.dp)) {
+        if (LocalTandemLayout.current.short && maxWidth >= 304.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                code()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { instructions() }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                code()
+                instructions()
+            }
+        }
     }
     if (link.isNotBlank() || failure != null) {
         InsetGroup {
