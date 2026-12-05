@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,49 +80,56 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
         LaunchedEffect(state.linkSignIn) {
             if (state.linkSignIn is LinkSignIn.SigningIn) signInSubmitted = true
         }
-        SheetScrollBody {
-            if (confirmSignOut) {
-                SheetTitleRow("Sign out", onDismiss = sheet::close, onBack = cancelSignOut)
+        if (confirmSignOut) {
+            SheetTitleRow("Sign out", onDismiss = sheet::close, onBack = cancelSignOut)
+            SheetScrollBody {
                 SignOutBody(
                     onCancel = cancelSignOut,
                     onSignOut = { sheet.closeThen(model::signOut) },
                 )
                 Spacer(Modifier.height(12.dp))
-            } else {
-                SheetTitleRow("Stremio account", onDismiss = sheet::close)
-                if (account == null || signInSubmitted) {
-                    SignInBody(
-                        model = model,
-                        state = state,
-                        mode = mode,
-                        onMode = { mode = it },
-                        email = email,
-                        onEmail = { email = it },
-                        password = password,
-                        onPassword = { password = it },
-                        token = token,
-                        onToken = { token = it },
-                        reveal = reveal,
-                        onReveal = { reveal = !reveal },
-                        passwordFocus = passwordFocus,
-                        onNextField = { passwordFocus.requestFocus() },
-                        onSubmit = {
+            }
+        } else {
+            SheetTitleRow("Stremio account", onDismiss = sheet::close)
+            key(mode) {
+                SheetScrollBody {
+                    if (account == null || signInSubmitted) {
+                        SignInBody(
+                            model = model,
+                            state = state,
+                            mode = mode,
+                            onMode = {
                             focusManager.clearFocus()
-                            signInSubmitted = true
+                            mode = it
                         },
-                    )
-                } else {
-                    SignedInBody(
-                        model = model,
-                        state = state,
-                        account = account,
-                        onSignOut = { confirmSignOut = true },
-                        onOpenLibrary = { sheet.closeThen(model::openLibrary) },
-                        onOpenAddons = { sheet.closeThen { model.showAddons(true) } },
-                    )
+                            email = email,
+                            onEmail = { email = it },
+                            password = password,
+                            onPassword = { password = it },
+                            token = token,
+                            onToken = { token = it },
+                            reveal = reveal,
+                            onReveal = { reveal = !reveal },
+                            passwordFocus = passwordFocus,
+                            onNextField = { passwordFocus.requestFocus() },
+                            onSubmit = {
+                                focusManager.clearFocus()
+                                signInSubmitted = true
+                            },
+                        )
+                    } else {
+                        SignedInBody(
+                            model = model,
+                            state = state,
+                            account = account,
+                            onSignOut = { confirmSignOut = true },
+                            onOpenLibrary = { sheet.closeThen(model::openLibrary) },
+                            onOpenAddons = { sheet.closeThen { model.showAddons(true) } },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }

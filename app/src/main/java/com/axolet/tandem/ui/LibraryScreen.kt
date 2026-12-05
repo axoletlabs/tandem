@@ -330,7 +330,10 @@ private fun ColumnScope.LibraryActionsBody(
                 WpText("Open", WpType.Body, Wp.Accent, Modifier.weight(1f))
             }
             GroupDivider()
-            GroupRow(onClick = { sheet.closeThen(onRemove) }) {
+            GroupRow(onClick = {
+                onRemove()
+                onBack()
+            }) {
                 Icon(WpIcons.Trash, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(12.dp))
                 WpText("Remove from library", WpType.Body, Wp.Red, Modifier.weight(1f))

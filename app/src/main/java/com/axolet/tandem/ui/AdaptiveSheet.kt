@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -168,7 +171,11 @@ private fun SheetPanel(
                 .background(Color.Black.copy(alpha = if (trailing) 0.42f else 0.58f))
                 .pointerInput(dismissible) { detectTapGestures { if (dismissible) sheet.close() } },
         )
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val safeEdges = if (bottom) WindowInsetsSides.Horizontal + WindowInsetsSides.Top else WindowInsetsSides.All
+        val safeInsets = WindowInsets.safeDrawing
+        BoxWithConstraints(
+            Modifier.fillMaxSize().windowInsetsPadding(safeInsets.only(safeEdges)).imePadding(),
+        ) {
             val margin = if (bottom) 0.dp else 12.dp
             val maxPanelWidth = when (placement) {
                 SheetPlacement.Trailing -> minOf(maxWidth * 0.58f, 520.dp)
@@ -214,7 +221,8 @@ private fun SheetPanel(
                             }
                         }
                     } else Modifier)
-                    .padding(top = if (bottom) 0.dp else 4.dp, bottom = 6.dp),
+                    .padding(top = if (bottom) 0.dp else 4.dp, bottom = 6.dp)
+                    .then(if (bottom) Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Bottom)) else Modifier),
             ) {
                 if (bottom) {
                     Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).then(handleDrag), contentAlignment = Alignment.Center) {
