@@ -1,3 +1,9 @@
+Tandem 0.1.43
+
+- Subtitle appearance is the controls, without templates. Size, typeface, weight, colour, opacity, edge, box and position are the whole list, every choice carries its own mark, and a change applies to the style you are using. The track list marks the subtitle that is actually playing, so only one subtitle is ever ticked.
+- In landscape, Tandem's popups open as a side panel on the right instead of rising from the bottom: audio and subtitles, sources, Watch together, addons, storage, About and the Stremio account. The video keeps playing beside the panel, and captions stay in the part of the picture the panel does not cover.
+- The landscape subtitle preview is a wider 16:9 frame with larger sample captions, so you can see the style while you change it.
+
 Tandem 0.1.42
 
 - If a future release changes the app's package name or signing key, Tandem now says so before downloading anything. Android cannot install that over the copy on the phone, so the update sheet explains it and opens the download page instead of failing at the end of the download.
