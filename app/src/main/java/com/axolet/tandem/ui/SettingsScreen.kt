@@ -3,6 +3,8 @@ package com.axolet.tandem.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -403,60 +405,62 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
     LaunchedEffect(state.update.phase, state.playback.visible) { model.refreshStorage() }
     WpSheet(onDismiss = onDismiss) { sheet ->
         SheetTitleRow("Storage", onDismiss = sheet::close)
-        val buckets = state.storage
-        if (buckets.isEmpty()) {
-            WpText(
-                "Measuring…",
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
-            )
-        } else {
-            StorageSummary(state.storageTotal, state.storageFree, buckets)
-            InsetGroup(
-                header = "Temporary files",
-                footer = "Artwork and catalogs come back when they are needed. " +
-                    "Clearing never removes a download or where you left off. Stremio manages its own cache.",
-            ) {
-                buckets.forEachIndexed { index, bucket ->
-                    if (index > 0) GroupDivider()
-                    StorageBucketRow(
-                        bucket,
-                        canClear = !state.storageClearing && bucket.clearableBytes > 0,
-                        onClear = { model.clearStorage(bucket.id) },
-                    )
-                }
-            }
-            val clearable = buckets.sumOf { it.clearableBytes }
-            if (clearable > 0 || state.storageClearing) {
-                Spacer(Modifier.height(12.dp))
-                InsetGroup {
-                    GroupRow(
-                        onClick = if (state.storageClearing) null else ({ model.clearStorage(StorageAudit.ALL) }),
-                    ) {
-                        Icon(
-                            WpIcons.Trash,
-                            contentDescription = null,
-                            tint = if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        WpText(
-                            if (state.storageClearing) "Clearing…" else "Clear unused files",
-                            WpType.Body,
-                            if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
-                            Modifier.weight(1f),
-                        )
-                        WpText(
-                            StorageAudit.format(clearable),
-                            WpType.Sub.copy(fontFeatureSettings = "tnum"),
-                            Wp.SecondaryLabel,
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            val buckets = state.storage
+            if (buckets.isEmpty()) {
+                WpText(
+                    "Measuring…",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 8.dp),
+                )
+            } else {
+                StorageSummary(state.storageTotal, state.storageFree, buckets)
+                InsetGroup(
+                    header = "Temporary files",
+                    footer = "Artwork and catalogs come back when they are needed. " +
+                        "Clearing never removes a download or where you left off. Stremio manages its own cache.",
+                ) {
+                    buckets.forEachIndexed { index, bucket ->
+                        if (index > 0) GroupDivider()
+                        StorageBucketRow(
+                            bucket,
+                            canClear = !state.storageClearing && bucket.clearableBytes > 0,
+                            onClear = { model.clearStorage(bucket.id) },
                         )
                     }
                 }
+                val clearable = buckets.sumOf { it.clearableBytes }
+                if (clearable > 0 || state.storageClearing) {
+                    Spacer(Modifier.height(12.dp))
+                    InsetGroup {
+                        GroupRow(
+                            onClick = if (state.storageClearing) null else ({ model.clearStorage(StorageAudit.ALL) }),
+                        ) {
+                            Icon(
+                                WpIcons.Trash,
+                                contentDescription = null,
+                                tint = if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            WpText(
+                                if (state.storageClearing) "Clearing…" else "Clear unused files",
+                                WpType.Body,
+                                if (state.storageClearing) Wp.SecondaryLabel else Wp.Accent,
+                                Modifier.weight(1f),
+                            )
+                            WpText(
+                                StorageAudit.format(clearable),
+                                WpType.Sub.copy(fontFeatureSettings = "tnum"),
+                                Wp.SecondaryLabel,
+                            )
+                        }
+                    }
+                }
             }
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
-        Spacer(Modifier.navigationBarsPadding().height(16.dp))
     }
 }
 

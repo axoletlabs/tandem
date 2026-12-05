@@ -6,41 +6,10 @@ import org.junit.Test
 class SubtitleModelsTest {
 
     @Test
-    fun defaultsMatchDefaultPreset() {
+    fun defaultStyleHasDefaultSummary() {
         val style = SubtitleStyle()
         assertEquals("Default", style.summary())
-        assertEquals("default", style.matchingPreset()?.id)
         assertEquals(style, style.normalized())
-    }
-
-    @Test
-    fun everyPresetMatchesImmediatelyAfterApply() {
-        val customBase = SubtitleStyle(
-            scale = 1.35f,
-            placement = SubtitlePlacement.TOP,
-            marginFraction = 0.14f,
-            align = SubtitleAlign.RIGHT,
-            overrideEmbedded = false,
-            background = SubtitleBackground.BAR,
-            backgroundColor = 0xFF0B1D36L,
-            backgroundOpacity = 0.90f,
-        )
-        SubtitlePreset.All.forEach { preset ->
-            val applied = preset.applyTo(customBase)
-            assertEquals(
-                "Preset '${preset.label}' must match after applyTo()",
-                preset.id,
-                applied.matchingPreset()?.id,
-            )
-            assertEquals(1.35f, applied.scale, 0.001f)
-            assertEquals(SubtitlePlacement.TOP, applied.placement)
-            assertEquals(0.14f, applied.marginFraction, 0.001f)
-            assertEquals(SubtitleAlign.RIGHT, applied.align)
-            assertFalse(applied.overrideEmbedded)
-            assertEquals(SubtitleBackground.BAR, applied.background)
-            assertEquals(0xFF0B1D36L, applied.backgroundColor)
-            assertEquals(0.90f, applied.backgroundOpacity, 0.001f)
-        }
     }
 
     @Test
@@ -68,41 +37,15 @@ class SubtitleModelsTest {
     }
 
     @Test
-    fun highContrastPresetUsesThickOutlineAndMatches() {
-        val customizedPlacement = SubtitleStyle(
-            scale = 1.45f,
-            placement = SubtitlePlacement.TOP,
-            marginFraction = 0.16f,
-            align = SubtitleAlign.LEFT,
-            overrideEmbedded = false,
+    fun existingStylesKeepTheirSettingsAndSummarizeTheirControls() {
+        val style = SubtitleStyleCodec.decode(
+            """{"scale":1.45,"font":"SERIF","textColor":4294307808,"placement":"TOP","background":"BAR"}""",
         )
-        val highContrast = SubtitlePreset.All.first { it.id == "high_contrast" }
-        val applied = highContrast.applyTo(customizedPlacement)
 
-        assertEquals(SubtitleWeight.BOLD, applied.weight)
-        assertEquals(SubtitleEdge.OUTLINE, applied.edge)
-        assertEquals(SubtitleBackground.NONE, applied.background)
-        assertEquals("high_contrast", applied.matchingPreset()?.id)
-        assertEquals("High contrast · 145% · Top", applied.summary())
-    }
-
-    @Test
-    fun presetsFollowPlayerConventions() {
-        // Text is never dimmed: readability comes from edge or background, not transparency.
-        SubtitlePreset.All.forEach { preset ->
-            assertEquals("Preset '${preset.label}' must keep text fully opaque", 1.0f, preset.textOpacity, 0.001f)
-        }
-        val byId = SubtitlePreset.All.associateBy { it.id }
-        assertEquals(SubtitleEdge.SHADOW, byId.getValue("default").edge)
-        assertEquals(SubtitleFont.SERIF, byId.getValue("cinema").font)
-        assertEquals(SubtitleEdge.OUTLINE, byId.getValue("high_contrast").edge)
-        assertEquals(SubtitleWeight.REGULAR, byId.getValue("minimal").weight)
-        // Four templates and only four: the bar is a box style now, not a preset.
-        assertEquals(listOf("default", "cinema", "high_contrast", "minimal"), SubtitlePreset.All.map { it.id })
-        assertEquals(4, SubtitlePreset.All.size)
-        // Every preset is a complete, distinct look: four ids, four matches.
-        val applied = SubtitlePreset.All.map { it.applyTo(SubtitleStyle()).matchingPreset()?.id }
-        assertEquals(SubtitlePreset.All.map { it.id }, applied)
+        assertEquals(SubtitleFont.SERIF, style.font)
+        assertEquals(0xFFF5EFE0L, style.textColor)
+        assertEquals(SubtitleBackground.BAR, style.background)
+        assertEquals("145% · Serif · Top", style.summary())
     }
 
     @Test

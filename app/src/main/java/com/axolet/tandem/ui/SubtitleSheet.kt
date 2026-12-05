@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,10 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,8 +78,7 @@ private val SectionGap = 14.dp
  * Subtitle customization as a popup sheet, opened from Settings with the same chrome as the
  * account, add-on and library sheets.
  *
- * One list, one scroll: the preview sits still at the top and everything you can change scrolls
- * beneath it, in the order you would tune it. The gesture bar always has clearance underneath.
+ * One scroll, with the preview pinned at the top when there is room for it.
  */
 @Composable
 fun SubtitleAppearanceSheet(
@@ -96,12 +93,13 @@ fun SubtitleAppearanceSheet(
     val displayDp = (metrics.heightPixels / metrics.density).dp
     val cap = (displayDp * 0.85f).coerceAtMost(872.dp)
     WpSheet(onDismiss = onDismiss) { sheet ->
-        // The gesture bar keeps its own strip: content and the scroll fade stop above it.
-        Column(Modifier.fillMaxWidth().height(cap).navigationBarsPadding()) {
+        val height = if (sheet.isSidePanel) Modifier.fillMaxHeight() else Modifier.height(cap)
+        Column(Modifier.fillMaxWidth().then(height).navigationBarsPadding()) {
             SubtitleCustomizerBody(
                 style = style,
                 onChange = onChange,
                 onDismiss = sheet::close,
+                sidePanel = sheet.isSidePanel,
             )
         }
     }
@@ -116,14 +114,14 @@ fun SubtitleCustomizerBody(
     onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onDismiss: () -> Unit,
     onBack: (() -> Unit)? = null,
-    compactPreview: Boolean = false,
+    sidePanel: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         SheetTitleRow("Subtitle appearance", onDismiss = onDismiss, onBack = onBack)
         SubtitleCustomizerContent(
             style = style,
             onChange = onChange,
-            compactPreview = compactPreview,
+            sidePanel = sidePanel,
             modifier = Modifier.weight(1f),
         )
     }
@@ -133,7 +131,7 @@ fun SubtitleCustomizerBody(
 private fun SubtitleCustomizerContent(
     style: SubtitleStyle,
     onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
-    compactPreview: Boolean,
+    sidePanel: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val latestOnChange = rememberUpdatedState(onChange)
@@ -155,94 +153,45 @@ private fun SubtitleCustomizerContent(
     var scene by rememberSaveable { mutableStateOf(PreviewScene.MIXED) }
     val scrollState = rememberScrollState()
 
-    val density = LocalDensity.current
-    val containerSize = LocalWindowInfo.current.containerSize
-    val config = LocalConfiguration.current
-    val widthDp = if (containerSize.width > 0) with(density) { containerSize.width.toDp() } else config.screenWidthDp.dp
-    val heightDp = if (containerSize.height > 0) with(density) { containerSize.height.toDp() } else config.screenHeightDp.dp
-    val splitPreview = !compactPreview && widthDp > heightDp && heightDp < 540.dp
-    val maxPreviewHeight = when {
-        compactPreview -> (heightDp * 0.25f).coerceIn(64.dp, 116.dp)
-        splitPreview -> (heightDp * 0.44f).coerceIn(112.dp, 210.dp)
-        else -> (heightDp * 0.22f).coerceIn(118.dp, 196.dp)
-    }
-
-    if (splitPreview) {
-        Row(modifier.fillMaxWidth()) {
-            Column(
-                Modifier
-                    .weight(0.44f)
-                    .padding(start = WpMetrics.ScreenMargin, top = 2.dp, bottom = 12.dp),
-            ) {
-                SubtitlePreview(
-                    style = style,
-                    scene = scene,
-                    maxPreviewHeight = maxPreviewHeight,
-                    onCycleScene = { scene = scene.next() },
-                )
-            }
-            ControlsColumn(
-                style = style,
-                scrollState = scrollState,
-                onChange = handleChange,
-                onCommit = commitLive,
-                modifier = Modifier.weight(0.56f),
-            )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val scrollPreview = maxHeight < 280.dp
+        val previewHeight = when {
+            scrollPreview -> 164.dp
+            sidePanel -> (maxHeight * 0.54f).coerceAtMost(220.dp)
+            else -> (maxHeight * 0.30f).coerceAtMost(196.dp)
         }
-    } else {
-        Column(modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxSize()
+                .then(if (scrollPreview) Modifier.verticalScroll(scrollState) else Modifier),
+        ) {
             SubtitlePreview(
                 style = style,
                 scene = scene,
-                maxPreviewHeight = maxPreviewHeight,
+                maxPreviewHeight = previewHeight,
+                minimumTextSize = if (sidePanel) 12.dp else 0.dp,
                 onCycleScene = { scene = scene.next() },
                 modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-                fullWidth = compactPreview,
             )
             Spacer(Modifier.height(12.dp))
             ControlsColumn(
                 style = style,
-                scrollState = scrollState,
                 onChange = handleChange,
                 onCommit = commitLive,
-                modifier = Modifier.weight(1f),
+                modifier = if (scrollPreview) Modifier else Modifier.weight(1f).verticalScroll(scrollState),
             )
         }
     }
 }
 
-/**
- * A single scroll for all the controls beneath or beside the preview.
- */
+/** All appearance controls, in the order they affect the preview. */
 @Composable
 private fun ControlsColumn(
     style: SubtitleStyle,
-    scrollState: androidx.compose.foundation.ScrollState,
     onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onCommit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxSize().verticalScroll(scrollState)) {
-        val active = style.matchingPreset()
-        InsetGroup(header = if (active == null) "Template · Custom" else "Template") {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Segmented(
-                    options = SubtitlePreset.All.map { preset ->
-                        // "Contrast" fits four equal segments; the preset keeps its full name.
-                        if (preset.id == "high_contrast") "Contrast" else preset.label
-                    },
-                    selected = SubtitlePreset.All.indexOfFirst { it.id == active?.id },
-                    onSelect = { index ->
-                        onChange(true, SubtitlePreset.All[index]::applyTo)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    trackColor = Wp.Pressed,
-                    accent = true,
-                )
-            }
-        }
-        Spacer(Modifier.height(SectionGap))
-
+    Column(modifier.fillMaxWidth()) {
         InsetGroup(header = "Type") {
             SliderSettingRow(
                 label = "Size",
@@ -403,9 +352,9 @@ private fun SubtitlePreview(
     style: SubtitleStyle,
     scene: PreviewScene,
     maxPreviewHeight: Dp,
+    minimumTextSize: Dp,
     onCycleScene: () -> Unit,
     modifier: Modifier = Modifier,
-    fullWidth: Boolean = false,
 ) {
     val sampleText = remember {
         SpannableString("Wait for me.\nThe sky is changing.").apply {
@@ -420,18 +369,15 @@ private fun SubtitlePreview(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val badgeAlign = if (style.placement == SubtitlePlacement.TOP) Alignment.BottomEnd else Alignment.TopEnd
-    val frame = if (fullWidth) {
-        Modifier.fillMaxWidth().height(maxPreviewHeight)
-    } else {
-        Modifier.heightIn(max = maxPreviewHeight).aspectRatio(16f / 9f)
-    }
 
     Box(
         modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            frame
+            Modifier
+                .heightIn(max = maxPreviewHeight)
+                .aspectRatio(16f / 9f)
                 .pressScale(pressed)
                 .clip(WpGroupShape)
                 .border(0.5.dp, Color.White.copy(alpha = 0.12f), WpGroupShape)
@@ -450,7 +396,7 @@ private fun SubtitlePreview(
             SubtitleOverlay(
                 cues = sampleCues,
                 style = style,
-                minimumTextSize = if (fullWidth) 10.dp else 0.dp,
+                minimumTextSize = minimumTextSize,
                 modifier = Modifier.fillMaxSize(),
             )
             Row(

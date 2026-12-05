@@ -2,6 +2,7 @@
 
 package com.axolet.tandem.ui
 
+import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,7 +37,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -106,6 +106,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -128,6 +129,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -1071,6 +1075,7 @@ fun SheetTitleRow(
 /** Closes the panel before changing its owner or starting a follow-up action. */
 internal class SheetDismiss(
     private val onDismiss: () -> Unit,
+    val isSidePanel: Boolean,
     private val animateOut: (() -> Unit) -> Unit,
 ) {
     fun close() = animateOut(onDismiss)
@@ -1081,7 +1086,11 @@ internal class SheetDismiss(
     }
 }
 
-/** Modal sheet shell: raised graphite, rounded top corners, custom handle. */
+@Composable
+internal fun useLandscapeSidePanel(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+/** A raised bottom sheet in portrait and a trailing panel in landscape. */
 @Composable
 internal fun WpSheet(
     onDismiss: () -> Unit,
@@ -1089,15 +1098,17 @@ internal fun WpSheet(
     /** False for a step the user must complete: swipe, scrim tap and back cannot close it. */
     dismissible: Boolean = true,
     /**
-     * False draws the sheet inside the current window instead of a ModalBottomSheet dialog.
+     * False draws the sheet inside the current window instead of opening a dialog.
      * The player uses that so no second window can take focus and bring the system bars back
      * while a film is playing.
      */
     modal: Boolean = true,
-    sidePanel: Boolean = false,
+    /** Keep native content, such as a trailer WebView, attached when its dialog rotates. */
+    retainContentOnRotation: Boolean = false,
     onBackToParent: (() -> Unit)? = null,
     content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
+    val sidePanel = useLandscapeSidePanel()
     val density = LocalDensity.current
     val containerHeightPx = LocalWindowInfo.current.containerSize.height
     val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -1107,17 +1118,39 @@ internal fun WpSheet(
     } else {
         LocalConfiguration.current.screenHeightDp.dp + safeTop + navBottom
     }
-    if (!modal) {
-        InlineSheet(
-            onDismiss = onDismiss,
-            dismissible = dismissible,
-            windowHeightDp = windowHeightDp,
-            safeTop = safeTop,
-            modifier = modifier,
-            sidePanel = sidePanel,
-            onBack = onBackToParent,
-            content = content,
-        )
+    if (!modal || sidePanel || retainContentOnRotation) {
+        val overlay: @Composable () -> Unit = {
+            SheetOverlay(
+                onDismiss = onDismiss,
+                dismissible = dismissible,
+                windowHeightDp = windowHeightDp,
+                safeTop = safeTop,
+                modifier = modifier,
+                sidePanel = sidePanel,
+                onBack = onBackToParent,
+                content = content,
+            )
+        }
+        if (modal) {
+            Dialog(
+                onDismissRequest = {},
+                properties = DialogProperties(
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false,
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+            ) {
+                val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+                DisposableEffect(window) {
+                    window?.setDimAmount(0f)
+                    onDispose { }
+                }
+                DialogBackDispatcher(overlay)
+            }
+        } else {
+            overlay()
+        }
         return
     }
     // Keep modal sheets cleanly below the status bar with iOS-like breathing room above the handle.
@@ -1139,7 +1172,7 @@ internal fun WpSheet(
             (pendingClose ?: latestOnDismiss)()
         }
     }
-    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
+    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }, isSidePanel = false) { action ->
         if (pendingClose == null && !finished) {
             pendingClose = action
             scope.launch {
@@ -1188,9 +1221,8 @@ internal fun WpSheet(
 
 internal fun sidePanelWidth(windowWidth: Dp): Dp = minOf(windowWidth * 0.55f, 388.dp)
 
-/** The in-window sheet: same look as [WpSheet], no dialog window, no focus loss. */
 @Composable
-private fun InlineSheet(
+private fun SheetOverlay(
     onDismiss: () -> Unit,
     dismissible: Boolean,
     windowHeightDp: Dp,
@@ -1202,11 +1234,13 @@ private fun InlineSheet(
 ) {
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     var pendingClose by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }) { action ->
+    val sheet = SheetDismiss(onDismiss = { latestOnDismiss() }, isSidePanel = sidePanel) { action ->
         if (pendingClose == null) pendingClose = action
     }
     val hiddenFraction = remember { Animatable(1f) }
     val backPreview = remember { Animatable(0f) }
+    var bottomDrag by remember(sidePanel) { mutableFloatStateOf(0f) }
+    val dismissDistance = with(LocalDensity.current) { 56.dp.toPx() }
     LaunchedEffect(pendingClose) {
         val action = pendingClose
         hiddenFraction.animateTo(
@@ -1215,7 +1249,7 @@ private fun InlineSheet(
         )
         action?.invoke()
     }
-    SheetBack(dismissible, backPreview, onBack) {
+    SheetBack(dismissible, backPreview, onBack.takeIf { pendingClose == null }) {
         if (pendingClose == null) sheet.close()
     }
 
@@ -1247,20 +1281,23 @@ private fun InlineSheet(
                 .graphicsLayer {
                     val hidden = hiddenFraction.value
                     val offset = hidden + (1f - hidden) * 0.24f * backPreview.value
-                    if (sidePanel) translationX = size.width * offset else translationY = size.height * offset
+                    if (sidePanel) {
+                        translationX = size.width * offset
+                    } else {
+                        translationY = size.height * offset + bottomDrag * (1f - offset)
+                    }
                 }
                 .clip(shape)
                 .background(Wp.Raised)
                 // Swallow taps on the panel so the video behind it never toggles controls.
                 .pointerInput(Unit) { detectTapGestures {} }
-                .navigationBarsPadding()
                 .then(
                     if (sidePanel) {
                         Modifier.windowInsetsPadding(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
                         )
                     } else {
-                        Modifier
+                        Modifier.navigationBarsPadding()
                     },
                 )
                 .padding(top = if (sidePanel) 4.dp else 0.dp, bottom = 6.dp),
@@ -1268,7 +1305,19 @@ private fun InlineSheet(
             // The handle is part of the panel, so it is centered here rather than relying on the
             // Material sheet's own dragHandle slot, which the in-window variant does not use.
             if (!sidePanel) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+                Box(
+                    Modifier.fillMaxWidth().draggable(
+                        state = rememberDraggableState { delta ->
+                            bottomDrag = (bottomDrag + delta).coerceAtLeast(0f)
+                        },
+                        orientation = Orientation.Vertical,
+                        enabled = dismissible && pendingClose == null,
+                        onDragStopped = {
+                            if (bottomDrag >= dismissDistance) sheet.close() else bottomDrag = 0f
+                        },
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) { SheetHandle() }
             }
             CompositionLocalProvider(LocalRaisedSurface provides true) { content(sheet) }
         }

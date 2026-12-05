@@ -146,7 +146,10 @@ private fun ProfileOnboarding(model: TandemModel) {
     var name by remember { mutableStateOf("") }
     val canContinue = name.isNotBlank()
     WpSheet(onDismiss = model::dismissProfilePrompt) { sheet ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
                 IconButtonPlain(

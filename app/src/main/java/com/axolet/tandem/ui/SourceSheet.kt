@@ -84,8 +84,9 @@ fun SourceSheet(model: TandemModel, state: UiState) {
             else -> {
                 SheetTitleRow("Sources", onDismiss = sheet::close)
                 FilterRow(entries, filter, onChange = { filter = it })
+                val listSize = if (sheet.isSidePanel) Modifier.weight(1f) else Modifier.heightIn(max = maxListHeight)
                 LazyColumn(
-                    Modifier.heightIn(max = maxListHeight),
+                    listSize.fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 4.dp),
                 ) {
                     if (visible.isEmpty()) {

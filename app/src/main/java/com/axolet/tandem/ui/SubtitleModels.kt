@@ -85,79 +85,6 @@ object SubtitleColors {
     }
 }
 
-/**
- * Curated text templates. Size, background, and placement are independent preferences.
- *
- * They follow player convention rather than arbitrary taste: subtitle text is always fully
- * opaque, and presets differ by typeface, weight and edge treatment. Readability comes from
- * the outline, the shadow or the user's background box.
- */
-@Immutable
-data class SubtitlePreset(
-    val id: String,
-    val label: String,
-    val font: SubtitleFont,
-    val weight: SubtitleWeight,
-    val textColor: Long,
-    val textOpacity: Float,
-    val edge: SubtitleEdge,
-) {
-    fun applyTo(current: SubtitleStyle): SubtitleStyle = current.copy(
-        font = font,
-        weight = weight,
-        textColor = textColor,
-        textOpacity = textOpacity,
-        edge = edge,
-    ).normalized()
-
-    fun matches(style: SubtitleStyle): Boolean {
-        val clean = style.normalized()
-        return clean.font == font && clean.weight == weight && clean.textColor == textColor &&
-            approxEqual(clean.textOpacity, snap(textOpacity, 0.05f)) && clean.edge == edge
-    }
-
-    companion object {
-        val All = listOf(
-            SubtitlePreset(
-                id = "default",
-                label = "Default",
-                font = SubtitleFont.SANS,
-                weight = SubtitleWeight.MEDIUM,
-                textColor = 0xFFFFFFFFL,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.SHADOW,
-            ),
-            SubtitlePreset(
-                id = "cinema",
-                label = "Cinema",
-                font = SubtitleFont.SERIF,
-                weight = SubtitleWeight.MEDIUM,
-                textColor = 0xFFF5EFE0L,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.SHADOW,
-            ),
-            SubtitlePreset(
-                id = "high_contrast",
-                label = "High contrast",
-                font = SubtitleFont.SANS,
-                weight = SubtitleWeight.BOLD,
-                textColor = 0xFFFFFFFFL,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.OUTLINE,
-            ),
-            SubtitlePreset(
-                id = "minimal",
-                label = "Minimal",
-                font = SubtitleFont.SANS,
-                weight = SubtitleWeight.REGULAR,
-                textColor = 0xFFFFFFFFL,
-                textOpacity = 1.0f,
-                edge = SubtitleEdge.SHADOW,
-            ),
-        )
-    }
-}
-
 @Immutable
 @Serializable
 data class SubtitleStyle(
@@ -184,15 +111,11 @@ data class SubtitleStyle(
         marginFraction = snap(marginFraction.coerceIn(0f, MAX_MARGIN_FRACTION), 0.01f),
     )
 
-    fun matchingPreset(): SubtitlePreset? = SubtitlePreset.All.firstOrNull { it.matches(this) }
-
     fun summary(): String {
         val clean = normalized()
         if (clean == SubtitleStyle()) return "Default"
         val pct = "${(clean.scale * 100).roundToInt()}%"
-        val preset = clean.matchingPreset()?.label
-        val head = preset ?: "Custom"
-        return "$head · $pct · ${clean.placement.label}"
+        return "$pct · ${clean.font.label} · ${clean.placement.label}"
     }
 
     companion object {
@@ -224,5 +147,3 @@ object SubtitleStyleCodec {
 
 private fun snap(value: Float, step: Float): Float =
     ((value / step).roundToInt() * step).let { (it * 100f).roundToInt() / 100f }
-
-private fun approxEqual(a: Float, b: Float): Boolean = kotlin.math.abs(a - b) < 0.02f

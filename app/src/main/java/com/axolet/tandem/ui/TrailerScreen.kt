@@ -71,7 +71,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 internal fun TrailerFlyout(videoIds: List<String>, title: String, onDismiss: () -> Unit) {
-    WpSheet(onDismiss = onDismiss) { sheet ->
+    WpSheet(onDismiss = onDismiss, retainContentOnRotation = true) { sheet ->
         Row(
             Modifier
                 .fillMaxWidth()
