@@ -1,3 +1,7 @@
+Tandem 0.1.42
+
+- If a future release changes the app's package name or signing key, Tandem now says so before downloading anything. Android cannot install that over the copy on the phone, so the update sheet explains it and opens the download page instead of failing at the end of the download.
+
 Tandem 0.1.41
 
 - About Tandem is tidier: the app mark fills its tile, one Links list holds the website and the source code, and the licence sits in a single entry. The Stremio note stays at the bottom of Settings.

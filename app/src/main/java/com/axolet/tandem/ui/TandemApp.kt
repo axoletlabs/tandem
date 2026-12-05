@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.axolet.tandem.LocalInPictureInPicture
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.sync.GuestRequest
+import com.axolet.tandem.update.UpdatePhase
 import kotlinx.coroutines.delay
 
 /**
@@ -503,7 +504,8 @@ private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier 
             )
             Spacer(Modifier.width(10.dp))
             WpText(
-                "Tandem ${manifest?.versionName.orEmpty()} is available",
+                if (state.update.phase == UpdatePhase.MIGRATION) "Tandem ${manifest?.versionName.orEmpty()} needs a manual install"
+                else "Tandem ${manifest?.versionName.orEmpty()} is available",
                 WpType.Sub,
                 Wp.Label,
                 maxLines = 1,

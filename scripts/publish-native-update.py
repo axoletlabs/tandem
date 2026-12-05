@@ -4,22 +4,45 @@
 Install on the delivery server as /usr/local/bin/tandem-publish.
 Use as a forced command on a dedicated SSH key; no shell or SCP access is needed.
 The manifest is replaced last and points at immutable versioned APKs.
+
+Identity changes (another package name or signing key) cannot be installed over the old app, so
+they are refused unless the receiver runs with TANDEM_IDENTITY_CHANGE=1 and the published
+manifest carried identityNotice. Sequence for such a release:
+
+  1. publish the last build on the old identity with --identity-notice on its manifest;
+  2. wait until that notice build is out;
+  3. run the receiver once with TANDEM_IDENTITY_CHANGE=1 for the new-identity build.
 """
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tarfile
 import tempfile
+from urllib.parse import urlparse
 import zipfile
 
 # Allowed one-time resets of the versionCode line: (currently published, new). The published
 # 3001-3005 line was retired in favour of 10, 11, 12, ... so the first release of the new line
 # is legitimately lower. Every other downgrade stays refused.
 LINE_RESETS = {(3005, 10), (3004, 10)}
+
+# An identity change (another package or another signing key) cannot be installed over the old
+# app. Accepting one is a deliberate act on the delivery server, never something a CI job can do
+# by accident: the receiver runs with this variable set only for that publish.
+IDENTITY_CHANGE_ENV = "TANDEM_IDENTITY_CHANGE"
+
+
+def identity_of(manifest):
+    """The app identity a manifest claims, or None when it claims none (older manifests)."""
+    package, signer = manifest.get("packageName"), manifest.get("signerSha256")
+    if isinstance(package, str) and isinstance(signer, str):
+        return package, signer
+    return None
 
 destination = Path("/srv/tandem-apk")
 destination.mkdir(exist_ok=True, parents=True)
@@ -46,6 +69,19 @@ with (destination / ".tandem-publish.lock").open("w") as lock:
         code = manifest.get("versionCode")
         if type(code) is not int or code < 1 or not isinstance(manifest.get("versionName"), str) or not isinstance(manifest.get("changelog"), str):
             raise SystemExit("Invalid manifest")
+        package, signer = manifest.get("packageName"), manifest.get("signerSha256")
+        if (package is None) != (signer is None):
+            raise SystemExit("Manifest names half an identity")
+        if package is not None:
+            if not isinstance(package, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", package):
+                raise SystemExit("Invalid package name")
+            if not isinstance(signer, str) or not re.fullmatch(r"[0-9a-f]{64}", signer):
+                raise SystemExit("Invalid signing certificate digest")
+        page = manifest.get("pageUrl")
+        if page is not None:
+            parsed_page = urlparse(page) if isinstance(page, str) else None
+            if parsed_page is None or parsed_page.scheme != "https" or not parsed_page.netloc or parsed_page.username or parsed_page.password:
+                raise SystemExit("Update page must be a secure HTTPS address")
         accepted_urls = {
             f"https://{host}/apk/tandem-{code}.apk"
             for host in ("tandem.axolet.com",)
@@ -82,6 +118,21 @@ with (destination / ".tandem-publish.lock").open("w") as lock:
                 if (published["versionCode"], code) not in LINE_RESETS:
                     raise SystemExit("Refusing an older update")
                 print(f"Code line reset {published['versionCode']} -> {code}", file=sys.stderr)
+            # A different package or signing key is a different app; installed builds cannot
+            # take it as an update. Only accept it after the old line shipped its notice.
+            old_identity, new_identity = identity_of(published), identity_of(manifest)
+            if old_identity and new_identity and old_identity != new_identity:
+                if os.environ.get(IDENTITY_CHANGE_ENV) != "1":
+                    raise SystemExit(
+                        "Refusing an app identity change: enable TANDEM_IDENTITY_CHANGE=1 on the "
+                        "receiver for this one publish"
+                    )
+                if published.get("identityNotice") is not True:
+                    raise SystemExit(
+                        "Refusing an app identity change: publish the last build on the old "
+                        "identity with its manual-install notice first"
+                    )
+                print(f"App identity change {old_identity} -> {new_identity}", file=sys.stderr)
             # The newest release may be rebuilt and republished before anyone installs it (a
             # failed client fix, a retried job). Older versions are history and stay immutable.
             same_release = code == published["versionCode"]

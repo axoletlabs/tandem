@@ -29,4 +29,28 @@ class UpdatePolicyTest {
             assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", UpdatePolicy.sha256(file))
         } finally { file.delete() }
     }
+
+    @Test fun validatesAndNormalizesIdentityFields() {
+        val claimed = valid.copy(packageName = "com.axolet.tandem", signerSha256 = "B".repeat(64), pageUrl = "https://tandem.axolet.com/")
+        assertEquals("b".repeat(64), UpdatePolicy.validate(claimed).signerSha256)
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(packageName = "not a package")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(signerSha256 = "nope")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(pageUrl = "http://tandem.axolet.com/")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(pageUrl = "https://user:password@tandem.axolet.com/")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(packageName = "com.axolet.tandem")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(signerSha256 = "a".repeat(64))) }
+    }
+
+    @Test fun migrationIsOnlyForAnotherIdentity() {
+        val same = valid.copy(packageName = "com.axolet.tandem", signerSha256 = "A".repeat(64))
+        // A manifest without identity fields is the same app, as every earlier release was.
+        assertFalse(UpdatePolicy.requiresMigration(valid, "com.axolet.tandem", listOf("b".repeat(64))))
+        assertFalse(UpdatePolicy.requiresMigration(same, "com.axolet.tandem", listOf("a".repeat(64))))
+        assertTrue(UpdatePolicy.requiresMigration(same, "com.axolet.cinepair", listOf("a".repeat(64))))
+        assertTrue(UpdatePolicy.requiresMigration(same, "com.axolet.tandem", listOf("b".repeat(64))))
+        // A key rotated with a lineage still matches through an older trusted certificate.
+        assertFalse(UpdatePolicy.requiresMigration(same, "com.axolet.tandem", listOf("b".repeat(64), "a".repeat(64))))
+        // With no installed certificate to compare, the install-time check stays in charge.
+        assertFalse(UpdatePolicy.requiresMigration(same, "com.axolet.tandem", emptyList()))
+    }
 }

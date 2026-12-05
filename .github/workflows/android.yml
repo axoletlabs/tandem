@@ -91,11 +91,20 @@ jobs:
           # mirror serves the old package's manifest and would point this release nowhere.
           APK_BASE="https://tandem.axolet.com/apk"
           echo "apk base: $APK_BASE"
+          # Set the repository variable TANDEM_IDENTITY_NOTICE=true for the last build on the old
+          # identity: its manifest then tells the publisher a manual install is coming. Clear it
+          # again before the new-identity build, whose publisher run needs TANDEM_IDENTITY_CHANGE=1.
+          NOTICE_ARG=""
+          if [ "${{ vars.TANDEM_IDENTITY_NOTICE }}" = "true" ]; then NOTICE_ARG="--identity-notice"; fi
           python3 scripts/create-update-manifest.py out/tandem.apk \
             --alt-apk out/tandem-armv7.apk \
             --base-url "$APK_BASE" \
             --version-code "$VERSION_CODE" \
             --version-name "$VERSION_NAME" \
+            --package-name com.axolet.tandem \
+            --signer-sha256 "$TANDEM_CERT_SHA256" \
+            --page-url https://tandem.axolet.com/ \
+            $NOTICE_ARG \
             --changelog CHANGELOG.md --output out/latest.json
       - uses: actions/upload-artifact@v4
         with:

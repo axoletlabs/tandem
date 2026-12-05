@@ -307,7 +307,7 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
     val update = state.update
     val updateReady = update.available != null && update.phase in setOf(
         UpdatePhase.AVAILABLE, UpdatePhase.READY, UpdatePhase.DOWNLOADING,
-        UpdatePhase.VERIFYING, UpdatePhase.INSTALLING,
+        UpdatePhase.VERIFYING, UpdatePhase.INSTALLING, UpdatePhase.MIGRATION,
     )
     val onRowTap: () -> Unit = if (updateReady) {
         { model.showUpdateSheet(true) }
@@ -323,6 +323,7 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
                     UpdatePhase.DOWNLOADING -> "Downloading"
                     UpdatePhase.VERIFYING -> "Verifying"
                     UpdatePhase.INSTALLING -> "Installing"
+                    UpdatePhase.MIGRATION -> "New app version"
                     UpdatePhase.UP_TO_DATE -> "Up to date"
                     UpdatePhase.ERROR -> "Couldn't check"
                     else -> "Check for updates"
@@ -364,12 +365,20 @@ private fun UpdateRows(model: TandemModel, state: UiState) {
             }
         }
     }
-    update.error?.takeIf { update.phase == UpdatePhase.ERROR }?.let { error ->
+    update.error?.let { error ->
         GroupDivider()
-        GroupRow(onClick = if (update.available != null) model::downloadUpdate else model::checkForUpdates) {
+        GroupRow(onClick = when (update.phase) {
+            UpdatePhase.MIGRATION -> model::openUpdatePage
+            else -> if (update.available != null) model::downloadUpdate else model::checkForUpdates
+        }) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 WpText(error, WpType.Sub, Wp.Red, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                WpText("Try again", WpType.SubMedium, Wp.Accent, Modifier.padding(top = 4.dp))
+                WpText(
+                    if (update.phase == UpdatePhase.MIGRATION) "Open the download page" else "Try again",
+                    WpType.SubMedium,
+                    Wp.Accent,
+                    Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
@@ -385,6 +394,7 @@ private fun updateStatus(update: UpdateState): String = when (update.phase) {
     UpdatePhase.DOWNLOADING -> "Tandem ${update.available?.versionName.orEmpty()} is downloading."
     UpdatePhase.VERIFYING -> "Checking the download…"
     UpdatePhase.INSTALLING -> "Finish in the Android installer."
+    UpdatePhase.MIGRATION -> "Android can't upgrade this one in place. Open for the download page."
     UpdatePhase.ERROR -> "Tap to try again."
 }
 

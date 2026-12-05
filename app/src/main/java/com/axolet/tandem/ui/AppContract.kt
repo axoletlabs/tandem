@@ -291,6 +291,7 @@ interface TandemModel {
     fun showUpdateSheet(show: Boolean)
     fun downloadUpdate()
     fun installUpdate()
+    fun openUpdatePage()
     fun dismissUpdate()
     fun toggleLibrary(item: MediaItem)
     fun addToLibrary(item: MediaItem)

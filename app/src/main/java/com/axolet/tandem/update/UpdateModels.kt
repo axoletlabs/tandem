@@ -15,9 +15,27 @@ data class UpdateManifest(
     /** 32-bit ARM download, for phones that cannot run the arm64 split. */
     val urlArmv7: String? = null,
     val sha256Armv7: String? = null,
+    /**
+     * The package this release installs as. Present only when the app identity matters: a build
+     * with another package name is a separate app and Android cannot install it over this one.
+     * Old manifests omit it and are treated as the same app.
+     */
+    val packageName: String? = null,
+    /**
+     * SHA-256 of the release signing certificate. When the key is rotated this is the lineage
+     * root, which the installed build still trusts; a build signed by an unrelated key cannot
+     * replace it.
+     */
+    val signerSha256: String? = null,
+    /** Where to send a person when this release cannot be installed as an update. */
+    val pageUrl: String? = null,
 )
 
-enum class UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY, INSTALLING, UP_TO_DATE, ERROR }
+/**
+ * `MIGRATION` means the new build is a different app identity (package or signing key), so the
+ * Android installer refuses it. Nothing is downloaded; the sheet explains and offers the page.
+ */
+enum class UpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY, INSTALLING, UP_TO_DATE, ERROR, MIGRATION }
 
 data class UpdateState(
     val phase: UpdatePhase = UpdatePhase.IDLE,

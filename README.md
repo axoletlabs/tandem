@@ -23,6 +23,11 @@ device. ARM64 and ARMv7 builds are published; most phones want the ARM64 one.
 The app updates itself: when a new build is published, Tandem offers it in Settings and installs
 it after verifying the checksum and signature.
 
+A release that changes the app's package name or signing key cannot be installed in place: Android
+treats it as a different app. Tandem checks the identity in the update manifest before downloading
+anything and, in that case, says so and opens the download page instead. The Stremio account
+brings the library, watched state and resume points back after the manual install.
+
 ## Building from source
 
     git clone https://github.com/axoletlabs/tandem.git

@@ -2694,6 +2694,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
     override fun downloadUpdate() = updater.download()
     override fun installUpdate() = updater.install()
+    override fun openUpdatePage() = updater.openPage()
     override fun dismissUpdate() = updater.dismiss()
     fun onResume() {
         if (firstFrame.isCompleted) updater.onResume()

@@ -2,7 +2,9 @@ package com.axolet.tandem.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -54,6 +56,19 @@ class UpdateManager(
                     cacheDirectory.listFiles()?.filter { it != readyFile }?.forEach { it.delete() }
                 }
                 val manifest = fetchManifest()
+                // A package rename or a new signing key makes this a separate app: the installer
+                // would refuse it, so nothing is downloaded until the person installs it himself.
+                if (UpdatePolicy.requiresMigration(manifest, context.packageName, installedSignerDigests())) {
+                    withContext(Dispatchers.IO) { cacheDirectory.deleteRecursively() }
+                    readyFile = null
+                    val previous = mutableState.value
+                    mutableState.value = UpdateState(
+                        phase = UpdatePhase.MIGRATION,
+                        available = manifest,
+                        dismissed = previous.dismissed && previous.available?.versionCode == manifest.versionCode,
+                    )
+                    return@launch
+                }
                 val previous = mutableState.value
                 val ready = readyFile
                 val stillReady = withContext(Dispatchers.IO) {
@@ -107,6 +122,8 @@ class UpdateManager(
 
     fun download() {
         if (clearingCache || cacheInUse) return
+        // A different app identity cannot be installed over this build; the sheet offers the page.
+        if (state.value.phase == UpdatePhase.MIGRATION) return
         val manifest = state.value.available ?: return
         val (url, expectedSha) = UpdatePolicy.downloadFor(manifest, android.os.Build.SUPPORTED_ABIS)
         if (state.value.phase == UpdatePhase.READY && readyFile?.exists() == true) { install(); return }
@@ -191,6 +208,30 @@ class UpdateManager(
         }
     }
 
+    /**
+     * SHA-256 digests of every certificate this installation trusts, including the rotation
+     * history, so a key rotated with a signing lineage still matches the manifest.
+     */
+    @Suppress("DEPRECATION")
+    private fun installedSignerDigests(): List<String> {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        return context.packageManager.getPackageInfo(context.packageName, flags).certificates()
+            .map { signature ->
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+            }
+            .distinct()
+    }
+
+    /** The certificates that signed this APK plus, on Android 9+, its rotation history. */
+    @Suppress("DEPRECATION")
+    private fun PackageInfo.certificates(): List<Signature> {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val signing = signingInfo ?: return emptyList()
+            return signing.apkContentsSigners.orEmpty().toList() + signing.signingCertificateHistory.orEmpty().toList()
+        }
+        return signatures.orEmpty().toList()
+    }
+
     @Suppress("DEPRECATION")
     private fun verifyPackage(file: File, manifest: UpdateManifest) {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
@@ -200,9 +241,12 @@ class UpdateManager(
         val code = if (Build.VERSION.SDK_INT >= 28) downloaded.longVersionCode else downloaded.versionCode.toLong()
         if (downloaded.packageName != context.packageName || code != manifest.versionCode.toLong())
             throw IOException("The APK does not match this app or update version.")
-        val expected = if (Build.VERSION.SDK_INT >= 28) installed.signingInfo?.apkContentsSigners else installed.signatures
-        val actual = if (Build.VERSION.SDK_INT >= 28) downloaded.signingInfo?.apkContentsSigners else downloaded.signatures
-        if (expected.isNullOrEmpty() || actual.isNullOrEmpty() || !expected.all { signature -> actual.any { it == signature } })
+        // One shared certificate is enough: an ordinary update signs with the same key, and a
+        // rotated key signs with an ancestor this installation still trusts. The Android
+        // installer verifies the lineage itself before it replaces anything.
+        val trusted = installed.certificates()
+        val offered = downloaded.certificates()
+        if (trusted.isEmpty() || offered.none { candidate -> trusted.any { it == candidate } })
             throw IOException("The APK was signed with a different key. It cannot update this installation.")
     }
 
@@ -222,6 +266,17 @@ class UpdateManager(
             mutableState.value = state.value.copy(phase = UpdatePhase.INSTALLING)
         } catch (e: Exception) {
             mutableState.value = state.value.copy(phase = UpdatePhase.ERROR, error = "Could not open the Android installer: ${e.message}")
+        }
+    }
+
+    /** The download page for a release the installer cannot upgrade in place. */
+    fun openPage() {
+        val url = state.value.available?.pageUrl?.takeIf { it.isNotBlank() } ?: UpdatePolicy.INSTALL_PAGE
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            mutableState.value = mutableState.value.copy(error = null)
+        } catch (e: Exception) {
+            mutableState.value = mutableState.value.copy(error = "Could not open the download page: ${e.message}")
         }
     }
 

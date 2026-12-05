@@ -60,7 +60,23 @@ fun UpdateSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                     .padding(top = 8.dp, bottom = 20.dp),
             ) {
                 UpdateVersion(manifest?.versionName ?: BuildConfig.VERSION_NAME)
-                if (update.phase == UpdatePhase.ERROR) {
+                if (update.phase == UpdatePhase.MIGRATION) {
+                    Spacer(Modifier.height(16.dp))
+                    val separateApp = manifest?.packageName?.let { it != BuildConfig.APPLICATION_ID } ?: false
+                    WpText(
+                        if (separateApp) {
+                            "This release installs as a separate app, so Android can't upgrade this " +
+                                "copy. Install it from the download page, then remove this one. " +
+                                "Signing in to Stremio brings your library back."
+                        } else {
+                            "This release is signed with a new key, so Android can't install it " +
+                                "over this copy. Uninstall Tandem, then install it from the " +
+                                "download page. Signing in to Stremio brings your library back."
+                        },
+                        WpType.Sub,
+                    )
+                }
+                if (update.error != null) {
                     Spacer(Modifier.height(16.dp))
                     WpText(
                         update.error ?: "The update couldn't be completed.",
@@ -144,6 +160,7 @@ private fun UpdateAction(model: TandemModel, update: UpdateState) {
             modifier = Modifier.fillMaxWidth(),
         )
         UpdatePhase.AVAILABLE -> PrimaryButton("Download", model::downloadUpdate, Modifier.fillMaxWidth())
+        UpdatePhase.MIGRATION -> PrimaryButton("Open download page", model::openUpdatePage, Modifier.fillMaxWidth())
         UpdatePhase.CHECKING -> UpdateStatus("Checking for updates…", checking = true)
         UpdatePhase.UP_TO_DATE -> UpdateStatus("Tandem is up to date.")
         UpdatePhase.IDLE -> PrimaryButton("Check for updates", model::checkForUpdates, Modifier.fillMaxWidth())
