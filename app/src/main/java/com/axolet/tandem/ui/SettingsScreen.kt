@@ -289,8 +289,6 @@ private fun SettingsIndex(
                     value = if (state.addons.isEmpty()) null else "$enabledAddons enabled",
                     onClick = { model.showAddons(true) },
                 )
-                GroupDivider()
-                ArtworkRow()
             }
         }
 
@@ -639,6 +637,8 @@ private fun StorageSheet(model: TandemModel, state: UiState, onDismiss: () -> Un
                     }
                 }
             }
+            Spacer(Modifier.height(18.dp))
+            ArtworkLoadingStatus()
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
@@ -792,27 +792,26 @@ private fun StorageBucketRow(bucket: StorageBucket, canClear: Boolean, onClear: 
 
 /** Poster pipeline health, so a blank grid can be diagnosed on the phone itself. */
 @Composable
-private fun ArtworkRow() {
+private fun ArtworkLoadingStatus() {
     val diagnostics by ImageDiagnostics.state.collectAsState()
     val failure = diagnostics.lastFailure
-    GroupRow(onClick = null) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            WpText("Artwork loading", WpType.Body, Wp.Label)
+    Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.GroupTextInset)) {
+        WpText("Artwork loading", WpType.SubMedium, Wp.Label, Modifier.semantics { heading() })
+        WpText(
+            diagnostics.summary ?: "No posters loaded yet",
+            WpType.Sub,
+            if (diagnostics.loaded == 0 && diagnostics.failed > 0) Wp.Red else Wp.SecondaryLabel,
+            Modifier.padding(top = 3.dp),
+        )
+        if (failure != null && failure.host != "unknown") {
             WpText(
-                diagnostics.summary ?: "No posters loaded yet",
-                WpType.Sub,
-                if (diagnostics.loaded == 0 && diagnostics.failed > 0) Wp.Red else Wp.SecondaryLabel,
+                "Last failure on ${failure.host} · ${failure.reason}",
+                WpType.Micro,
+                Wp.SecondaryLabel,
+                Modifier.padding(top = 3.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (failure != null && failure.host != "unknown") {
-                WpText(
-                    "Last failure: ${failure.host} · ${failure.reason}",
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 1.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
