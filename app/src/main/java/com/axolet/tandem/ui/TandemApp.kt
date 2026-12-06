@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -74,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.axolet.tandem.LocalInPictureInPicture
+import com.axolet.tandem.R
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.update.UpdatePhase
@@ -243,14 +248,19 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
                 .width(layout.railWidth)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(start = 12.dp, end = 6.dp, top = if (short) 6.dp else 14.dp, bottom = 8.dp)
                 .verticalScroll(rememberScrollState())
-                .clip(WpGroupShape)
-                .background(Wp.Group)
-                .padding(4.dp),
+                .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
+                .selectableGroup(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp),
         ) {
+            Image(
+                painterResource(R.drawable.tandem_foreground),
+                contentDescription = null,
+                modifier = Modifier.size(if (short) 54.dp else 64.dp),
+            )
             destinations.forEach { (tab, label, icon) ->
-                TabItem(label, icon, selected == tab, Modifier.fillMaxWidth().height(48.dp), rail = true) {
+                TabItem(label, icon, selected == tab, Modifier.fillMaxWidth(), rail = true) {
                     select(tab)
                 }
             }
@@ -258,7 +268,7 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
     } else {
         Column(modifier.fillMaxWidth().background(Wp.Canvas).navigationBarsPadding()) {
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
-            Row(Modifier.fillMaxWidth().height(49.dp)) {
+            Row(Modifier.fillMaxWidth().height(49.dp).selectableGroup()) {
                 destinations.forEach { (tab, label, icon) ->
                     TabItem(label, icon, selected == tab, Modifier.weight(1f).fillMaxSize()) {
                         select(tab)
@@ -289,27 +299,31 @@ private fun TabItem(
             haptics.tap()
             onClick()
         }
-    if (rail) {
-        Row(
-            target
-                .background(if (isSelected || pressed) Wp.Raised else Color.Transparent)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(19.dp))
-            WpText(label, WpType.Caption, if (isSelected) color else Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    } else {
-        Column(
-            target,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
+    Column(
+        target.then(if (rail) Modifier.heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 4.dp) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (rail) {
+            Box(
+                Modifier.size(width = 48.dp, height = 30.dp).clip(WpButtonShape)
+                    .background(if (isSelected) Wp.Accent.copy(alpha = 0.16f) else if (pressed) Wp.Group else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
+            }
+        } else {
             Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
-            Spacer(Modifier.height(3.dp))
-            WpText(label, WpType.Caption, color, maxLines = 1, overflow = TextOverflow.Clip)
         }
+        Spacer(Modifier.height(3.dp))
+        WpText(
+            label,
+            WpType.Caption,
+            if (rail && isSelected) Wp.Label else color,
+            textAlign = TextAlign.Center,
+            maxLines = if (rail) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

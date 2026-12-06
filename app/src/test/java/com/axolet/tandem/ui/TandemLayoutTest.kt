@@ -10,7 +10,7 @@ class TandemLayoutTest {
     @Test
     fun navigationMovesAtTheMediumWidthBoundary() {
         assertEquals(0.dp, TandemLayout(599.dp, 800.dp).railWidth)
-        assertEquals(132.dp, TandemLayout(600.dp, 800.dp).railWidth)
+        assertEquals(84.dp, TandemLayout(600.dp, 800.dp).railWidth)
     }
 
     @Test
@@ -22,7 +22,26 @@ class TandemLayoutTest {
         assertTrue(phone.short)
         assertFalse(phone.expanded)
         assertTrue(tablet.expanded)
-        assertTrue(phone.catalogPosterWidth < tablet.catalogPosterWidth)
+        val phoneShelf = discoverShelves(800.dp, 300.dp, phone)
+        val tabletShelf = discoverShelves(800.dp, 590.dp, tablet)
+        assertTrue(phoneShelf.posterWidth < tabletShelf.posterWidth)
+    }
+
+    @Test
+    fun wideShelfLeavesRoomForSixPostersAndTheNextEdge() {
+        val width = 820.dp
+        val shelves = discoverShelves(width, 382.dp, TandemLayout(940.dp, 424.dp))
+        val usedBySix = shelves.gutter + shelves.posterWidth * 6 + shelves.posterGap * 5
+        val fullSeventh = usedBySix + shelves.posterGap + shelves.posterWidth
+
+        assertTrue(usedBySix + shelves.posterGap < width)
+        assertTrue(fullSeventh > width)
+    }
+
+    @Test
+    fun narrowDiscoverKeepsTheOriginalPosterWidth() {
+        val layout = TandemLayout(380.dp, 830.dp)
+        assertEquals(116.dp, discoverShelves(380.dp, 760.dp, layout).posterWidth)
     }
 
     @Test

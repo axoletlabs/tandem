@@ -22,15 +22,10 @@ internal data class TandemLayout(val width: Dp, val height: Dp) {
     val expanded: Boolean get() = width >= 840.dp && !short
     val railWidth: Dp get() = when {
         !wide -> 0.dp
-        expanded -> 152.dp
-        else -> 132.dp
+        expanded -> 96.dp
+        else -> 84.dp
     }
     val landscape: Boolean get() = width > height
-    val catalogPosterWidth: Dp get() = when {
-        wide && short -> 96.dp
-        expanded -> 138.dp
-        else -> 116.dp
-    }
 }
 
 internal val LocalTandemLayout = staticCompositionLocalOf { TandemLayout(360.dp, 800.dp) }
