@@ -6,6 +6,7 @@ import com.axolet.tandem.engine.normalizeEngineAddress
 import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.EnginePreset
+import com.axolet.tandem.ui.LayoutMode
 import com.axolet.tandem.ui.LibrarySource
 import com.axolet.tandem.ui.SubtitleStyle
 import com.axolet.tandem.ui.SubtitleStyleCodec
@@ -35,6 +36,7 @@ class SettingsStore(context: Context) {
         librarySource = runCatching {
             LibrarySource.valueOf(preferences.getString("librarySource", "LOCAL")!!)
         }.getOrDefault(LibrarySource.LOCAL),
+        layoutMode = LayoutMode.fromStoredValue(preferences.getString("layoutMode", null)),
     )
 
     fun save(settings: AppSettings): AppSettings {
@@ -60,6 +62,10 @@ class SettingsStore(context: Context) {
             .putString("subtitles", SubtitleStyleCodec.encode(subtitles))
             .putString("librarySource", settled.librarySource.name).apply()
         return settled.copy(customStremioUrl = custom)
+    }
+
+    fun saveLayoutMode(mode: LayoutMode) {
+        preferences.edit().putString("layoutMode", mode.name).apply()
     }
 
     fun saveSubtitles(style: SubtitleStyle): SubtitleStyle {

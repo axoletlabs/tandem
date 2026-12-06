@@ -45,6 +45,38 @@ class TandemLayoutTest {
     }
 
     @Test
+    fun forcedPhoneUsesSingleColumnChromeAtTabletSize() {
+        val layout = TandemLayout(1280.dp, 800.dp, LayoutMode.PHONE)
+
+        assertFalse(layout.wide)
+        assertFalse(layout.expanded)
+        assertFalse(layout.supportsTwoPanes)
+        assertEquals(0.dp, layout.railWidth)
+        assertEquals(540.dp, layout.phoneContentLimit)
+        assertEquals(SheetPlacement.Bottom, layout.sheetPlacement(modal = true))
+    }
+
+    @Test
+    fun forcedTabletUsesCompactRailAndStacksPanelsOnNarrowWindows() {
+        val layout = TandemLayout(360.dp, 800.dp, LayoutMode.TABLET)
+        val shelves = discoverShelves(296.dp, 770.dp, layout)
+
+        assertTrue(layout.wide)
+        assertFalse(layout.supportsTwoPanes)
+        assertEquals(64.dp, layout.railWidth)
+        assertEquals(SheetPlacement.Bottom, layout.sheetPlacement(modal = true))
+        assertTrue(shelves.posterWidth * 2 + shelves.posterGap + shelves.gutter * 2 < 296.dp)
+    }
+
+    @Test
+    fun missingOrUnknownLayoutPreferenceIsAutomatic() {
+        assertEquals(LayoutMode.AUTO, LayoutMode.fromStoredValue(null))
+        assertEquals(LayoutMode.AUTO, LayoutMode.fromStoredValue("unknown"))
+        assertEquals(LayoutMode.PHONE, LayoutMode.fromStoredValue("PHONE"))
+        assertEquals(LayoutMode.TABLET, LayoutMode.fromStoredValue("TABLET"))
+    }
+
+    @Test
     fun landscapeWithPhoneProportionsUsesCompactHeightAtTheBoundary() {
         assertTrue(TandemLayout(1066.dp, 480.dp).short)
         assertFalse(TandemLayout(900.dp, 540.dp).short)

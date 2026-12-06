@@ -70,6 +70,7 @@ import com.axolet.tandem.sync.RoomSession
 import com.axolet.tandem.sync.WatchRoom
 import com.axolet.tandem.ui.AppSettings
 import com.axolet.tandem.ui.AppTab
+import com.axolet.tandem.ui.LayoutMode
 import com.axolet.tandem.ui.LibrarySource
 import com.axolet.tandem.ui.LinkSignIn
 import com.axolet.tandem.ui.PlaybackUi
@@ -122,6 +123,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private val mutableCues = MutableStateFlow<List<Cue>>(emptyList())
     override val cues = mutableCues.asStateFlow()
     private var subtitleSaveJob: Job? = null
+    private val layoutSaveDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val addonStore by lazy { AddonStore(app, OkHttpTransport(app.client)) }
     private val repository by lazy { AddonRepository(app, app.client) { addonStore.enabled() } }
     private val room by lazy { WatchRoom(app.client, viewModelScope) }
@@ -2578,7 +2580,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             mutableState.update { current ->
                 current.copy(
-                    settings = saved,
+                    settings = saved.copy(layoutMode = current.settings.layoutMode),
                     engineAvailable = if (engineChanged) null else current.engineAvailable,
                     engineTestMessage = if (engineChanged) null else current.engineTestMessage,
                     engineChecking = !engineChanged && current.engineChecking,
@@ -2592,6 +2594,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             if (engineChanged) checkSelectedEngine(force = true)
         }
         catch (e: Exception) { message(e.message ?: "Check your settings.") }
+    }
+
+    override fun setLayoutMode(mode: LayoutMode) {
+        val current = state.value
+        if (!current.settingsLoaded || current.settings.layoutMode == mode) return
+        mutableState.update { it.copy(settings = it.settings.copy(layoutMode = mode)) }
+        viewModelScope.launch(layoutSaveDispatcher) { settingsStore.saveLayoutMode(mode) }
     }
 
     override fun showSubtitleSettings(show: Boolean) {

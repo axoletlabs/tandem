@@ -91,15 +91,15 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun TandemApp(model: TandemModel) {
-    CompositionLocalProvider(LocalTandemLayout provides currentTandemLayout()) {
-        TandemContent(model)
+    val state by model.state.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalTandemLayout provides currentTandemLayout(state.settings.layoutMode)) {
+        TandemContent(model, state)
     }
 }
 
 @Composable
-private fun TandemContent(model: TandemModel) {
+private fun TandemContent(model: TandemModel, state: UiState) {
     val layout = LocalTandemLayout.current
-    val state by model.state.collectAsStateWithLifecycle()
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible) { focusManager.clearFocus() }
@@ -117,33 +117,35 @@ private fun TandemContent(model: TandemModel) {
         }
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        Box(Modifier.fillMaxSize().safeHorizontalPadding()) {
-            Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
-                when (state.tab) {
-                    AppTab.DISCOVER -> DiscoverScreen(
-                        model,
-                        DiscoverFeedState(
-                            rails = state.rails,
-                            loadingHome = state.loadingHome,
-                            homeError = state.homeError,
-                            library = state.library,
-                            continueWatching = state.continueWatching,
-                            continueDetailsOnTap = state.continueDetailsOnTap,
-                            watched = state.watched,
-                            inProgressIds = state.inProgressIds,
-                            settingsLoaded = state.settingsLoaded,
-                        ),
-                        discoverList,
-                        discoverMenu,
-                    )
-                    AppTab.SEARCH -> SearchScreen(model, state)
-                    AppTab.PARTY -> TogetherScreen(model, state)
-                    AppTab.SETTINGS -> SettingsScreen(model, state)
+        Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = layout.phoneContentLimit).fillMaxSize()) {
+                Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
+                    when (state.tab) {
+                        AppTab.DISCOVER -> DiscoverScreen(
+                            model,
+                            DiscoverFeedState(
+                                rails = state.rails,
+                                loadingHome = state.loadingHome,
+                                homeError = state.homeError,
+                                library = state.library,
+                                continueWatching = state.continueWatching,
+                                continueDetailsOnTap = state.continueDetailsOnTap,
+                                watched = state.watched,
+                                inProgressIds = state.inProgressIds,
+                                settingsLoaded = state.settingsLoaded,
+                            ),
+                            discoverList,
+                            discoverMenu,
+                        )
+                        AppTab.SEARCH -> SearchScreen(model, state)
+                        AppTab.PARTY -> TogetherScreen(model, state)
+                        AppTab.SETTINGS -> SettingsScreen(model, state)
+                    }
                 }
-            }
-            if (!inPip) {
-                val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
-                TabBar(model, state.tab, Modifier.align(alignment))
+                if (!inPip) {
+                    val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
+                    TabBar(model, state.tab, Modifier.align(alignment))
+                }
             }
         }
 

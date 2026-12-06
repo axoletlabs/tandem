@@ -94,7 +94,7 @@ fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
-            val contentWidth = minOf(maxWidth, 1140.dp)
+            val contentWidth = minOf(maxWidth, 1140.dp, LocalTandemLayout.current.phoneContentLimit)
             Column(Modifier.width(contentWidth).fillMaxHeight()) {
                 if (detail == null && state.loadingDetail) {
                     DetailSkeleton(onBack = model::closeDetail)
@@ -195,7 +195,7 @@ private fun DetailContent(
         }
     }
     val layout = LocalTandemLayout.current
-    val wide = layout.wide
+    val wide = layout.supportsTwoPanes
     val artworkWidth = if (wide) (contentWidth * 0.37f).coerceIn(180.dp, 420.dp) else 0.dp
     // Keep the list and its item keys in place when the artwork moves out of the scroll.
     val listState = key(detail.id) { rememberLazyListState() }
@@ -743,7 +743,7 @@ private fun DetailPlaybackActions(
         playLabel,
         onClick = onPlay,
         modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin)
-            .widthIn(max = if (LocalTandemLayout.current.wide) 420.dp else Dp.Infinity)
+            .widthIn(max = if (LocalTandemLayout.current.supportsTwoPanes) 420.dp else Dp.Infinity)
             .fillMaxWidth().padding(top = 12.dp, bottom = 18.dp),
     )
 }
@@ -880,7 +880,7 @@ private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> U
 /** Static graphite placeholders while metadata loads. */
 @Composable
 private fun DetailSkeleton(onBack: () -> Unit) {
-    val wide = LocalTandemLayout.current.wide
+    val wide = LocalTandemLayout.current.supportsTwoPanes
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(

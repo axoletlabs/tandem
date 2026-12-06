@@ -84,8 +84,12 @@ internal data class DiscoverShelves(
 internal fun discoverShelves(width: Dp, height: Dp, layout: TandemLayout): DiscoverShelves {
     val wide = layout.wide
     val short = wide && layout.short
-    val gutter = if (wide && !short) 24.dp else WpMetrics.ScreenMargin
-    val gap = if (wide && !short) 16.dp else 12.dp
+    val gutter = when {
+        wide && width < 400.dp -> 12.dp
+        wide && !short -> 24.dp
+        else -> WpMetrics.ScreenMargin
+    }
+    val gap = if (wide && !short && width >= 400.dp) 16.dp else 12.dp
     val posterWidth = if (wide) {
         val fullPosters = when {
             width >= 1260.dp -> 8

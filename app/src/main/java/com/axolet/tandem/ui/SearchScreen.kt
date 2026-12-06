@@ -166,7 +166,7 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
     LazyVerticalGrid(
         columns = when {
             layout.expanded -> GridCells.Adaptive(minSize = 128.dp)
-            layout.wide -> GridCells.Adaptive(minSize = 104.dp)
+            layout.wide -> GridCells.Adaptive(minSize = if (layout.width < 600.dp) 88.dp else 104.dp)
             else -> GridCells.Fixed(3)
         },
         state = listState,

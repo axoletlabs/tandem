@@ -83,9 +83,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -181,6 +184,7 @@ fun GroupRow(
     modifier: Modifier = Modifier,
     contentPadding: Dp = 16.dp,
     pressedColor: Color = if (LocalRaisedSurface.current) Wp.PressedRaised else Wp.Pressed,
+    scaleOnPress: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -191,6 +195,7 @@ fun GroupRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = WpMetrics.MinRowHeight)
+            .then(if (scaleOnPress) Modifier.pressScale(pressed) else Modifier)
             .background(background)
             .then(
                 if (onClick != null) {
@@ -1016,7 +1021,10 @@ fun SheetTitleRow(
 /** Row used inside a group as a radio choice: label + subline + blue check. */
 @Composable
 fun RadioRow(title: String, subline: String?, selected: Boolean, onClick: () -> Unit) {
-    GroupRow(onClick = onClick) {
+    GroupRow(onClick = onClick, scaleOnPress = true, modifier = Modifier.semantics {
+        this.selected = selected
+        role = Role.RadioButton
+    }) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             WpText(title, WpType.Body, Wp.Label)
             if (subline != null) {

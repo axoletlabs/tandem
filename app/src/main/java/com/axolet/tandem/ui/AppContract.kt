@@ -67,6 +67,16 @@ sealed interface LinkSignIn {
     data class Failed(val message: String) : LinkSignIn
 }
 
+enum class LayoutMode(val label: String) {
+    AUTO("Automatic"),
+    PHONE("Phone"),
+    TABLET("Tablet");
+
+    companion object {
+        fun fromStoredValue(value: String?): LayoutMode = entries.firstOrNull { it.name == value } ?: AUTO
+    }
+}
+
 data class AppSettings(
     val name: String = "",
     val engineMode: EngineMode = EngineMode.STANDALONE,
@@ -83,6 +93,7 @@ data class AppSettings(
     val subtitles: SubtitleStyle = SubtitleStyle(),
     /** The shelf source. Signing in turns this to [LibrarySource.STREMIO]. */
     val librarySource: LibrarySource = LibrarySource.LOCAL,
+    val layoutMode: LayoutMode = LayoutMode.AUTO,
 ) {
     /**
      * The presets are a view over the real engine fields, so a build that already stored a
@@ -278,6 +289,7 @@ interface TandemModel {
     fun kick(id: String)
     fun showRoom(show: Boolean)
     fun updateSettings(settings: AppSettings)
+    fun setLayoutMode(mode: LayoutMode)
     fun showSubtitleSettings(show: Boolean)
     fun updateSubtitleStyle(style: SubtitleStyle, persist: Boolean = true)
     fun selectEnginePreset(preset: EnginePreset)
