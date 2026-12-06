@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,12 +17,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -36,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.MediaItem
@@ -52,8 +52,7 @@ private enum class LibrarySort { RECENT, TITLE }
  * the same chrome as the account and add-on sheets, so the tabs stay underneath and there is no
  * second kind of navigation in the app.
  *
- * The body is one column with a single scroll: the grid. Header, source banner and filters are
- * measured once and never draw over the shelf, which is the fix for the overlap the full page had.
+ * The title stays in reach while the shelf, its source, and its filters share one scroll.
  */
 @Composable
 fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
@@ -75,127 +74,98 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
         }
     }
 
-    // The tall sheet: capped below the status bar and shorter than a full page, with the grid
-    // owning the only vertical scroll inside it.
-    val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.82f
-    WpSheet(onDismiss = onDismiss) { sheet ->
-        Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
-            SheetTitleRow("Library", onDismiss = sheet::close)
-            WpText(
-                subtitle(state),
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                Modifier.padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp),
-            )
-
-            SourceBanner(state, onOpenAccount = { model.showAccount(true) })
-            Spacer(Modifier.height(12.dp))
-
-            Segmented(
-                options = listOf("All", "Movies", "Series", "Watched"),
-                selected = filter.ordinal,
-                onSelect = { filter = LibraryFilter.entries[it] },
-                modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-            )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = WpMetrics.GroupTextInset)
-                    .padding(top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WpText(
-                    if (visible.size == state.library.size) {
-                        "${visible.size} ${if (visible.size == 1) "title" else "titles"}"
-                    } else {
-                        "${visible.size} of ${state.library.size}"
-                    },
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.weight(1f),
-                )
-                Box(
-                    Modifier
-                        .height(30.dp)
-                        .clickableNoRipple {
-                            sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
-                        }
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            WpIcons.Sort,
-                            contentDescription = null,
-                            tint = Wp.Accent,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        WpText(
-                            if (sort == LibrarySort.RECENT) "Recent" else "A–Z",
-                            WpType.SubMedium,
-                            Wp.Accent,
-                        )
-                    }
-                }
-            }
-
-            if (state.library.isEmpty()) {
-                StateMessage(
-                    message = if (state.settings.librarySource == LibrarySource.STREMIO) {
-                        "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
-                    } else {
-                        "Your library is empty. Tap the bookmark on any title to save it here."
-                    },
-                    actionLabel = "Browse Discover",
-                    onAction = { sheet.closeThen { model.selectTab(AppTab.DISCOVER) } },
-                )
-            } else if (visible.isEmpty()) {
-                StateMessage(
-                    message = when (filter) {
-                        LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
-                        LibraryFilter.MOVIES -> "No films in the library yet."
-                        LibraryFilter.SERIES -> "No series in the library yet."
-                        LibraryFilter.ALL -> "Nothing to show."
-                    },
-                    actionLabel = "Show all",
-                    onAction = { filter = LibraryFilter.ALL },
-                )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = WpMetrics.ScreenMargin,
-                        end = WpMetrics.ScreenMargin,
-                        top = 2.dp,
-                        bottom = 10.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(visible, key = { it.id }) { item ->
-                        LibraryCell(
-                            item = item,
-                            watched = item.isWatched(state.watched),
-                            onClick = { sheet.closeThen { model.openMedia(item) } },
-                            onLongClick = { model.showLibraryActions(item.id) },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.navigationBarsPadding().height(10.dp))
-        }
-        val actionsFor = state.libraryActionsFor?.let { id -> state.library.firstOrNull { it.id == id } }
+    val compact = LocalTandemLayout.current.short
+    val actionsFor = state.libraryActionsFor?.let { id -> state.library.firstOrNull { it.id == id } }
+    val backToLibrary: (() -> Unit)? = if (actionsFor != null) ({ model.showLibraryActions(null) }) else null
+    WpSheet(onDismiss = onDismiss, onBackToParent = backToLibrary) { sheet ->
         if (actionsFor != null) {
-            LibraryActionsSheet(
+            LibraryActionsBody(
                 item = actionsFor,
                 watched = actionsFor.isWatched(state.watched),
-                onDismiss = { model.showLibraryActions(null) },
-                onOpen = { sheet.closeThen { model.openMedia(actionsFor) } },
+                sheet = sheet,
+                onBack = { model.showLibraryActions(null) },
+                onOpen = { model.openMedia(actionsFor) },
                 onRemove = { model.removeFromLibrary(actionsFor) },
             )
+            return@WpSheet
         }
+        SheetTitleRow("Library", onDismiss = sheet::close)
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 104.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "library-controls", span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
+                    if (!compact) WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel)
+                    SourceBanner(state, compact = compact, onOpenAccount = { sheet.closeThen { model.showAccount(true) } })
+                    Segmented(
+                        options = listOf("All", "Movies", "Series", "Watched"),
+                        selected = filter.ordinal,
+                        onSelect = { filter = LibraryFilter.entries[it] },
+                    )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        WpText(
+                            if (visible.size == state.library.size) {
+                                "${visible.size} ${if (visible.size == 1) "title" else "titles"}"
+                            } else {
+                                "${visible.size} of ${state.library.size}"
+                            },
+                            WpType.Sub,
+                            Wp.SecondaryLabel,
+                            Modifier.weight(1f),
+                        )
+                        IconButtonPlain(
+                            icon = WpIcons.Sort,
+                            contentDescription = if (sort == LibrarySort.RECENT) "Sort by title" else "Sort by recent",
+                            tint = Wp.Accent,
+                            onClick = { sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT },
+                            size = WpMetrics.MinTouch,
+                            glyph = 18.dp,
+                        )
+                        WpText(if (sort == LibrarySort.RECENT) "Recent" else "A–Z", WpType.SubMedium, Wp.SecondaryLabel)
+                    }
+                }
+            }
+            if (state.library.isEmpty()) {
+                item(key = "library-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    StateMessage(
+                        message = if (state.settings.librarySource == LibrarySource.STREMIO) {
+                            "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
+                        } else {
+                            "Your library is empty. Tap the bookmark on any title to save it here."
+                        },
+                        actionLabel = "Browse Discover",
+                        onAction = { sheet.closeThen { model.selectTab(AppTab.DISCOVER) } },
+                    )
+                }
+            } else if (visible.isEmpty()) {
+                item(key = "library-filter-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    StateMessage(
+                        message = when (filter) {
+                            LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
+                            LibraryFilter.MOVIES -> "No films in the library yet."
+                            LibraryFilter.SERIES -> "No series in the library yet."
+                            LibraryFilter.ALL -> "Nothing to show."
+                        },
+                        actionLabel = "Show all",
+                        onAction = { filter = LibraryFilter.ALL },
+                    )
+                }
+            } else {
+                items(visible, key = { "title|${it.id}" }) { item ->
+                    LibraryCell(
+                        item = item,
+                        watched = item.isWatched(state.watched),
+                        onClick = { sheet.closeThen { model.openMedia(item) } },
+                        onLongClick = { model.showLibraryActions(item.id) },
+                    )
+                }
+            }
+        }
+
     }
 }
 
@@ -264,17 +234,16 @@ private fun LibraryCell(
  * grid is showing and what a change would mean, and it is also the way back to the account.
  */
 @Composable
-private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
+private fun SourceBanner(state: UiState, compact: Boolean, onOpenAccount: () -> Unit) {
     val onAccount = state.settings.librarySource == LibrarySource.STREMIO
     val signedIn = state.account != null
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = WpMetrics.ScreenMargin)
             .clip(WpGroupShape)
             .background(Wp.Group)
             .clickableNoRipple(onOpenAccount)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -302,20 +271,22 @@ private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
                 WpType.SubMedium,
                 Wp.Label,
             )
-            WpText(
-                when {
-                    onAccount && state.sync.busy -> "Syncing with Stremio…"
-                    onAccount && state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
-                    onAccount -> "Every change reaches your account."
-                    signedIn -> "Saved here. Your account is signed in but not used."
-                    else -> "Saved here. Sign in to use your account library."
-                },
-                WpType.Micro,
-                Wp.SecondaryLabel,
-                Modifier.padding(top = 1.dp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!compact || state.sync.busy) {
+                WpText(
+                    when {
+                        onAccount && state.sync.busy -> "Syncing with Stremio…"
+                        onAccount && state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
+                        onAccount -> "Every change reaches your account."
+                        signedIn -> "Saved here. Your account is signed in but not used."
+                        else -> "Saved here. Sign in to use your account library."
+                    },
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 1.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         WpText(if (signedIn) "Change" else "Sign in", WpType.SubMedium, Wp.Accent)
     }
@@ -323,15 +294,16 @@ private fun SourceBanner(state: UiState, onOpenAccount: () -> Unit) {
 
 /** Poster actions: open, or drop the title from the shelf. */
 @Composable
-private fun LibraryActionsSheet(
+private fun ColumnScope.LibraryActionsBody(
     item: MediaItem,
     watched: Boolean,
-    onDismiss: () -> Unit,
+    sheet: SheetDismiss,
+    onBack: () -> Unit,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    WpSheet(onDismiss = onDismiss) { sheet ->
-        SheetTitleRow(item.name, onDismiss = sheet::close)
+    SheetTitleRow(item.name, onDismiss = sheet::close, onBack = onBack)
+    SheetScrollBody {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
             verticalAlignment = Alignment.CenterVertically,
@@ -358,7 +330,10 @@ private fun LibraryActionsSheet(
                 WpText("Open", WpType.Body, Wp.Accent, Modifier.weight(1f))
             }
             GroupDivider()
-            GroupRow(onClick = { sheet.closeThen(onRemove) }) {
+            GroupRow(onClick = {
+                onRemove()
+                onBack()
+            }) {
                 Icon(WpIcons.Trash, contentDescription = null, tint = Wp.Red, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(12.dp))
                 WpText("Remove from library", WpType.Body, Wp.Red, Modifier.weight(1f))

@@ -12,11 +12,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -66,6 +69,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
@@ -89,16 +93,20 @@ fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
         detail?.let { listOfNotNull(it.trailer) + it.alternateTrailers }.orEmpty()
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        Column(Modifier.fillMaxSize()) {
-            if (detail == null && state.loadingDetail) {
-                DetailSkeleton(onBack = model::closeDetail)
-            } else if (detail != null) {
-                DetailContent(
-                    model = model,
-                    state = state,
-                    detail = detail,
-                    onOpenTrailer = if (trailers.isEmpty()) null else ({ trailerOpen = true }),
-                )
+        BoxWithConstraints(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
+            val contentWidth = minOf(maxWidth, 1140.dp, LocalTandemLayout.current.phoneContentLimit)
+            Column(Modifier.width(contentWidth).fillMaxHeight()) {
+                if (detail == null && state.loadingDetail) {
+                    DetailSkeleton(onBack = model::closeDetail)
+                } else if (detail != null) {
+                    DetailContent(
+                        model = model,
+                        state = state,
+                        detail = detail,
+                        contentWidth = contentWidth,
+                        onOpenTrailer = if (trailers.isEmpty()) null else ({ trailerOpen = true }),
+                    )
+                }
             }
         }
         if (trailerOpen && detail != null && state.detail?.id == detail.id && trailers.isNotEmpty() && !state.playback.visible) {
@@ -137,6 +145,7 @@ private fun DetailContent(
     model: TandemModel,
     state: UiState,
     detail: MediaItem,
+    contentWidth: Dp,
     onOpenTrailer: (() -> Unit)?,
 ) {
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase == RoomPhase.LIVE
@@ -185,109 +194,143 @@ private fun DetailContent(
             }
         }
     }
-    // The trailer is a flyout of its own, so this list keeps its scroll while it is open.
+    val layout = LocalTandemLayout.current
+    val wide = layout.supportsTwoPanes
+    val artworkWidth = if (wide) (contentWidth * 0.37f).coerceIn(180.dp, 420.dp) else 0.dp
+    // Keep the list and its item keys in place when the artwork moves out of the scroll.
     val listState = key(detail.id) { rememberLazyListState() }
-    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = listState) {
-        item(key = "banner") {
-            DetailBanner(detail, onBack = model::closeDetail, actions = bannerActions)
-        }
-        item(key = "hero") {
-            DetailFacts(detail, onImdb = { model.openImdb(detail.id) })
-            DetailPlaybackActions(
-                detail = detail,
-                isGuest = isGuest,
-                canContinue = continueEntry != null,
-                selectedEpisode = selectedEpisode,
+    if (wide) {
+        DetailControls(
+            onBack = model::closeDetail,
+            modifier = Modifier.statusBarsPadding(),
+            actions = bannerActions,
+        )
+    }
+    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+        if (wide) {
+            BoxWithConstraints(
+                Modifier.width(artworkWidth).fillMaxHeight().padding(horizontal = 24.dp, vertical = 12.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                when {
-                    isGuest -> model.requestMovie(detail)
-                    continueEntry != null -> model.resumeContinue(continueEntry)
-                    else -> model.showSources()
-                }
+                val posterWidth = minOf(maxWidth, maxHeight * (2f / 3f), 328.dp)
+                Poster(detail.poster ?: detail.background, Modifier.width(posterWidth).aspectRatio(2f / 3f))
             }
         }
-        if (state.detailError != null) {
-            item(key = "detail-error") {
-                InsetGroup(header = "Details") {
-                    GroupRow(onClick = null) {
-                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            WpText(state.detailError, WpType.Sub, Wp.Red)
-                            WpText(
-                                "Try again",
-                                WpType.SubMedium,
-                                Wp.Accent,
-                                Modifier
-                                    .padding(top = 6.dp)
-                                    .heightIn(min = 28.dp)
-                                    .clickableNoRipple { model.openMedia(detail) },
-                            )
+        LazyColumn(
+            Modifier.padding(start = artworkWidth).widthIn(max = 760.dp).fillMaxSize(),
+            state = listState,
+        ) {
+            if (!wide) {
+                item(key = "banner") {
+                    DetailBanner(detail, onBack = model::closeDetail, actions = bannerActions)
+                }
+            }
+            item(key = "hero") {
+                if (wide) {
+                    WpText(
+                        detail.name,
+                        WpType.LargeTitle,
+                        modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 10.dp)
+                            .semantics { heading() },
+                    )
+                }
+                DetailFacts(detail, onImdb = { model.openImdb(detail.id) }, alignStart = wide)
+                DetailPlaybackActions(
+                    detail = detail,
+                    isGuest = isGuest,
+                    canContinue = continueEntry != null,
+                    selectedEpisode = selectedEpisode,
+                ) {
+                    when {
+                        isGuest -> model.requestMovie(detail)
+                        continueEntry != null -> model.resumeContinue(continueEntry)
+                        else -> model.showSources()
+                    }
+                }
+            }
+            if (state.detailError != null) {
+                item(key = "detail-error") {
+                    InsetGroup(header = "Details") {
+                        GroupRow(onClick = null) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                WpText(state.detailError, WpType.Sub, Wp.Red)
+                                WpText(
+                                    "Try again",
+                                    WpType.SubMedium,
+                                    Wp.Accent,
+                                    Modifier
+                                        .padding(top = 6.dp)
+                                        .heightIn(min = 28.dp)
+                                        .clickableNoRipple { model.openMedia(detail) },
+                                )
+                            }
                         }
                     }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
-        if (detail.description?.isNotBlank() == true) {
-            item(key = "synopsis") {
-                DetailPreviewCard(
-                    header = "Overview",
-                    preview = detail.description,
-                    action = "Read full overview",
-                    maxLines = 3,
-                    onOpen = { panel = DetailPanel.Overview },
-                )
-            }
-        }
-        if (detail.cast.isNotEmpty() || detail.director.isNotEmpty()) {
-            item(key = "cast") {
-                DetailPreviewCard(
-                    header = "Cast & crew",
-                    preview = detail.cast.ifEmpty { detail.director }.take(2).joinToString(", "),
-                    action = "View cast & crew",
-                    maxLines = 2,
-                    onOpen = { panel = DetailPanel.Cast },
-                )
-            }
-        }
-        if (episodes.isNotEmpty()) {
-            item(key = "episodes-header") {
-                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WpText("Episodes", WpType.RailTitle, Wp.Label, Modifier.weight(1f))
-                        WpText(
-                            if (episodes.size == 1) "1 episode" else "${episodes.size} episodes",
-                            WpType.Micro,
-                            Wp.SecondaryLabel,
-                        )
-                    }
-                    if (seasons.size > 1) {
-                        SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
-                    }
+                    Spacer(Modifier.height(18.dp))
                 }
             }
-            itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
-                // Episode rows stay individual lazy items so a 20-episode season scrolls
-                // without measuring the whole list at once.
-                Column(
-                    Modifier
-                        .padding(horizontal = WpMetrics.ScreenMargin)
-                        .clip(detailRowShape(index, episodes.size))
-                        .background(Wp.Group),
-                ) {
-                    if (index > 0) GroupDivider()
-                    EpisodeCard(
-                        episode = episode,
-                        watched = progressKey(detail.id, episode) in state.watched,
-                        selected = selectedEpisode?.id == episode.id,
-                        onPlay = { model.selectEpisode(episode) },
-                        onLongPress = { episodeMenu = episode },
+            if (detail.description?.isNotBlank() == true) {
+                item(key = "synopsis") {
+                    DetailPreviewCard(
+                        header = "Overview",
+                        preview = detail.description,
+                        action = "Read full overview",
+                        maxLines = 3,
+                        onOpen = { panel = DetailPanel.Overview },
                     )
                 }
             }
-            item(key = "episodes-tail") { Spacer(Modifier.height(18.dp)) }
+            if (detail.cast.isNotEmpty() || detail.director.isNotEmpty()) {
+                item(key = "cast") {
+                    DetailPreviewCard(
+                        header = "Cast & crew",
+                        preview = detail.cast.ifEmpty { detail.director }.take(2).joinToString(", "),
+                        action = "View cast & crew",
+                        maxLines = 2,
+                        onOpen = { panel = DetailPanel.Cast },
+                    )
+                }
+            }
+            if (episodes.isNotEmpty()) {
+                item(key = "episodes-header") {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WpText("Episodes", WpType.RailTitle, Wp.Label, Modifier.weight(1f))
+                            WpText(
+                                if (episodes.size == 1) "1 episode" else "${episodes.size} episodes",
+                                WpType.Micro,
+                                Wp.SecondaryLabel,
+                            )
+                        }
+                        if (seasons.size > 1) {
+                            SeasonPicker(seasons, state.selectedSeason, model::selectSeason)
+                        }
+                    }
+                }
+                itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
+                    // Episode rows stay individual lazy items so a 20-episode season scrolls
+                    // without measuring the whole list at once.
+                    Column(
+                        Modifier
+                            .padding(horizontal = WpMetrics.ScreenMargin)
+                            .clip(detailRowShape(index, episodes.size))
+                            .background(Wp.Group),
+                    ) {
+                        if (index > 0) GroupDivider()
+                        EpisodeCard(
+                            episode = episode,
+                            watched = progressKey(detail.id, episode) in state.watched,
+                            selected = selectedEpisode?.id == episode.id,
+                            onPlay = { model.selectEpisode(episode) },
+                            onLongPress = { episodeMenu = episode },
+                        )
+                    }
+                }
+                item(key = "episodes-tail") { Spacer(Modifier.height(18.dp)) }
+            }
         }
     }
 
@@ -424,7 +467,7 @@ private fun detailRowShape(index: Int, count: Int): Shape = when {
 }
 
 @Composable
-private fun DetailFacts(detail: MediaItem, onImdb: () -> Unit) {
+private fun DetailFacts(detail: MediaItem, onImdb: () -> Unit, alignStart: Boolean) {
     val hasImdb = detail.id.startsWith("tt")
     val rating = detail.imdbRating?.takeIf { it.isNotBlank() }
     val facts = listOfNotNull(
@@ -435,7 +478,7 @@ private fun DetailFacts(detail: MediaItem, onImdb: () -> Unit) {
     val genres = detail.genres.filter { it.isNotBlank() }.distinct().joinToString(" · ")
     Column(
         Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = if (alignStart) Alignment.Start else Alignment.CenterHorizontally,
     ) {
         if (facts.isNotEmpty() || hasImdb) {
             Row(
@@ -456,7 +499,7 @@ private fun DetailFacts(detail: MediaItem, onImdb: () -> Unit) {
         if (genres.isNotEmpty()) {
             WpText(
                 genres, WpType.Micro, Wp.SecondaryLabel,
-                textAlign = TextAlign.Center,
+                textAlign = if (alignStart) TextAlign.Start else TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -588,40 +631,44 @@ private fun EpisodeMenu(
     onToggleWatched: () -> Unit,
 ) {
     WpSheet(onDismiss = onDismiss) { sheet ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
-            WpText("S${episode.season}E${episode.episode}", WpType.Micro, Wp.SecondaryLabel)
-            WpText(episode.title, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        InsetGroup {
-            GroupRow(onClick = { sheet.closeThen(onToggleWatched) }) {
-                Icon(
-                    if (watched) WpIcons.Xmark else WpIcons.Check,
-                    contentDescription = null,
-                    tint = Wp.Accent,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                WpText(
-                    if (watched) "Mark as unwatched" else "Mark as watched",
-                    WpType.Body,
-                    Wp.Accent,
-                    Modifier.weight(1f),
-                )
+        SheetScrollBody {
+            Column(Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(bottom = 10.dp)) {
+                WpText("S${episode.season}E${episode.episode}", WpType.Micro, Wp.SecondaryLabel)
+                WpText(episode.title, WpType.Title, Wp.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        }
-        Spacer(Modifier.height(10.dp))
-        InsetGroup {
-            GroupRow(onClick = sheet::close) {
-                WpText("Cancel", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
+            InsetGroup {
+                GroupRow(onClick = { sheet.closeThen(onToggleWatched) }) {
+                    Icon(
+                        if (watched) WpIcons.Xmark else WpIcons.Check,
+                        contentDescription = null,
+                        tint = Wp.Accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    WpText(
+                        if (watched) "Mark as unwatched" else "Mark as watched",
+                        WpType.Body,
+                        Wp.Accent,
+                        Modifier.weight(1f),
+                    )
+                }
             }
+            Spacer(Modifier.height(10.dp))
+            InsetGroup {
+                GroupRow(onClick = sheet::close) {
+                    WpText("Cancel", WpType.Body, Wp.Label, Modifier.weight(1f), textAlign = TextAlign.Center)
+                }
+            }
+            Spacer(Modifier.navigationBarsPadding().height(14.dp))
         }
-        Spacer(Modifier.navigationBarsPadding().height(14.dp))
     }
 }
 
 @Composable
 private fun DetailBanner(detail: MediaItem, onBack: () -> Unit, actions: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(3f / 2f)) {
+    val layout = LocalTandemLayout.current
+    val bannerSize = if (layout.short) Modifier.height(layout.height * 0.46f) else Modifier.aspectRatio(3f / 2f)
+    Box(Modifier.fillMaxWidth().then(bannerSize)) {
         Poster(
             detail.background ?: detail.poster,
             Modifier.fillMaxSize(),
@@ -695,7 +742,9 @@ private fun DetailPlaybackActions(
     PrimaryButton(
         playLabel,
         onClick = onPlay,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin).padding(top = 12.dp, bottom = 18.dp),
+        modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin)
+            .widthIn(max = if (LocalTandemLayout.current.supportsTwoPanes) 420.dp else Dp.Infinity)
+            .fillMaxWidth().padding(top = 12.dp, bottom = 18.dp),
     )
 }
 
@@ -831,13 +880,14 @@ private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> U
 /** Static graphite placeholders while metadata loads. */
 @Composable
 private fun DetailSkeleton(onBack: () -> Unit) {
+    val wide = LocalTandemLayout.current.supportsTwoPanes
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(3f / 2f)
-                    .background(Wp.Group),
+                    .then(if (wide) Modifier.heightIn(min = 60.dp) else Modifier.aspectRatio(3f / 2f))
+                    .background(if (wide) Wp.Canvas else Wp.Group),
             ) {
                 DetailControls(onBack = onBack, modifier = Modifier.statusBarsPadding())
             }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -40,6 +42,8 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SearchScreen(model: TandemModel, state: UiState) {
+    val layout = LocalTandemLayout.current
+    val compactHeader = layout.wide && layout.short
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var handledFocus by remember { mutableIntStateOf(state.searchFocus) }
@@ -60,17 +64,27 @@ fun SearchScreen(model: TandemModel, state: UiState) {
             .statusBarsPadding()
             .imePadding(),
     ) {
-        LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
-        SearchField(
-            value = state.query,
-            onValueChange = model::search,
-            modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
-            focusRequester = focusRequester,
-            onSubmit = {
-                keyboard?.hide()
-                if (state.searchError != null) model.search(state.query)
-            },
-        )
+        if (!compactHeader) LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)
+                .padding(top = if (compactHeader) 8.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (compactHeader) WpText("Search", WpType.RailTitle, Wp.Label)
+            SearchField(
+                value = state.query,
+                onValueChange = model::search,
+                modifier = Modifier
+                    .widthIn(max = 540.dp)
+                    .fillMaxWidth(),
+                focusRequester = focusRequester,
+                onSubmit = {
+                    keyboard?.hide()
+                    if (state.searchError != null) model.search(state.query)
+                },
+            )
+        }
         if (state.requestingTitle) {
             WpText(
                 "Pick a title to ask the host to play it.",
@@ -148,8 +162,13 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
             }
         }
     }
+    val layout = LocalTandemLayout.current
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = when {
+            layout.expanded -> GridCells.Adaptive(minSize = 128.dp)
+            layout.wide -> GridCells.Adaptive(minSize = if (layout.width < 600.dp) 88.dp else 104.dp)
+            else -> GridCells.Fixed(3)
+        },
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(

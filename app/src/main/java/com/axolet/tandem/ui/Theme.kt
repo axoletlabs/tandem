@@ -155,7 +155,6 @@ val WpGroupShape = ContinuousCornerShape(WpMetrics.GroupCorner)
 val WpPosterShape = ContinuousCornerShape(WpMetrics.PosterCorner)
 val WpButtonShape = RoundedCornerShape(WpMetrics.ButtonCorner)
 val WpSheetShape = RoundedCornerShape(topStart = WpMetrics.GroupCorner, topEnd = WpMetrics.GroupCorner)
-val LocalMiniPlayerVisible = staticCompositionLocalOf { false }
 /** True inside a raised sheet, where [Wp.Pressed] would vanish against the background. */
 val LocalRaisedSurface = staticCompositionLocalOf { false }
 
@@ -166,7 +165,8 @@ val LocalRaisedSurface = staticCompositionLocalOf { false }
 @Composable
 fun rememberTabBarPadding(): PaddingValues {
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
-    return PaddingValues(bottom = 49.dp + 24.dp + (if (LocalMiniPlayerVisible.current) 56.dp else 0.dp) + navInsets.calculateBottomPadding())
+    val chrome = if (LocalTandemLayout.current.wide) 0.dp else 49.dp
+    return PaddingValues(bottom = chrome + 24.dp + navInsets.calculateBottomPadding())
 }
 
 /** Clickable with iOS instant-highlight semantics handled by callers; no ripple. */

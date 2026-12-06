@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,20 +27,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -47,12 +53,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -60,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -70,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.axolet.tandem.LocalInPictureInPicture
+import com.axolet.tandem.R
 import com.axolet.tandem.data.MediaItem
 import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.update.UpdatePhase
@@ -83,6 +92,14 @@ import kotlinx.coroutines.delay
 @Composable
 fun TandemApp(model: TandemModel) {
     val state by model.state.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalTandemLayout provides currentTandemLayout(state.settings.layoutMode)) {
+        TandemContent(model, state)
+    }
+}
+
+@Composable
+private fun TandemContent(model: TandemModel, state: UiState) {
+    val layout = LocalTandemLayout.current
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible) { focusManager.clearFocus() }
@@ -93,43 +110,47 @@ fun TandemApp(model: TandemModel) {
     ) { androidx.compose.foundation.lazy.LazyListState() }
     val discoverMenuLayer = rememberGraphicsLayer()
     val discoverMenu = remember(discoverMenuLayer) { DiscoverPosterMenuState(discoverMenuLayer) }
+    LaunchedEffect(layout) { discoverMenu.active = null }
     LaunchedEffect(state.tab, state.detail, state.playback.visible, inPip) {
         if (state.tab != AppTab.DISCOVER || state.detail != null || state.playback.visible || inPip) {
             discoverMenu.active = null
         }
     }
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        Box(Modifier.fillMaxSize()) {
-            when (state.tab) {
-                AppTab.DISCOVER -> DiscoverScreen(
-                    model,
-                    DiscoverFeedState(
-                        rails = state.rails,
-                        loadingHome = state.loadingHome,
-                        homeError = state.homeError,
-                        library = state.library,
-                        continueWatching = state.continueWatching,
-                        continueDetailsOnTap = state.continueDetailsOnTap,
-                        watched = state.watched,
-                        inProgressIds = state.inProgressIds,
-                        settingsLoaded = state.settingsLoaded,
-                    ),
-                    discoverList,
-                    discoverMenu,
-                )
-                AppTab.SEARCH -> SearchScreen(model, state)
-                AppTab.PARTY -> TogetherScreen(model, state)
-                AppTab.SETTINGS -> SettingsScreen(model, state)
-            }
-            if (!inPip) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    TabBar(model, state.tab)
+        Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = layout.phoneContentLimit).fillMaxSize()) {
+                Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
+                    when (state.tab) {
+                        AppTab.DISCOVER -> DiscoverScreen(
+                            model,
+                            DiscoverFeedState(
+                                rails = state.rails,
+                                loadingHome = state.loadingHome,
+                                homeError = state.homeError,
+                                library = state.library,
+                                continueWatching = state.continueWatching,
+                                continueDetailsOnTap = state.continueDetailsOnTap,
+                                watched = state.watched,
+                                inProgressIds = state.inProgressIds,
+                                settingsLoaded = state.settingsLoaded,
+                            ),
+                            discoverList,
+                            discoverMenu,
+                        )
+                        AppTab.SEARCH -> SearchScreen(model, state)
+                        AppTab.PARTY -> TogetherScreen(model, state)
+                        AppTab.SETTINGS -> SettingsScreen(model, state)
+                    }
+                }
+                if (!inPip) {
+                    val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
+                    TabBar(model, state.tab, Modifier.align(alignment))
                 }
             }
         }
 
         val playerFullscreen = state.playback.visible
-        var showTracks by remember(playerFullscreen) { mutableStateOf(false) }
+        var showTracks by rememberSaveable(playerFullscreen) { mutableStateOf(false) }
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
@@ -143,6 +164,7 @@ fun TandemApp(model: TandemModel) {
 
         key(state.tab) { AnimatedVisibility(
             visible = detailVisible,
+            modifier = if (layout.expanded) Modifier.safeHorizontalPadding().padding(start = layout.railWidth).clipToBounds() else Modifier,
             enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it },
             exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it },
         ) {
@@ -200,52 +222,115 @@ fun TandemApp(model: TandemModel) {
     }
 }
 
-/** Minimal bottom tab bar: hairline, four quiet items, accent when selected. */
+/** The four destinations share their actions and semantics across both placements. */
 @Composable
-private fun TabBar(model: TandemModel, selected: AppTab) {
+private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
+    val layout = LocalTandemLayout.current
+    val short = layout.short
     var lastSearchTap by remember { mutableLongStateOf(0L) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Wp.Canvas)
-            .navigationBarsPadding(),
-    ) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
-        Row(Modifier.fillMaxWidth().height(49.dp)) {
-            TabItem("Discover", WpIcons.Discover, selected == AppTab.DISCOVER) { model.selectTab(AppTab.DISCOVER) }
-            TabItem("Search", WpIcons.Search, selected == AppTab.SEARCH) {
-                // A second tap on Search hands the field focus and the keyboard.
-                val now = System.currentTimeMillis()
-                if (selected == AppTab.SEARCH || now - lastSearchTap < 400L) {
-                    model.focusSearch()
-                } else {
-                    model.selectTab(AppTab.SEARCH)
+    val select: (AppTab) -> Unit = { tab ->
+        if (tab == AppTab.SEARCH) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (selected == tab || now - lastSearchTap < 400L) model.focusSearch()
+            else model.selectTab(tab)
+            lastSearchTap = now
+        } else {
+            model.selectTab(tab)
+        }
+    }
+    val destinations = listOf(
+        Triple(AppTab.DISCOVER, "Discover", WpIcons.Discover),
+        Triple(AppTab.SEARCH, "Search", WpIcons.Search),
+        Triple(AppTab.PARTY, "Together", WpIcons.Together),
+        Triple(AppTab.SETTINGS, "Settings", WpIcons.Settings),
+    )
+    if (layout.wide) {
+        Column(
+            modifier
+                .width(layout.railWidth)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
+                .selectableGroup(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp),
+        ) {
+            Image(
+                painterResource(R.drawable.tandem_foreground),
+                contentDescription = null,
+                modifier = Modifier.size(if (short) 54.dp else 64.dp),
+            )
+            destinations.forEach { (tab, label, icon) ->
+                TabItem(label, icon, selected == tab, Modifier.fillMaxWidth(), rail = true) {
+                    select(tab)
                 }
-                lastSearchTap = now
             }
-            TabItem("Together", WpIcons.Together, selected == AppTab.PARTY) { model.selectTab(AppTab.PARTY) }
-            TabItem("Settings", WpIcons.Settings, selected == AppTab.SETTINGS) { model.selectTab(AppTab.SETTINGS) }
+        }
+    } else {
+        Column(modifier.fillMaxWidth().background(Wp.Canvas).navigationBarsPadding()) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Wp.Separator))
+            Row(Modifier.fillMaxWidth().height(49.dp).selectableGroup()) {
+                destinations.forEach { (tab, label, icon) ->
+                    TabItem(label, icon, selected == tab, Modifier.weight(1f).fillMaxSize()) {
+                        select(tab)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RowScope.TabItem(label: String, icon: ImageVector, isSelected: Boolean, onClick: () -> Unit) {
+private fun TabItem(
+    label: String,
+    icon: ImageVector,
+    isSelected: Boolean,
+    modifier: Modifier,
+    rail: Boolean = false,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberHaptics()
     val color = if (isSelected) Wp.Accent else Wp.SecondaryLabel
+    val compactRail = rail && LocalTandemLayout.current.width < 600.dp
+    val target = modifier
+        .pressScale(pressed)
+        .clip(WpButtonShape)
+        .selectable(selected = isSelected, role = Role.Tab, interactionSource = interaction, indication = null) {
+            haptics.tap()
+            onClick()
+        }
     Column(
-        Modifier
-            .weight(1f)
-            .fillMaxSize()
-            .selectable(selected = isSelected, role = Role.Tab, interactionSource = interaction, indication = null, onClick = onClick)
-            .alpha(if (pressed) 0.4f else 1f)
-            .padding(top = 7.dp),
+        target.then(
+            if (rail) Modifier.heightIn(min = 60.dp)
+                .padding(horizontal = if (compactRail) 1.dp else 4.dp, vertical = 4.dp)
+            else Modifier,
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
+        if (rail) {
+            Box(
+                Modifier.size(width = 48.dp, height = 30.dp).clip(WpButtonShape)
+                    .background(if (isSelected) Wp.Accent.copy(alpha = 0.16f) else if (pressed) Wp.Group else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
+            }
+        } else {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(25.dp))
+        }
         Spacer(Modifier.height(3.dp))
-        WpText(label, WpType.Caption, color, maxLines = 1, overflow = TextOverflow.Clip)
+        WpText(
+            label,
+            WpType.Caption,
+            if (rail && isSelected) Wp.Label else color,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -270,7 +355,9 @@ private fun RequestToast(model: TandemModel, request: GuestRequest?, modifier: M
         modifier = modifier
             .zIndex(4f)
             .statusBarsPadding()
-            .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+            .safeHorizontalPadding()
+            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 440.dp),
         contentAlignment = Alignment.TopCenter,
         contentKey = { it?.id },
         transitionSpec = {
@@ -442,7 +529,9 @@ private fun ToastOverlay(message: String?, onTimeout: () -> Unit, modifier: Modi
         visible = message != null,
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = 10.dp),
+            .safeHorizontalPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 440.dp),
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it },
         exit = fadeOut(tween(200)),
     ) {
@@ -467,7 +556,9 @@ private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier 
     val manifest = state.update.available
     var shownCode by remember { mutableStateOf(0) }
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(manifest?.versionCode, state.tab) {
+    LaunchedEffect(manifest?.versionCode, state.tab, state.update.dismissed) {
+        // Changing tabs cancels the previous timer, so close its notice before starting again.
+        visible = false
         if (manifest == null || state.update.dismissed) return@LaunchedEffect
         if (state.tab != AppTab.DISCOVER) return@LaunchedEffect
         if (shownCode == manifest.versionCode) return@LaunchedEffect
@@ -481,7 +572,9 @@ private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier 
         modifier = modifier
             .zIndex(2f)
             .statusBarsPadding()
-            .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+            .safeHorizontalPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 500.dp),
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it },
         exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it },
     ) {

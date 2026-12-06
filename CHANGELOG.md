@@ -1,3 +1,10 @@
+Tandem 0.1.44
+
+- Choose Automatic, Phone or Tablet in Settings → Appearance. The layout changes immediately and remembers your choice on this device.
+- Tablet and landscape layouts give Discover a sidebar and more room for its poster shelves. Continue watching keeps its poster cards and progress bars. Search fits more results across the screen, and title details can sit beside the artwork.
+- Settings groups account, preferences, content and app controls. Wider windows show the Settings index beside the selected page.
+- Sheets and forms fit the available window, including landscape and space above the keyboard. The room QR scanner follows the current orientation.
+
 Tandem 0.1.43
 
 - Subtitle appearance is the controls, without templates. Size, typeface, weight, colour, opacity, edge, box and position are the whole list, every choice carries its own mark, and a change applies to the style you are using. The track list marks the subtitle that is actually playing, so only one subtitle is ever ticked.

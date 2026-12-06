@@ -15,7 +15,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -124,26 +126,40 @@ internal fun RoomInviteContent(room: RoomSession) {
             copied = false
         }
     }
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(
+    val layout = LocalTandemLayout.current
+    val instructions: @Composable () -> Unit = {
+        RoomCode(room.code)
+        WpText(
+            if (room.local) "Guests need to be on the same Wi-Fi."
+            else "Guests can also enter this code in Tandem.",
+            WpType.Sub,
+            Wp.SecondaryLabel,
+            textAlign = TextAlign.Center,
+        )
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(
             Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            contentAlignment = Alignment.Center,
         ) {
-            QrCodeImage(text = link, size = 176.dp)
-            Spacer(Modifier.height(16.dp))
-            RoomCode(room.code)
-            WpText(
-                if (room.local) "Guests need to be on the same Wi-Fi."
-                else "Guests can also enter this code in Tandem.",
-                WpType.Sub,
-                Wp.SecondaryLabel,
-                textAlign = TextAlign.Center,
-            )
+            val qrSize = if (layout.short) 132.dp else 176.dp
+            if (layout.landscape && maxWidth >= 344.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QrCodeImage(text = link, size = qrSize)
+                    Column(
+                        Modifier.weight(1f).padding(start = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) { instructions() }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    QrCodeImage(text = link, size = qrSize)
+                    Spacer(Modifier.height(12.dp))
+                    instructions()
+                }
+            }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
         InsetGroup {
             GroupRow(onClick = { copied = copyRoomInvite(context, "Room link", link) }) {
                 RoomRowIcon(if (copied) WpIcons.Check else WpIcons.Copy)

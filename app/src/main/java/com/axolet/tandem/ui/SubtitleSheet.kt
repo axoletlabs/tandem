@@ -21,12 +21,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,7 +50,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,22 +83,13 @@ fun SubtitleAppearanceSheet(
     onChange: (Boolean, (SubtitleStyle) -> SubtitleStyle) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // A bottom-sheet dialog reports a configuration taller than the display, so the physical
-    // display is the only honest yardstick here. 0.85 of it, plus the handle, lands the sheet at
-    // about 89.5% of the screen: a little more of the list in view, still clearly a sheet.
-    val metrics = LocalContext.current.resources.displayMetrics
-    val displayDp = (metrics.heightPixels / metrics.density).dp
-    val cap = (displayDp * 0.85f).coerceAtMost(872.dp)
     WpSheet(onDismiss = onDismiss) { sheet ->
-        val height = if (sheet.isSidePanel) Modifier.fillMaxHeight() else Modifier.height(cap)
-        Column(Modifier.fillMaxWidth().then(height).navigationBarsPadding()) {
-            SubtitleCustomizerBody(
-                style = style,
-                onChange = onChange,
-                onDismiss = sheet::close,
-                sidePanel = sheet.isSidePanel,
-            )
-        }
+        SubtitleCustomizerBody(
+            style = style,
+            onChange = onChange,
+            onDismiss = sheet::close,
+            sidePanel = sheet.isSidePanel,
+        )
     }
 }
 

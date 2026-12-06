@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,8 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -107,13 +109,18 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val inPip = LocalInPictureInPicture.current
     val sheetOpen = showTracks || state.sourceSheet || state.roomSheet || state.updateSheet
-    val sidePanelOpen = !inPip && sheetOpen && useLandscapeSidePanel()
+    val layout = LocalTandemLayout.current
+    val sidePanelOpen = !inPip && sheetOpen && layout.sheetPlacement(modal = false) == SheetPlacement.Trailing
     val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
-    var fit by rememberSaveable { mutableStateOf(PlayerFit.FILL) }
+    val density = LocalDensity.current
+    val defaultFit = if (layout.width < layout.height) PlayerFit.FIT else PlayerFit.FILL
+    var fitOverride by rememberSaveable { mutableStateOf<PlayerFit?>(null) }
+    val fit = fitOverride ?: defaultFit
+    var timelineHeight by remember { mutableStateOf(88.dp) }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
@@ -142,13 +149,15 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
         )
 
         // Subtitles render outside the video zoom transform so Zoom fit never clips dialogue.
-        SubtitleOverlay(
-            cues = cues,
-            style = state.settings.subtitles,
-            bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !sheetOpen) 88.dp else 0.dp,
-            endControlsInset = if (sidePanelOpen) sidePanelWidth(maxWidth) else 0.dp,
-            modifier = Modifier.fillMaxSize(),
-        )
+        BoxWithConstraints(Modifier.fillMaxSize().safeHorizontalPadding()) {
+            SubtitleOverlay(
+                cues = cues,
+                style = state.settings.subtitles,
+                bottomControlsInset = if (controlsVisible && !inPip && playback.error == null && !sheetOpen) timelineHeight else 0.dp,
+                endControlsInset = if (sidePanelOpen) trailingSheetWidth(maxWidth, modal = false) + TrailingSheetMargin else 0.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // Buffering indicator stays visible in PiP: it is playback state, not chrome.
         if (inPip && playback.buffering && playback.error == null) {
@@ -179,7 +188,8 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
                     state = state,
                     fit = fit,
                     isGuest = isGuest,
-                    onCycleFit = { fit = fit.next() },
+                    onCycleFit = { fitOverride = fit.next() },
+                    onTimelineHeight = { timelineHeight = with(density) { it.toDp() } },
                     onOpenTracks = { onShowTracks(true) },
                     onOpenRoom = { model.showRoom(true) },
                 )
@@ -198,6 +208,7 @@ private fun Controls(
     fit: PlayerFit,
     isGuest: Boolean,
     onCycleFit: () -> Unit,
+    onTimelineHeight: (Int) -> Unit,
     onOpenTracks: () -> Unit,
     onOpenRoom: () -> Unit,
 ) {
@@ -208,7 +219,8 @@ private fun Controls(
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val hasError = playback.error != null
 
-    Column(Modifier.fillMaxSize()) {
+    val short = LocalTandemLayout.current.short
+    Column(Modifier.fillMaxSize().safeHorizontalPadding()) {
         val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) state.engineStatus.copy(phase = EnginePhase.READY) else state.engineStatus
         TopBar(
             model = model,
@@ -270,7 +282,7 @@ private fun Controls(
                     Box(
                         Modifier
                             .pressScale(playPressed, minScale = 0.92f)
-                            .size(84.dp)
+                            .size(if (short) 68.dp else 84.dp)
                             .clickable(interactionSource = playInteraction, indication = null) {
                                 haptics.tap()
                                 model.togglePlayback()
@@ -304,16 +316,19 @@ private fun Controls(
             }
             val subtitlesOn = state.selectedSubtitle != null ||
                 state.subtitleTracks.any { it.selected && it.id != "text:off" }
-            Timeline(
-                model = model,
-                positionMs = positionMs,
-                bufferedMs = bufferedMs,
-                durationMs = durationMs,
-                fit = fit,
-                subtitlesOn = subtitlesOn,
-                onCycleFit = onCycleFit,
-                onOpenTracks = onOpenTracks,
-            )
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Timeline(
+                    model = model,
+                    positionMs = positionMs,
+                    bufferedMs = bufferedMs,
+                    durationMs = durationMs,
+                    fit = fit,
+                    subtitlesOn = subtitlesOn,
+                    onCycleFit = onCycleFit,
+                    onOpenTracks = onOpenTracks,
+                    modifier = Modifier.widthIn(max = 760.dp).onSizeChanged { onTimelineHeight(it.height) },
+                )
+            }
         }
     }
 }
@@ -340,7 +355,7 @@ private fun TopBar(
                 ),
             )
             .statusBarsPadding()
-            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
+            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = if (LocalTandemLayout.current.short) 6.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircleIconButton(
@@ -446,13 +461,14 @@ private fun ErrorPanel(
                 .padding(horizontal = WpMetrics.ScreenMargin)
                 .clip(WpGroupShape)
                 .background(Wp.Raised)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             WpText(message, WpType.Sub, Wp.Label, textAlign = TextAlign.Center)
             Spacer(Modifier.height(14.dp))
             if (showSourceAction) {
-                PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.width(200.dp))
+                PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.widthIn(max = 200.dp).fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
             }
             WpText(
@@ -555,11 +571,12 @@ private fun Timeline(
     subtitlesOn: Boolean,
     onCycleFit: () -> Unit,
     onOpenTracks: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
@@ -695,8 +712,7 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 /** Audio and subtitle picks in one raised sheet. */
 @Composable
 private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
-    val maxListHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
-    var customizingSubtitles by remember { mutableStateOf(false) }
+    var customizingSubtitles by rememberSaveable { mutableStateOf(false) }
 
     WpSheet(
         onDismiss = onDismiss,
@@ -714,8 +730,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
             return@WpSheet
         }
         SheetTitleRow("Audio & subtitles", onDismiss = sheet::close)
-        val listSize = if (sheet.isSidePanel) Modifier.weight(1f) else Modifier.heightIn(max = maxListHeight)
-        LazyColumn(listSize.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             item {
                 GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
