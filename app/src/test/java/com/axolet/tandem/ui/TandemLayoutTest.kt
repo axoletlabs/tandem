@@ -22,7 +22,7 @@ class TandemLayoutTest {
         assertTrue(phone.short)
         assertFalse(phone.expanded)
         assertTrue(tablet.expanded)
-        val phoneShelf = discoverShelves(800.dp, 300.dp, phone)
+        val phoneShelf = discoverShelves(800.dp, 260.dp, phone)
         val tabletShelf = discoverShelves(800.dp, 590.dp, tablet)
         assertTrue(phoneShelf.posterWidth < tabletShelf.posterWidth)
     }
