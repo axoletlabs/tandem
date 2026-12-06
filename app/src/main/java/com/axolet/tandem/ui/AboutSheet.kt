@@ -124,6 +124,15 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
             Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(16.dp))
         }
     }
+    Spacer(Modifier.height(22.dp))
+    WpText(
+        "Tandem sends anonymous usage counts: a random install ID, app opens, watch time, " +
+            "and when a title or a watch-together session starts and ends. Never which title " +
+            "you watch, your name or your account.",
+        WpType.Micro,
+        Wp.SecondaryLabel,
+        Modifier.padding(horizontal = WpMetrics.GroupTextInset),
+    )
 }
 
 /** The external-link mark that says a link leaves the app. */

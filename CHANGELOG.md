@@ -1,3 +1,7 @@
+Tandem 0.1.46
+
+- Tandem now counts anonymous usage so its growth can be followed: daily, weekly and monthly active users, how long people watch, how many watch together, and how many titles are started and finished. It sends a random install ID, when the app opens, watch time, and the start and end of a film or a watch-together session to tandem.axolet.com. Nothing about which title you watch, your name or your account ever leaves the phone, and About Tandem says so.
+
 Tandem 0.1.45
 
 - Watch-together rooms connect through a relay in Mumbai instead of Frankfurt, so play, pause and seek reach everyone with far less delay. A relay address saved by an older build moves to the new one automatically.

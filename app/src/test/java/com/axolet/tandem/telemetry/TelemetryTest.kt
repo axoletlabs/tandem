@@ -1,0 +1,147 @@
+package com.axolet.tandem.telemetry
+
+import com.axolet.tandem.sync.RoomPhase
+import com.axolet.tandem.sync.RoomRole
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TelemetryTest {
+    private fun play(meter: WatchMeter, startMs: Long, ticks: Int, stepMs: Long = 500): Pair<Int, Long> {
+        var now = startMs
+        var reported = 0
+        repeat(ticks) { reported += meter.tick(now); now += stepMs }
+        return reported to now
+    }
+
+    private fun event(kind: String, seconds: Int = 0, at: Long = 0) = TelemetryQueue.Event(kind, seconds, at)
+
+    @Test
+    fun twoMinutesOfPlayingTicksReportTwoWatchEvents() {
+        val meter = WatchMeter()
+        assertEquals(0, meter.tick(1_000))
+        assertEquals(60, play(meter, 1_500, 120).first)
+        assertEquals(60, play(meter, 61_500, 120).first)
+    }
+
+    @Test
+    fun subSecondRemaindersCarryIntoTheNextMinute() {
+        val meter = WatchMeter()
+        // Ticks arrive a little late in real life: 520 ms apart, so the second minute lands early.
+        meter.tick(1_000)
+        assertEquals(0, play(meter, 1_520, 114, stepMs = 520).first)
+        assertEquals(60, play(meter, 1_520 + 114 * 520, 2).first)
+    }
+
+    @Test
+    fun bufferingTimeIsNotWatchTime() {
+        val meter = WatchMeter()
+        meter.tick(1_000)
+        assertEquals(0, play(meter, 1_500, 60).first) // 30 s watched
+        meter.pause() // the player started buffering
+        val (reported, now) = play(meter, 90_000, 1) // back 59.5 s later: the gap counts for nothing
+        assertEquals(0, reported)
+        assertEquals(60, play(meter, now, 120).first) // another minute of real playback
+    }
+
+    @Test
+    fun aFrozenTickerCountsNothing() {
+        val meter = WatchMeter()
+        meter.tick(1_000)
+        // The process was suspended between two ticks; the film was not playing in that time.
+        assertEquals(0, play(meter, 400_000, 119).first)
+        assertEquals(60, play(meter, 400_000 + 119 * 500, 2).first)
+    }
+
+    @Test
+    fun theQueueKeepsTheNewestEventsWhenFull() {
+        val queue = TelemetryQueue(maxEvents = 3)
+        assertTrue(queue.add(event("open", at = 1)))
+        assertTrue(queue.add(event("watch", 60, 2)))
+        assertTrue(queue.add(event("watch", 60, 3)))
+        assertFalse(queue.add(event("watch", 60, 4)))
+        assertEquals(3, queue.size)
+        assertEquals(listOf(2L, 3L, 4L), queue.batch(10).map { it.at })
+    }
+
+    @Test
+    fun aBatchLeavesTheQueueOnlyWhenRemoved() {
+        val queue = TelemetryQueue()
+        queue.add(event("open", at = 1))
+        queue.add(event("watch", 60, 2))
+        queue.add(event("open", at = 3))
+        assertEquals(2, queue.batch(2).size)
+        assertEquals(3, queue.size)
+        queue.remove(2)
+        assertEquals(listOf("open"), queue.batch(10).map { it.kind })
+        queue.remove(50)
+        assertEquals(0, queue.size)
+    }
+
+    @Test
+    fun thePayloadCarriesOnlyTheAnonymousFields() {
+        val queue = TelemetryQueue()
+        queue.add(event("open", at = 1_700_000_000_000))
+        queue.add(event("watch", 60, 1_700_000_060_000))
+        queue.add(TelemetryQueue.Event("room", 0, 1_700_000_070_000, role = "host"))
+        queue.add(TelemetryQueue.Event("play", 0, 1_700_000_080_000, type = "series"))
+        val body = Json.Default.parseToJsonElement(queue.payload("11111111-aaaa-4bbb-8ccc-dddddddddddd", "0.1.45", queue.batch(10))).jsonObject
+        assertEquals(setOf("install", "v", "events"), body.keys)
+        val events = body["events"]!!.jsonArray
+        assertEquals(setOf("k", "at"), events[0].jsonObject.keys)
+        assertEquals(setOf("k", "s", "at"), events[1].jsonObject.keys)
+        assertEquals("60", events[1].jsonObject["s"]!!.jsonPrimitive.content)
+        assertEquals(setOf("k", "at", "r"), events[2].jsonObject.keys)
+        assertEquals("host", events[2].jsonObject["r"]!!.jsonPrimitive.content)
+        assertEquals(setOf("k", "at", "t"), events[3].jsonObject.keys)
+        assertEquals("series", events[3].jsonObject["t"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun restoreReadsWhatEncodeWroteAndSurvivesRubbish() {
+        val queue = TelemetryQueue()
+        queue.add(event("open", at = 1))
+        queue.add(TelemetryQueue.Event("room-end", 600, 2, role = "guest"))
+        val restored = TelemetryQueue()
+        restored.restore(queue.encode())
+        assertEquals(queue.batch(10), restored.batch(10))
+        restored.restore("not json")
+        assertEquals(0, restored.size)
+        restored.restore(null)
+        assertEquals(0, restored.size)
+    }
+
+    @Test
+    fun aRoomCountsOnceFromLiveToEnd() {
+        val rooms = RoomMeter()
+        assertNull(rooms.phase(RoomPhase.CONNECTING, RoomRole.HOST, 1_000))
+        val start = rooms.phase(RoomPhase.LIVE, RoomRole.HOST, 2_000)!!
+        assertEquals("room", start.kind)
+        assertEquals("host", start.role)
+        assertNull(rooms.phase(RoomPhase.LIVE, RoomRole.HOST, 2_500)) // a roster refresh
+        assertNull(rooms.phase(RoomPhase.RECONNECTING, RoomRole.HOST, 3_000))
+        assertNull(rooms.phase(RoomPhase.LIVE, RoomRole.HOST, 9_000)) // back inside the same session
+        val end = rooms.phase(RoomPhase.IDLE, RoomRole.HOST, 62_000)!!
+        assertEquals("room-end", end.kind)
+        assertEquals(60, end.seconds)
+        assertEquals("host", end.role)
+        assertNull(rooms.phase(RoomPhase.IDLE, RoomRole.HOST, 63_000))
+    }
+
+    @Test
+    fun aJoinThatNeverGoesLiveIsNotASession() {
+        val rooms = RoomMeter()
+        assertNull(rooms.phase(RoomPhase.CONNECTING, RoomRole.GUEST, 1_000))
+        assertNull(rooms.phase(RoomPhase.ERROR, RoomRole.GUEST, 4_000))
+        val guest = rooms.phase(RoomPhase.LIVE, RoomRole.GUEST, 10_000)!!
+        assertEquals("guest", guest.role)
+        val ended = rooms.phase(RoomPhase.ENDED, RoomRole.GUEST, 40_000)!!
+        assertEquals(30, ended.seconds)
+    }
+}

@@ -5,6 +5,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
@@ -24,6 +27,7 @@ import coil3.SingletonImageLoader
 import com.axolet.tandem.data.Ipv4FirstDns
 import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.images.PosterImageLoader
+import com.axolet.tandem.telemetry.Telemetry
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class TandemApplication : Application(), SingletonImageLoader.Factory {
@@ -42,6 +46,9 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     val storageAudit: StorageAudit by lazy {
         StorageAudit(this, httpCache) { imageLoader.diskCache?.clear() }
     }
+
+    /** Usage counts: a random install ID, app opens and watch time. Built on first use. */
+    val telemetry: Telemetry by lazy { Telemetry(this, client) }
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -123,6 +130,17 @@ class TandemApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         com.axolet.tandem.util.Startup.mark("application")
+        // Usage counts: one open event each time the app comes to the foreground, and a flush of
+        // the queue on the way out. Nothing here may stop a launch.
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> telemetry.appForeground()
+                    Lifecycle.Event.ON_STOP -> telemetry.appBackground()
+                    else -> Unit
+                }
+            })
+        }
         // Warm the catalog, artwork and fonts needed by the first screen.
         Thread({
             android.os.Trace.beginSection("tandem-warm")

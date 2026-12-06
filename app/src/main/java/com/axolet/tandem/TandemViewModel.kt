@@ -244,6 +244,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             if (playbackState == Player.STATE_READY && playerStartedAt != 0L) {
                 android.util.Log.i(PLAYBACK_TAG, "player ready after ${SystemClock.elapsedRealtime() - playerStartedAt} ms")
             }
+            // Usage counts: ready with a loaded item is a play; the same item counts once.
+            if (playbackState == Player.STATE_READY) countPlay()
             // A stall is only interesting once something has played: the initial buffer is
             // already covered by the ready and first-frame lines.
             if (playbackState == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 0) {
@@ -262,6 +264,16 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             if (playbackState == Player.STATE_ENDED) finishWatching()
         }
+    }
+
+    private var lastPlayCountedKey: String? = null
+
+    private fun countPlay() {
+        val item = currentItem ?: return
+        val key = progressKey(item.id, episodeFor(state.value.playback, item))
+        if (key == lastPlayCountedKey) return
+        lastPlayCountedKey = key
+        app.telemetry.play(item.type)
     }
 
     /** First decoded frame is the real "video started" mark; STATE_READY only means buffered. */
@@ -354,6 +366,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 // must not clear the stored room before restore reads it.
                 if (previous != session) persistRoom(session)
                 updateRequestToast(session)
+                // Usage counts: a watch-together session from the room going live until it ends.
+                app.telemetry.room(session.phase, session.role)
                 if (session.role == RoomRole.HOST && session.phase == RoomPhase.LIVE) {
                     // A guest that just joined is holding the last stored frame, which can be
                     // stale (an old `at`, an old position). Re-broadcast as soon as the roster
@@ -394,6 +408,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 // Nothing here touches the player while no film is open.
                 if (state.value.playback.visible) {
                     val active = player
+                    // Usage counts: the meter only fills while the player is really rendering.
+                    app.telemetry.playerTick(active.isPlaying)
                     mutableProgress.value = PlayerProgress(
                         positionMs = active.currentPosition.coerceAtLeast(0),
                         bufferedMs = active.bufferedPosition.coerceAtLeast(0),
@@ -2478,6 +2494,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         val played = mutableProgress.value.durationMs.takeIf { it > 0 } ?: playback.durationMs
         if (played <= 0) return
         watchedForThisPlayback = true
+        app.telemetry.watched(item.type)
         val episode = episodeFor(playback, item)
         val key = progressKey(item.id, episode)
         val account = activeAccount()
