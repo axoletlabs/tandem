@@ -32,7 +32,7 @@ internal data class TandemLayout(
     val expanded: Boolean get() = wide && width >= 840.dp && !short
     val railWidth: Dp get() = when {
         !wide -> 0.dp
-        width < 600.dp -> 68.dp
+        width < 600.dp -> 72.dp
         expanded -> 96.dp
         else -> 84.dp
     }

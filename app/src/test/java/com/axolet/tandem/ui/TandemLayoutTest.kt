@@ -59,13 +59,13 @@ class TandemLayoutTest {
     @Test
     fun forcedTabletUsesCompactRailAndStacksPanelsOnNarrowWindows() {
         val layout = TandemLayout(360.dp, 800.dp, LayoutMode.TABLET)
-        val shelves = discoverShelves(292.dp, 770.dp, layout)
+        val shelves = discoverShelves(288.dp, 770.dp, layout)
 
         assertTrue(layout.wide)
         assertFalse(layout.supportsTwoPanes)
-        assertEquals(68.dp, layout.railWidth)
+        assertEquals(72.dp, layout.railWidth)
         assertEquals(SheetPlacement.Bottom, layout.sheetPlacement(modal = true))
-        assertTrue(shelves.posterWidth * 2 + shelves.posterGap + shelves.gutter * 2 < 292.dp)
+        assertTrue(shelves.posterWidth * 2 + shelves.posterGap + shelves.gutter * 2 < 288.dp)
     }
 
     @Test

@@ -556,7 +556,9 @@ private fun UpdateNotice(state: UiState, onOpen: () -> Unit, modifier: Modifier 
     val manifest = state.update.available
     var shownCode by remember { mutableStateOf(0) }
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(manifest?.versionCode, state.tab) {
+    LaunchedEffect(manifest?.versionCode, state.tab, state.update.dismissed) {
+        // Changing tabs cancels the previous timer, so close its notice before starting again.
+        visible = false
         if (manifest == null || state.update.dismissed) return@LaunchedEffect
         if (state.tab != AppTab.DISCOVER) return@LaunchedEffect
         if (shownCode == manifest.versionCode) return@LaunchedEffect
