@@ -1,6 +1,14 @@
 package com.axolet.tandem.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,9 +50,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,6 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axolet.tandem.BuildConfig
@@ -60,9 +78,9 @@ import com.axolet.tandem.update.UpdatePhase
 import com.axolet.tandem.update.UpdateState
 
 private enum class SettingsPage(val title: String, val icon: ImageVector) {
-    APPEARANCE("Appearance", WpIcons.Aspect),
-    PLAYBACK("Playback", WpIcons.Play),
-    ROOMS("Rooms", WpIcons.Together),
+    PLAYBACK("Playback engine", WpIcons.Play),
+    ROOMS("Watch together", WpIcons.Together),
+    APPEARANCE("Layout", WpIcons.Aspect),
     SOFTWARE_UPDATE("Software update", WpIcons.Download),
 }
 
@@ -72,7 +90,13 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     var storageOpen by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
     val indexScroll = rememberLazyListState()
+    val pageScroll = SettingsPage.entries.associateWith { key(it) { rememberLazyListState() } }
     val layout = LocalTandemLayout.current
+    val focus = LocalFocusManager.current
+    val onNavigate: (SettingsPage?) -> Unit = {
+        focus.clearFocus()
+        page = it
+    }
     LaunchedEffect(Unit) {
         model.refreshStorage()
         model.checkForUpdates()
@@ -83,39 +107,99 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
         contentAlignment = Alignment.TopCenter,
     ) {
         val split = layout.wide && maxWidth >= 760.dp
-        val visiblePage = page ?: SettingsPage.APPEARANCE.takeIf { split }
-        val onBack = { page = null }
+        val visiblePage = page ?: SettingsPage.PLAYBACK.takeIf { split }
+        val onBack = { onNavigate(null) }
         BackHandler(!split && page != null) { onBack() }
-        val indexWidth = if (split) minOf(340.dp, maxWidth * 0.39f) else 620.dp
 
-        Box(Modifier.widthIn(max = if (split) 1070.dp else 620.dp).fillMaxSize()) {
-            if (split || visiblePage == null) {
-                SettingsIndex(
-                    model,
-                    state,
-                    selected = visiblePage.takeIf { split },
-                    onOpen = { page = it },
-                    onStorage = { storageOpen = true },
-                    onAbout = { aboutOpen = true },
-                    scrollState = indexScroll,
-                    modifier = Modifier.widthIn(max = indexWidth),
-                )
-            }
-            if (visiblePage != null) {
-                androidx.compose.runtime.key(visiblePage) {
-                    SettingsPageContent(
-                        page = visiblePage,
-                        model = model,
-                        state = state,
-                        onBack = if (split) null else onBack,
-                        modifier = Modifier.padding(start = if (split) indexWidth else 0.dp),
+        // A window resize switches presentation without replaying a navigation transition.
+        key(split) {
+            Row(Modifier.widthIn(max = if (split) 1070.dp else 620.dp).fillMaxSize()) {
+                if (split) {
+                    SettingsIndex(
+                        model,
+                        state,
+                        selected = visiblePage,
+                        onOpen = onNavigate,
+                        onStorage = { storageOpen = true },
+                        onAbout = { aboutOpen = true },
+                        scrollState = indexScroll,
+                        modifier = Modifier.width(minOf(340.dp, maxWidth * 0.39f)),
                     )
+                }
+                SettingsNavigation(visiblePage, split, Modifier.weight(1f)) { currentPage ->
+                    if (currentPage == null) {
+                        SettingsIndex(
+                            model,
+                            state,
+                            selected = null,
+                            onOpen = onNavigate,
+                            onStorage = { storageOpen = true },
+                            onAbout = { aboutOpen = true },
+                            scrollState = indexScroll,
+                            modifier = Modifier,
+                        )
+                    } else {
+                        SettingsPageContent(
+                            page = currentPage,
+                            model = model,
+                            state = state,
+                            onBack = if (split) null else onBack,
+                            scrollState = pageScroll.getValue(currentPage),
+                        )
+                    }
                 }
             }
         }
     }
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
     if (aboutOpen) AboutSheet(onDismiss = { aboutOpen = false })
+}
+
+@Composable
+private fun SettingsNavigation(
+    page: SettingsPage?,
+    split: Boolean,
+    modifier: Modifier,
+    content: @Composable (SettingsPage?) -> Unit,
+) {
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    AnimatedContent(
+        targetState = page,
+        modifier = modifier.fillMaxSize().clipToBounds(),
+        transitionSpec = {
+            when {
+                split -> fadeIn(tween(190)) togetherWith fadeOut(tween(190))
+                targetState == null -> {
+                    val motion = tween<IntOffset>(240, easing = FastOutSlowInEasing)
+                    (slideInHorizontally(motion) { -end * it / 5 } togetherWith
+                        slideOutHorizontally(motion) { end * it }).apply { targetContentZIndex = -1f }
+                }
+                else -> {
+                    val motion = tween<IntOffset>(280, easing = FastOutSlowInEasing)
+                    (slideInHorizontally(motion) { end * it } togetherWith
+                        slideOutHorizontally(motion) { -end * it / 5 }).apply { targetContentZIndex = 1f }
+                }
+            }
+        },
+        label = "Settings navigation",
+    ) { currentPage ->
+        // Keep the outgoing page visible for motion, with interaction on the destination.
+        val interaction = if (currentPage == page) Modifier else Modifier
+            .semantics { hideFromAccessibility() }
+            .focusProperties { canFocus = false }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    }
+                }
+            }
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (split) Modifier else Modifier.background(Wp.Canvas))
+                .then(interaction),
+        ) { content(currentPage) }
+    }
 }
 
 @Composable
@@ -140,7 +224,7 @@ private fun SettingsIndex(
     ) {
         item(key = "title") { SettingsHeading("Settings", compact) }
 
-        item(key = "account") {
+        item(key = "stremio-library") {
             val account = state.account
             val status = when {
                 account == null -> "Library and watched progress"
@@ -148,7 +232,7 @@ private fun SettingsIndex(
                 state.sync.at > 0 -> "Synced ${relativeTime(state.sync.at)}"
                 else -> "Stremio account"
             }
-            InsetGroup {
+            InsetGroup(header = "Stremio & library") {
                 SettingsLink(
                     if (account == null) "Sign in to Stremio" else account.displayName,
                     WpIcons.Person,
@@ -162,24 +246,29 @@ private fun SettingsIndex(
                         if (state.sync.busy) Spinner(size = 18.dp)
                     }
                 }
+                GroupDivider(indent = 58.dp)
+                SettingsLink(
+                    "Library",
+                    WpIcons.Bookmark,
+                    value = if (settings.librarySource == LibrarySource.STREMIO) "Stremio" else "On device",
+                    onClick = model::openLibrary,
+                )
             }
         }
 
-        item(key = "preferences") {
-            InsetGroup(header = "Preferences") {
-                SettingsLink(
-                    SettingsPage.APPEARANCE.title,
-                    SettingsPage.APPEARANCE.icon,
-                    value = settings.layoutMode.label,
-                    active = selected == SettingsPage.APPEARANCE,
-                    onClick = { onOpen(SettingsPage.APPEARANCE) },
-                )
-                GroupDivider(indent = 58.dp)
+        item(key = "watching") {
+            InsetGroup(header = "Watching") {
                 SettingsLink(
                     SettingsPage.PLAYBACK.title,
                     SettingsPage.PLAYBACK.icon,
                     active = selected == SettingsPage.PLAYBACK,
                     onClick = { onOpen(SettingsPage.PLAYBACK) },
+                )
+                GroupDivider(indent = 58.dp)
+                SettingsLink(
+                    "Subtitle appearance",
+                    WpIcons.Subtitles,
+                    onClick = { model.showSubtitleSettings(true) },
                 )
                 GroupDivider(indent = 58.dp)
                 SettingsLink(
@@ -191,26 +280,29 @@ private fun SettingsIndex(
             }
         }
 
-        item(key = "content") {
-            InsetGroup(header = "Content") {
-                SettingsLink(
-                    "Library",
-                    WpIcons.Bookmark,
-                    value = if (settings.librarySource == LibrarySource.STREMIO) "Stremio" else "On device",
-                    onClick = model::openLibrary,
-                )
-                GroupDivider(indent = 58.dp)
+        item(key = "browsing") {
+            InsetGroup(header = "Browsing") {
                 SettingsLink(
                     "Addons",
                     WpIcons.Layers,
                     value = if (state.addons.isEmpty()) null else "$enabledAddons enabled",
                     onClick = { model.showAddons(true) },
                 )
+                GroupDivider()
+                ArtworkRow()
             }
         }
 
         item(key = "app") {
-            InsetGroup(header = "Tandem") {
+            InsetGroup(header = "App & device") {
+                SettingsLink(
+                    SettingsPage.APPEARANCE.title,
+                    SettingsPage.APPEARANCE.icon,
+                    value = settings.layoutMode.label,
+                    active = selected == SettingsPage.APPEARANCE,
+                    onClick = { onOpen(SettingsPage.APPEARANCE) },
+                )
+                GroupDivider(indent = 58.dp)
                 SettingsLink(
                     "Storage",
                     WpIcons.Cloud,
@@ -254,11 +346,12 @@ private fun SettingsHeading(title: String, compact: Boolean, onBack: (() -> Unit
                 .semantics { heading() },
         )
     } else {
+        val backIcon = if (LocalLayoutDirection.current == LayoutDirection.Ltr) WpIcons.ChevronLeft else WpIcons.ChevronRight
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp, end = WpMetrics.ScreenMargin),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButtonPlain(WpIcons.ChevronLeft, "Back to Settings", Wp.Accent, onBack, size = WpMetrics.MinTouch, glyph = 20.dp)
+            IconButtonPlain(backIcon, "Back to Settings", Wp.Accent, onBack, size = WpMetrics.MinTouch, glyph = 20.dp)
             WpText(title, WpType.RailTitle, Wp.Label, Modifier.weight(1f).semantics { heading() })
         }
     }
@@ -295,7 +388,8 @@ private fun SettingsLink(
                 textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(5.dp))
-        Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(14.dp))
+        val chevron = if (LocalLayoutDirection.current == LayoutDirection.Ltr) WpIcons.ChevronRight else WpIcons.ChevronLeft
+        Icon(chevron, contentDescription = null, tint = Wp.Tertiary, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -305,59 +399,45 @@ private fun SettingsPageContent(
     model: TandemModel,
     state: UiState,
     onBack: (() -> Unit)?,
-    modifier: Modifier,
+    scrollState: LazyListState,
 ) {
     val compact = LocalTandemLayout.current.short
-    LazyColumn(
-        modifier.fillMaxSize(),
-        contentPadding = rememberTabBarPadding(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item(key = "title") { SettingsHeading(page.title, compact, onBack) }
-        when (page) {
-            SettingsPage.APPEARANCE -> {
-                item(key = "layout") {
-                    InsetGroup(
-                        header = "Layout",
-                        footer = "Applies to Tandem on this device.",
-                    ) {
-                        LayoutMode.entries.forEachIndexed { index, mode ->
-                            if (index > 0) GroupDivider()
-                            val description = when (mode) {
-                                LayoutMode.AUTO -> "Adapts to the available space."
-                                LayoutMode.PHONE -> "Bottom tabs and a single column."
-                                LayoutMode.TABLET -> "Sidebar navigation and wider shelves."
-                            }
-                            RadioRow(mode.label, description, state.settings.layoutMode == mode) {
-                                model.setLayoutMode(mode)
+    Column(Modifier.fillMaxSize()) {
+        SettingsHeading(page.title, compact, onBack)
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = scrollState,
+            contentPadding = PaddingValues(top = 14.dp, bottom = rememberTabBarPadding().calculateBottomPadding()),
+        ) {
+            when (page) {
+                SettingsPage.APPEARANCE -> {
+                    item(key = "layout") {
+                        InsetGroup(footer = "Applies to Tandem on this device.") {
+                            LayoutMode.entries.forEachIndexed { index, mode ->
+                                if (index > 0) GroupDivider()
+                                val description = when (mode) {
+                                    LayoutMode.AUTO -> "Adapts to the available space."
+                                    LayoutMode.PHONE -> "Bottom tabs and a single column."
+                                    LayoutMode.TABLET -> "Sidebar navigation and wider shelves."
+                                }
+                                RadioRow(mode.label, description, state.settings.layoutMode == mode) {
+                                    model.setLayoutMode(mode)
+                                }
                             }
                         }
                     }
                 }
-                item(key = "artwork") { InsetGroup(header = "Artwork") { ArtworkRow() } }
-            }
-            SettingsPage.PLAYBACK -> {
-                item(key = "engine") { PlaybackEngineSettings(model, state) }
-                item(key = "subtitles") {
-                    InsetGroup(header = "Subtitles") {
-                        SettingsLink(
-                            "Subtitle appearance",
-                            WpIcons.Subtitles,
-                            description = state.settings.subtitles.summary(),
-                            onClick = { model.showSubtitleSettings(true) },
-                        )
+                SettingsPage.PLAYBACK -> item(key = "engine") { PlaybackEngineSettings(model, state) }
+                SettingsPage.ROOMS -> item(key = "connection") { RoomSettings(model, state.settings) }
+                SettingsPage.SOFTWARE_UPDATE -> item(key = "update") {
+                    InsetGroup {
+                        GroupRow {
+                            WpText("Version", WpType.Body, Wp.Label, Modifier.weight(1f))
+                            WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
+                        }
+                        GroupDivider()
+                        UpdateRows(model, state)
                     }
-                }
-            }
-            SettingsPage.ROOMS -> item(key = "connection") { RoomSettings(model, state.settings) }
-            SettingsPage.SOFTWARE_UPDATE -> item(key = "update") {
-                InsetGroup {
-                    GroupRow {
-                        WpText("Version", WpType.Body, Wp.Label, Modifier.weight(1f))
-                        WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
-                    }
-                    GroupDivider()
-                    UpdateRows(model, state)
                 }
             }
         }
@@ -367,7 +447,7 @@ private fun SettingsPageContent(
 @Composable
 private fun RoomSettings(model: TandemModel, settings: AppSettings) {
     InsetGroup(
-        header = "Connection",
+        header = "Hosting",
         footer = if (settings.localRooms) "Guests must be on this Wi-Fi and scan your code."
         else "A room code works from any network through the relay.",
     ) {
@@ -709,8 +789,6 @@ private fun StorageBucketRow(bucket: StorageBucket, canClear: Boolean, onClear: 
     }
 }
 
-/** Extra height on field rows keeps the text caret handle off the row divider (K4). */
-
 /** Poster pipeline health, so a blank grid can be diagnosed on the phone itself. */
 @Composable
 private fun ArtworkRow() {
@@ -718,7 +796,12 @@ private fun ArtworkRow() {
     val failure = diagnostics.lastFailure
     GroupRow(onClick = null) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            WpText("Artwork", WpType.Body, Wp.Label)
+            WpText("Artwork loading", WpType.Body, Wp.Label)
+            WpText(
+                diagnostics.summary ?: "No posters loaded yet",
+                WpType.Sub,
+                if (diagnostics.loaded == 0 && diagnostics.failed > 0) Wp.Red else Wp.SecondaryLabel,
+            )
             if (failure != null && failure.host != "unknown") {
                 WpText(
                     "Last failure: ${failure.host} · ${failure.reason}",
@@ -730,12 +813,6 @@ private fun ArtworkRow() {
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
-        WpText(
-            diagnostics.summary ?: "No posters yet",
-            WpType.Sub,
-            if (diagnostics.loaded == 0 && diagnostics.failed > 0) Wp.Red else Wp.SecondaryLabel,
-        )
     }
 }
 
@@ -753,7 +830,7 @@ private fun PlaybackEngineSettings(model: TandemModel, state: UiState) {
         model.updateSettings(settings.copy(stremioUrl = address.trim()))
     }
 
-    InsetGroup(header = "Playback engine") {
+    InsetGroup {
         RadioRow("Built-in engine", "Streams directly in Tandem.", preset == EnginePreset.BUILT_IN) {
             model.selectEnginePreset(EnginePreset.BUILT_IN)
         }
