@@ -1,3 +1,7 @@
+Tandem 0.1.47
+
+- The anonymous usage ID is now saved the moment it is created, so a phone that is killed during its very first open still counts as one user the next time.
+
 Tandem 0.1.46
 
 - Rooms use one relay address again, tandem.axolet.com/relay, now served from Mumbai. The extra address 0.1.45 used is on its way out; a saved copy of it moves back on its own.

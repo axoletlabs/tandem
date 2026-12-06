@@ -17,6 +17,8 @@ const PORT = Number(process.env.PORT) || 8831;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = process.env.TANDEM_TELEMETRY_LOG || join(HERE, 'data', 'events.log');
 const PAGE = join(HERE, 'public', 'index.html');
+const FONTS = join(HERE, 'public', 'fonts');
+const FONT_TYPES = { woff2: 'font/woff2', css: 'text/css; charset=utf-8', txt: 'text/plain; charset=utf-8' };
 
 const MAX_BODY = 64 * 1024;
 const MAX_EVENTS_PER_POST = 200;
@@ -380,6 +382,17 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(readFileSync(PAGE));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/fonts/')) {
+      const name = url.pathname.slice('/fonts/'.length);
+      if (!/^[A-Za-z0-9.-]+$/.test(name) || name.includes('..')) { text(res, 404, 'Not found.'); return; }
+      const ext = name.slice(name.lastIndexOf('.') + 1);
+      if (!FONT_TYPES[ext]) { text(res, 404, 'Not found.'); return; }
+      let data;
+      try { data = readFileSync(join(FONTS, name)); } catch { text(res, 404, 'Not found.'); return; }
+      res.writeHead(200, { 'content-type': FONT_TYPES[ext], 'cache-control': ext === 'woff2' ? 'public, max-age=31536000, immutable' : 'no-cache' });
+      res.end(data);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/stats') {
