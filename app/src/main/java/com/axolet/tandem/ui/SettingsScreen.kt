@@ -107,6 +107,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
         contentAlignment = Alignment.TopCenter,
     ) {
         val split = layout.wide && maxWidth >= 760.dp
+        val indexWidth = minOf(340.dp, maxWidth * 0.39f)
         val visiblePage = page ?: SettingsPage.PLAYBACK.takeIf { split }
         val onBack = { onNavigate(null) }
         BackHandler(!split && page != null) { onBack() }
@@ -123,7 +124,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
                         onStorage = { storageOpen = true },
                         onAbout = { aboutOpen = true },
                         scrollState = indexScroll,
-                        modifier = Modifier.width(minOf(340.dp, maxWidth * 0.39f)),
+                        modifier = Modifier.width(indexWidth),
                     )
                 }
                 SettingsNavigation(visiblePage, split, Modifier.weight(1f)) { currentPage ->
