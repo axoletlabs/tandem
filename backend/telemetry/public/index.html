@@ -75,12 +75,14 @@
   /* Tiles */
   .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 20px 0 10px; }
   .tile {
-    position: relative; background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 14px 16px 12px; min-height: 112px;
+    position: relative; background: var(--panel); border-radius: var(--radius); padding: 14px 16px 12px; min-height: 112px;
     display: grid; grid-template-rows: auto auto 1fr; opacity: 0; transform: translateY(8px);
-    animation: enter 420ms var(--ease) forwards; animation-delay: calc(var(--i) * 50ms);
+    animation: enter 320ms var(--ease) forwards; animation-delay: calc(var(--i) * 50ms);
     transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
   }
+  .tile { text-align: left; appearance: none; border: 1px solid var(--hairline); color: inherit; width: 100%; cursor: pointer; }
   .tile:hover { border-color: var(--hairline-strong); }
+  .tile.on { border-color: var(--accent); background: #15243b; }
   @keyframes enter { to { opacity: 1; transform: none; } }
   .tile .label { font-size: 12px; color: var(--secondary); font-weight: 500; }
   .tile .fig { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
@@ -97,7 +99,7 @@
 
   /* Chart panel */
   .panel { background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); }
-  .chart-panel { margin-top: 10px; padding: 16px 16px 8px; opacity: 0; transform: translateY(8px); animation: enter 420ms var(--ease) 200ms forwards; }
+  .chart-panel { margin-top: 10px; padding: 16px 16px 8px; opacity: 0; transform: translateY(8px); animation: enter 320ms var(--ease) 160ms forwards; }
   .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .tabs { display: inline-flex; gap: 2px; background: var(--page); border: 1px solid var(--hairline); border-radius: 9px; padding: 3px; }
   .tabs { max-width: 100%; min-width: 0; }
@@ -113,15 +115,16 @@
   .chart .axis-x text { text-anchor: middle; }
   .chart .axis-x text:first-child { text-anchor: start; }
   .chart .axis-x text:last-child { text-anchor: end; }
-  .chart .bar { fill: var(--hover); transform-origin: center bottom; animation: grow 520ms var(--ease) both; animation-delay: calc(var(--i) * 10ms); transition: fill 120ms var(--ease); }
+  .chart .bar { fill: var(--hover); transform-origin: center bottom; animation: grow 420ms var(--ease) both; animation-delay: calc(Math.min(var(--i), 30) * 10ms); transition: fill 120ms var(--ease); }
   .chart .bar.on { fill: #5a5a62; }
   .chart .bar.last { fill: var(--accent); }
   .chart .bar.last.on { fill: var(--accent); filter: brightness(1.15); }
-  .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: draw 700ms var(--ease) 100ms forwards; }
+  .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: draw 520ms var(--ease) 80ms forwards; }
   .chart .area { fill: var(--accent-soft); opacity: 0; animation: fade 500ms var(--ease) 400ms forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
   @keyframes fade { to { opacity: 1; } }
   .chart .cross { stroke: var(--hairline-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .line.today { stroke-dasharray: 4 4; animation: none; stroke-dashoffset: 0; opacity: 0.85; }
   .chart .dot { fill: var(--accent); stroke: var(--page); stroke-width: 2; }
   .tip {
     position: absolute; z-index: 3; pointer-events: none; min-width: 168px; padding: 10px 12px; border-radius: 10px;
@@ -139,7 +142,7 @@
   .lower { display: grid; gap: 10px; margin-top: 10px; }
   .lower > *, .panels > * { min-width: 0; }
   .chart-head > * { min-width: 0; }
-  .block { padding: 16px; opacity: 0; transform: translateY(8px); animation: enter 420ms var(--ease) forwards; animation-delay: calc(260ms + var(--i) * 40ms); }
+  .block { padding: 16px; opacity: 0; transform: translateY(8px); animation: enter 320ms var(--ease) forwards; animation-delay: calc(200ms + var(--i) * 40ms); }
   .block h2 { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--secondary); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { padding: 8px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--hairline); }
@@ -270,10 +273,10 @@ const METRICS = {
   seconds: { name: 'Watch time', pick: (d) => d.seconds, fmt: duration, line: true },
 };
 const TILES = [
-  { label: 'Active users', note: 'a day, on average', cur: (s) => s.users.dau, prev: (s) => s.users.dau, fmt: avg, pick: (d) => d.users },
-  { label: 'Watch time', note: 'per user a day', cur: (s) => s.watch.perDayUser, prev: (s) => s.watch.perDayUser, fmt: duration, pick: (d) => d.seconds },
-  { label: 'Watch together', note: 'users a day', cur: (s) => s.together.dau, prev: (s) => s.together.dau, fmt: avg, pick: (d) => d.together },
-  { label: 'Titles finished', note: 'in this range', cur: (s) => s.titles.finishes, prev: (s) => s.titles.finishes, fmt: num, pick: (d) => d.finishes },
+  { label: 'Active users', note: 'a day, on average', cur: (s) => s.users.dau, prev: (s) => s.users.dau, fmt: avg, pick: (d) => d.users, metric: 'users' },
+  { label: 'Watch time', note: 'per user a day', cur: (s) => s.watch.perDayUser, prev: (s) => s.watch.perDayUser, fmt: duration, pick: (d) => d.seconds, metric: 'seconds' },
+  { label: 'Watch together', note: 'users a day', cur: (s) => s.together.dau, prev: (s) => s.together.dau, fmt: avg, pick: (d) => d.together, metric: 'together' },
+  { label: 'Titles started', note: 'in this range', cur: (s) => s.titles.plays, prev: (s) => s.titles.plays, fmt: num, pick: (d) => d.plays, metric: 'plays' },
 ];
 
 function num(n) { return Number(n).toLocaleString('en-US'); }
@@ -323,6 +326,16 @@ async function load() {
   render();
 }
 
+function fmtDeltaTitle(t, s, p) {
+  const a = t.cur(s), b = p ? t.prev(p) : 0;
+  return `${t.label}: ${t.fmt(a)} in this range against ${t.fmt(b)} in the one before`;
+}
+function setMetric(metric) {
+  state.metric = metric;
+  document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.metric === metric)));
+  $('tiles').querySelectorAll('.tile').forEach((x) => { x.classList.toggle('on', x.dataset.metric === metric); x.setAttribute('aria-pressed', String(x.dataset.metric === metric)); });
+  drawChart(state.cur?.users.total === 0);
+}
 function delta(cur, prev) {
   if (!prev) return cur ? '<span class="delta">new</span>' : '<span class="delta">0%</span>';
   const pct = Math.round(((cur - prev) / prev) * 100);
@@ -335,12 +348,14 @@ function render() {
   const none = s.users.total === 0;
   $('tiles').innerHTML = TILES.map((t, i) => {
     const points = s.series.map(t.pick);
-    return `<article class="tile" style="--i:${i}">
+    const d = none ? '' : delta(t.cur(s), p ? t.prev(p) : 0);
+    return `<button type="button" class="tile${state.metric === t.metric ? ' on' : ''}" style="--i:${i}" data-metric="${t.metric}" aria-pressed="${state.metric === t.metric}" title="Show ${t.label.toLowerCase()} in the chart">
       <div class="label">${t.label}</div>
-      <div class="fig"><span class="value mono">${none ? '–' : t.fmt(t.cur(s))}</span><span class="unit">${t.note}</span>${none ? '' : delta(t.cur(s), p ? t.prev(p) : 0)}</div>
+      <div class="fig"><span class="value mono">${none ? '–' : t.fmt(t.cur(s))}</span><span class="unit">${t.note}</span>${d ? d.replace('<span ', `<span title="${esc(fmtDeltaTitle(t, s, p))}" `) : ''}</div>
       ${spark(points, i)}
-    </article>`;
+    </button>`;
   }).join('');
+  $('tiles').querySelectorAll('.tile').forEach((b) => b.addEventListener('click', () => setMetric(b.dataset.metric)));
   drawChart(none);
   renderPanels();
   renderTable();
@@ -403,6 +418,23 @@ function renderTable() {
   }));
 }
 
+// A year of daily bars is noise: past 120 days the chart moves to weekly buckets.
+function bucket(series) {
+  if (series.length <= 120) return series;
+  const out = [];
+  for (let i = 0; i < series.length; i += 7) {
+    const chunk = series.slice(i, i + 7);
+    const mean = (pick) => chunk.reduce((sum, d) => sum + pick(d), 0) / chunk.length;
+    out.push({
+      day: chunk[chunk.length - 1].day, start: chunk[0].day, days: chunk.length,
+      users: Math.round(mean((d) => d.users)), watchers: Math.round(mean((d) => d.watchers)), together: Math.round(mean((d) => d.together)),
+      plays: chunk.reduce((sum, d) => sum + d.plays, 0), finishes: chunk.reduce((sum, d) => sum + d.finishes, 0),
+      seconds: chunk.reduce((sum, d) => sum + d.seconds, 0),
+      perUser: Math.round(mean((d) => d.perUser)),
+    });
+  }
+  return out;
+}
 function niceStep(range, count) {
   const raw = range / count;
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -428,7 +460,8 @@ function drawChart(none) {
   host.querySelector('.empty')?.remove();
   const W = Math.max(320, Math.round(host.clientWidth)), H = host.clientWidth >= 700 ? 300 : 240;
   const padL = 36, padR = 8, padB = 26, padT = 10, plotW = W - padL - padR, plotH = H - padT - padB;
-  const days = s.series, n = days.length;
+  const days = bucket(s.series);
+  const n = days.length;
   const values = days.map(m.pick);
   const maxVal = Math.max(1, ...values);
   let step = niceStep(maxVal, 4);
@@ -445,14 +478,17 @@ function drawChart(none) {
   const every = Math.max(1, Math.ceil(n / (W < 480 ? 5 : 8)));
   days.forEach((d, i) => {
     if ((i % every === 0 && n - 1 - i >= every) || i === n - 1) {
-      svg += `<text x="${padL + slot * i + slot / 2}" y="${H - 6}">${d.day.slice(8)}</text>`;
+      svg += `<text x="${padL + slot * i + slot / 2}" y="${H - 6}">${n > 40 && d.start ? longDay(d.start, state.tz, false).replace(' ', '\u00a0') : d.day.slice(8)}</text>`;
     }
   });
   if (m.line) {
     const pts = days.map((d, i) => [padL + slot * i + slot / 2, padT + plotH - (plotH * values[i]) / top]);
-    const path = smoothPath(pts);
-    svg += `<path class="area" d="${path}L${pts[pts.length - 1][0]},${padT + plotH}L${pts[0][0]},${padT + plotH}Z"/>`;
+    const lastIsToday = days[days.length - 1].day === s.to && n > 1;
+    const solid = lastIsToday ? pts.slice(0, -1) : pts;
+    const path = smoothPath(solid);
+    svg += `<path class="area" d="${path}${lastIsToday ? `L${pts[pts.length - 1][0]},${pts[pts.length - 1][1]}` : ''}L${pts[pts.length - 1][0]},${padT + plotH}L${pts[0][0]},${padT + plotH}Z"/>`;
     svg += `<path class="line" d="${path}"/>`;
+    if (lastIsToday) svg += `<path class="line today" d="M${pts[pts.length - 2][0]},${pts[pts.length - 2][1]}L${pts[pts.length - 1][0]},${pts[pts.length - 1][1]}"/>`;
   } else {
     const barW = Math.max(3, Math.min(32, slot * 0.6));
     days.forEach((d, i) => {
@@ -477,7 +513,7 @@ function drawChart(none) {
     const metricKey = state.metric;
     const rows = [['Active', num(d.users), 'users'], ['Watching', num(d.watchers), 'watchers'], ['Together', num(d.together), 'together'], ['Plays', num(d.plays), 'plays'], ['Finished', num(d.finishes), 'finishes'], ['Watch time', duration(d.seconds), 'seconds']]
       .map(([l, v, k]) => `<div class="r ${k === metricKey ? 'hi' : ''}"><span>${l}</span><b>${v}</b></div>`).join('');
-    tip.innerHTML = `<div class="day">${longDay(d.day, state.tz, false)}${d.day === s.to ? ', today' : ''}</div>${rows}`;
+    tip.innerHTML = `<div class="day">${d.start ? `${longDay(d.start, state.tz, false)} to ${longDay(d.day, state.tz, false)}` : longDay(d.day, state.tz, false)}${d.day === s.to ? ', today' : ''}</div>${rows}`;
     const x = padL + slot * i + slot / 2;
     cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.style.opacity = 1;
     el.querySelectorAll('.bar.on').forEach((b) => { if (b.dataset.i !== String(i) || d.day !== s.to) b.classList.remove('on'); });
@@ -490,7 +526,7 @@ function drawChart(none) {
     const left = Math.max(0, Math.min(W - tw, px + 14 > W - tw ? px - tw - 14 : px + 14));
     tip.style.left = `${left}px`;
     tip.style.top = `${Math.max(0, padT + (plotH * (1 - m.pick(d) / top)) - th - 12)}px`;
-    $('readout').innerHTML = `${longDay(d.day, state.tz)}: <strong>${m.fmt(m.pick(d))}</strong>${m.line ? ' watched' : ''}`;
+    $('readout').innerHTML = `${d.start ? `${longDay(d.start, state.tz, false)} to ${longDay(d.day, state.tz, false)}` : longDay(d.day, state.tz)}: <strong>${m.fmt(m.pick(d))}</strong>${m.line ? ' watched' : ''}`;
   };
   const pick = (ev) => {
     const rect = el.getBoundingClientRect();
@@ -523,11 +559,7 @@ document.querySelectorAll('.range button').forEach((b) => b.addEventListener('cl
   if ($('from').value && $('to').value && $('from').value <= $('to').value) { state.from = $('from').value; state.to = $('to').value; state.selected = null; load(); }
 }));
 $('tz').addEventListener('change', () => { state.tz = $('tz').value; load(); });
-document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
-  state.metric = b.dataset.metric;
-  document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-  drawChart(state.cur?.users.total === 0);
-}));
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => setMetric(b.dataset.metric)));
 
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.cur) drawChart(state.cur.users.total === 0); }, 120); });
