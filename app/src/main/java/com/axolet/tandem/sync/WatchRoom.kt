@@ -803,10 +803,10 @@ class WatchRoom(
 
     companion object {
         const val DEFAULT_PORT: Int = 8987
-        const val DEFAULT_RELAY_URL: String = "wss://relay.tandem.axolet.com/relay"
+        const val DEFAULT_RELAY_URL: String = "wss://tandem.axolet.com/relay"
 
-        /** The relay's address until 0.1.44, before it moved to its own host; a saved setting that still names it is migrated. */
-        const val LEGACY_RELAY_URL: String = "wss://tandem.axolet.com/relay"
+        /** The relay's address that 0.1.45 and 0.1.46 used while it moved servers; a saved setting that still names it is migrated. */
+        const val LEGACY_RELAY_URL: String = "wss://relay.tandem.axolet.com/relay"
 
         private const val HEARTBEAT_MS = 10_000L
         private const val WATCHDOG_MS = 30_000L

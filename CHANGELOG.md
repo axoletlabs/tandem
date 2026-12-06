@@ -1,5 +1,6 @@
 Tandem 0.1.46
 
+- Rooms use one relay address again, tandem.axolet.com/relay, now served from Mumbai. The extra address 0.1.45 used is on its way out; a saved copy of it moves back on its own.
 - Tandem now counts anonymous usage so its growth can be followed: daily, weekly and monthly active users, how long people watch, how many watch together, and how many titles are started and finished. It sends a random install ID, when the app opens, watch time, and the start and end of a film or a watch-together session to tandem.axolet.com. Nothing about which title you watch, your name or your account ever leaves the phone, and About Tandem says so.
 
 Tandem 0.1.45

@@ -49,7 +49,7 @@ class NativeTransportTest {
         val host = WatchRoom(OkHttpClient(), scope)
         val guest = WatchRoom(OkHttpClient(), scope)
         try {
-            host.hostRelay("Native smoke host", "wss://relay.tandem.axolet.com/relay")
+            host.hostRelay("Native smoke host", "wss://tandem.axolet.com/relay")
             val created = withTimeout(20_000) { host.session.first { it.phase == RoomPhase.LIVE } }
             guest.join(JoinTarget(created.code), "Native smoke guest")
             withTimeout(20_000) { guest.session.first { it.phase == RoomPhase.LIVE } }
