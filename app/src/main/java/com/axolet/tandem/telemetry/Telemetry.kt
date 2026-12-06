@@ -46,11 +46,15 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
     private var failures = 0
     private var sending = false
 
-    /** Created once per install; a reinstall or a data wipe reads as a new user. */
+    /**
+     * Created once per install; a reinstall or a data wipe reads as a new user. The write is
+     * synchronous: it happens once, and if the phone died before an async write landed, the next
+     * open would mint a second ID and the same install would count as two users.
+     */
     val installId: String by lazy {
         synchronized(lock) {
             preferences.getString(KEY_INSTALL, null) ?: UUID.randomUUID().toString().also {
-                preferences.edit().putString(KEY_INSTALL, it).apply()
+                preferences.edit().putString(KEY_INSTALL, it).commit()
             }
         }
     }
