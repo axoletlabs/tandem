@@ -1,3 +1,7 @@
+Tandem 0.1.45
+
+- Watch-together rooms connect through a relay in Mumbai instead of Frankfurt, so play, pause and seek reach everyone with far less delay. A relay address saved by an older build moves to the new one automatically.
+
 Tandem 0.1.44
 
 - Choose Automatic, Phone or Tablet in Settings → Appearance. The layout changes immediately and remembers your choice on this device.

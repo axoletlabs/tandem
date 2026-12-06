@@ -12,7 +12,7 @@ val session: StateFlow<RoomSession> = room.session
 
 suspend fun hostLocal(name: String, port: Int = 8987)
 fun hostRelay(name: String, relayUrl: String)
-fun join(target: JoinTarget, name: String, relayUrl: String = "wss://tandem.axolet.com/relay")
+fun join(target: JoinTarget, name: String, relayUrl: String = "wss://relay.tandem.axolet.com/relay")
 
 fun broadcast(state: PlaybackSnapshot)
 fun request(kind: String, payload: MovieRequest? = null)

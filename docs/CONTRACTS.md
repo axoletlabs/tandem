@@ -16,7 +16,7 @@ Implement models and `WatchRoom(client: OkHttpClient, scope: CoroutineScope)`. P
 
 - `suspend fun hostLocal(name: String, port: Int = 8987)`
 - `fun hostRelay(name: String, relayUrl: String)`
-- `fun join(target: JoinTarget, name: String, relayUrl: String = "wss://tandem.axolet.com/relay")`
+- `fun join(target: JoinTarget, name: String, relayUrl: String = "wss://relay.tandem.axolet.com/relay")`
 - `fun broadcast(state: PlaybackSnapshot)` (UI/player sends at ~2s and immediately on host controls)
 - `fun request(kind: String, payload: MovieRequest? = null)`
 - `fun resolve(id: String, accepted: Boolean, message: String? = null)`
