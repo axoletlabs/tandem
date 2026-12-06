@@ -294,6 +294,7 @@ private fun TabItem(
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
     val color = if (isSelected) Wp.Accent else Wp.SecondaryLabel
+    val compactRail = rail && LocalTandemLayout.current.width < 600.dp
     val target = modifier
         .pressScale(pressed)
         .clip(WpButtonShape)
@@ -302,7 +303,11 @@ private fun TabItem(
             onClick()
         }
     Column(
-        target.then(if (rail) Modifier.heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 4.dp) else Modifier),
+        target.then(
+            if (rail) Modifier.heightIn(min = 60.dp)
+                .padding(horizontal = if (compactRail) 1.dp else 4.dp, vertical = 4.dp)
+            else Modifier,
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -323,7 +328,7 @@ private fun TabItem(
             WpType.Caption,
             if (rail && isSelected) Wp.Label else color,
             textAlign = TextAlign.Center,
-            maxLines = if (rail) 2 else 1,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
