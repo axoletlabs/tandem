@@ -1,3 +1,9 @@
+Tandem 0.1.48
+
+- Settings pages now slide in and back out on phones, and fade between pages in the two-pane tablet view.
+- Settings groups are reorganized around Stremio & library, Watching, Browsing, and App & device, with Subtitle appearance directly in Settings.
+- Artwork loading status moved out of the Settings list into the Storage sheet.
+
 Tandem 0.1.47
 
 - The anonymous usage ID is now saved the moment it is created, so a phone that is killed during its very first open still counts as one user the next time.
