@@ -38,7 +38,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          CUTOFF="${{ github.run_started_at }}"
+          # github.run_started_at does not exist as a context property; the job's start time
+          # is available as RUNNER_STARTED_AT? No. Use the run's own created_at from the API.
+          CUTOFF="$(gh api "${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}" -q .run_started_at)"
           echo "deleting caches created before $CUTOFF"
           gh api --paginate "repos/${{ github.repository }}/actions/caches?per_page=100" \
             -q '.actions_caches[] | select(.created_at < "'"$CUTOFF"'") | .id' \
