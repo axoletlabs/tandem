@@ -40,12 +40,14 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-overwrite-existing: true
-          gradle-home-cache-key: |
+          cache-key: |
             gradle-home-v1-linux
             **/libs.versions.toml
             **/build.gradle.kts
             **/build.gradle
             **/gradle/wrapper/gradle-wrapper.properties
+          cache-restore-keys: |
+            gradle-home-v1-linux
       - name: Restore the signing key
         run: |
           mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
