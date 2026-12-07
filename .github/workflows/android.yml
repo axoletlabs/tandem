@@ -18,10 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      # Pins the commit-SHA tail of the Gradle cache key so one entry per build config is
-      # rewritten in place instead of a new ~165 MB blob per push. Must be job-level: the
-      # cache save runs in the action's post step, which does not see step-level env.
-      GRADLE_BUILD_ACTION_CACHE_KEY_EXECUTION: v1
       # The signing key lives in repository secrets, not in the repository. CI restores it
       # before Gradle runs; local builds point TANDEM_KEYSTORE_PATH at a local copy. See
       # signing/README.md.
@@ -33,15 +29,31 @@ jobs:
       # SHA-256 of that certificate; publishing with any other key would break updates.
       TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
     steps:
+      # GitHub only evicts caches by age once a repo passes 10 GB, so stale Gradle keys pile up
+      # for weeks (141 entries, 6.9 GB in six weeks). At the start of every main build, delete
+      # every cache entry older than this run: the build then restores the newest generation
+      # and saves a fresh one, so storage holds one generation instead of thirty.
+      - name: Prune superseded Gradle caches
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CUTOFF="${{ github.run_started_at }}"
+          echo "deleting caches created before $CUTOFF"
+          gh api --paginate "repos/${{ github.repository }}/actions/caches?per_page=100" \
+            -q '.actions_caches[] | select(.created_at < "'"$CUTOFF"'") | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/${{ github.repository }}/actions/caches/$id" >/dev/null || true
+              done
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
       # Gradle caches are the only thing in this org that fills Actions storage: every push
-      # used to save a fresh ~165 MB transforms blob keyed to that commit. Pin the execution
-      # part of the key so one entry per build-config hash is rewritten in place instead of
-      # accumulating, and let only main write; feature and preview branches read.
+      # used to save a fresh ~165 MB transforms blob keyed to that commit (141 entries, 6.9 GB
+      # in six weeks). Only main writes; feature and preview branches restore read-only. The
+      # prune step at the top of the job deletes every entry older than the current main run.
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
@@ -154,17 +166,3 @@ jobs:
           # together with this workflow.
           tar -C out -cf out/publish.tar tandem.apk tandem-armv7.apk latest.json
           ssh -i ~/.ssh/tandem_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" publish < out/publish.tar
-
-      # GitHub evicts caches at 10 GB per repo, but only by age. Tandem accumulated 141 entries
-      # (6.9 GB) of superseded Gradle keys in six weeks. Delete every non-default-branch cache
-      # at the end of each main build so storage holds one generation, not thirty.
-      - name: Prune superseded Gradle caches
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate "repos/${{ github.repository }}/actions/caches?per_page=100" \
-            -q '.actions_caches[] | select(.ref != "refs/heads/main") | .id' \
-            | while read -r id; do
-                gh api -X DELETE "repos/${{ github.repository }}/actions/caches/$id" >/dev/null || true
-              done
