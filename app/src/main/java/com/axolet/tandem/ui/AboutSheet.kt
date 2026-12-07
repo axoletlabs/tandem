@@ -127,8 +127,9 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
     Spacer(Modifier.height(22.dp))
     WpText(
         "Tandem sends anonymous usage counts: a random install ID, app opens, watch time, " +
-            "and when a title or a watch-together session starts and ends. Never which title " +
-            "you watch, your name or your account.",
+            "when a title or a watch-together session starts and ends, and the phone's type " +
+            "(make, model, Android version, screen size, language, emulator or not). Never which " +
+            "title you watch, your name, your account, or an identifier of your phone.",
         WpType.Micro,
         Wp.SecondaryLabel,
         Modifier.padding(horizontal = WpMetrics.GroupTextInset),

@@ -1,6 +1,7 @@
 package com.axolet.tandem.telemetry
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.sync.RoomPhase
@@ -28,13 +29,16 @@ import okhttp3.Response
  * Usage counts without an account: every install gets a random ID the first time it runs, and the
  * app reports a few facts about itself: when it came to the foreground, how long the player was
  * really playing, when a title started or finished (film or episode, never which one) and when a
- * watch-together room went live or ended (as host or guest). Nothing about what was watched, who
- * is watching or which device it is.
+ * watch-together room went live or ended (as host or guest). Nothing about what was watched or who
+ * is watching. The only thing it knows about the phone is its coarse type (make, model, Android
+ * version, chip family, screen size, language, whether it is an emulator): no serial, no Android
+ * ID, no advertising ID, no location.
  *
  * The queue lives in preferences so an offline phone keeps its events until the next flush; the
  * server drops a batch it has already seen, so a retry after a lost response counts once.
  */
 class Telemetry(context: Context, private val client: OkHttpClient) {
+    private val appContext = context.applicationContext
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val lock = Any()
     private val queue = TelemetryQueue(MAX_QUEUE).also { it.restore(preferences.getString(KEY_QUEUE, null)) }
@@ -57,6 +61,26 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
                 preferences.edit().putString(KEY_INSTALL, it).commit()
             }
         }
+    }
+
+    /**
+     * The coarse device facts, sent with every batch; the server keeps only the latest set per
+     * install, so a phone that updates its OS shows its new version without a new user.
+     */
+    private val device: String by lazy {
+        val configuration = appContext.resources.configuration
+        deviceJson(
+            manufacturer = Build.MANUFACTURER,
+            model = Build.MODEL,
+            release = Build.VERSION.RELEASE,
+            sdk = Build.VERSION.SDK_INT,
+            abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+            widthDp = configuration.screenWidthDp,
+            heightDp = configuration.screenHeightDp,
+            densityDpi = appContext.resources.displayMetrics.densityDpi,
+            language = configuration.locales[0].language,
+            emulator = isEmulator(),
+        )
     }
 
     /** The app came to the foreground. Opening and closing it every minute is still one open. */
@@ -116,7 +140,7 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
             val held = queue.batch(BATCH)
             if (held.isEmpty()) return
             sending = true
-            held to queue.payload(installId, version, held)
+            held to queue.payload(installId, version, held, device)
         }
         val request = Request.Builder()
             .url(ENDPOINT)
@@ -215,10 +239,11 @@ internal class TelemetryQueue(private val maxEvents: Int = 200) {
         }
     }
 
-    /** Exactly what the server accepts: the install, the version and the events, nothing else. */
-    fun payload(install: String, version: String, batch: List<Event>): String = buildJsonObject {
+    /** Exactly what the server accepts: the install, the version, the device type and the events. */
+    fun payload(install: String, version: String, batch: List<Event>, device: String? = null): String = buildJsonObject {
         put("install", install)
         put("v", version)
+        device?.let { put("device", Json.Default.parseToJsonElement(it)) }
         put("events", buildJsonArray { for (event in batch) add(event.toJson()) })
     }.toString()
 
@@ -294,3 +319,50 @@ internal class WatchMeter(private val reportEveryMs: Long = REPORT_EVERY_MS) {
         private const val MAX_TICK_GAP_MS = 1_500L
     }
 }
+
+/**
+ * The device facts the dashboard shows, as the compact JSON the server stores per install: make,
+ * model, Android release and API level, chip family, screen in dp, density, language and whether
+ * it is an emulator. Nothing here identifies the phone or its owner; every string is stripped to
+ * plain characters and capped, so an odd vendor value can never smuggle anything else in.
+ */
+internal fun deviceJson(
+    manufacturer: String,
+    model: String,
+    release: String,
+    sdk: Int,
+    abi: String,
+    widthDp: Int,
+    heightDp: Int,
+    densityDpi: Int,
+    language: String,
+    emulator: Boolean,
+): String = buildJsonObject {
+    put("m", deviceText(manufacturer, 24))
+    put("mo", deviceText(model, 40))
+    put("os", deviceText(release, 12))
+    put("sdk", sdk)
+    put("abi", deviceText(abi, 16))
+    put("w", widthDp)
+    put("h", heightDp)
+    put("dpi", densityDpi)
+    put("l", deviceText(language, 8).lowercase())
+    put("em", emulator)
+}.toString()
+
+private fun deviceText(value: String, max: Int): String =
+    value.filter { it.isLetterOrDigit() || it in " ._+-()" }.trim().replace(Regex("\\s+"), " ").take(max)
+
+/** The usual emulator tells: a generic build fingerprint or hardware name, or a VM brand. */
+internal fun isEmulator(
+    fingerprint: String = Build.FINGERPRINT,
+    model: String = Build.MODEL,
+    product: String = Build.PRODUCT,
+    hardware: String = Build.HARDWARE,
+    brand: String = Build.BRAND,
+): Boolean {
+    val marks = listOf(fingerprint, model, product, hardware, brand).joinToString(" ").lowercase()
+    return EMULATOR_MARKS.any { it in marks }
+}
+
+private val EMULATOR_MARKS = listOf("goldfish", "ranchu", "emulator", "sdk", "vbox", "genymotion", "android x86")

@@ -1,3 +1,8 @@
+Tandem 0.1.49
+
+- Usage counts now include the phone's type (make, model, Android version, chip family, screen, language, emulator), shown on the private usage page. No identifier of the phone or its owner is sent.
+- The usage page is rebuilt: serif figures, a chart you can hover or tap for any day, and a device list.
+
 Tandem 0.1.48
 
 - Settings pages now slide in and back out on phones, and fade between pages in the two-pane tablet view.

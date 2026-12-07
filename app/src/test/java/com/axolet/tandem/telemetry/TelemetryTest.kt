@@ -104,6 +104,44 @@ class TelemetryTest {
     }
 
     @Test
+    fun thePayloadCarriesTheCoarseDeviceTypeWhenGiven() {
+        val queue = TelemetryQueue()
+        queue.add(event("open", at = 5))
+        val device = deviceJson("realme", "RMX3261", "11", 30, "arm64-v8a", 360, 780, 320, "EN", false)
+        val body = Json.Default.parseToJsonElement(
+            queue.payload("11111111-aaaa-4bbb-8ccc-dddddddddddd", "0.1.48", queue.batch(10), device),
+        ).jsonObject
+        assertEquals(setOf("install", "v", "device", "events"), body.keys)
+        val d = body["device"]!!.jsonObject
+        assertEquals(setOf("m", "mo", "os", "sdk", "abi", "w", "h", "dpi", "l", "em"), d.keys)
+        assertEquals("realme", d["m"]!!.jsonPrimitive.content)
+        assertEquals("en", d["l"]!!.jsonPrimitive.content)
+        assertEquals("false", d["em"]!!.jsonPrimitive.content)
+        assertEquals("360", d["w"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun theDeviceTypeStaysPlainAndShort() {
+        val d = Json.Default.parseToJsonElement(
+            deviceJson("<script>alert(1)</script>Realme", "C21Y\n\t" + "x".repeat(80), "11", 30, "arm64-v8a", 360, 780, 320, "en-US!", true),
+        ).jsonObject
+        val make = d["m"]!!.jsonPrimitive.content
+        assertFalse(make.contains('<') || make.contains('>'))
+        assertTrue(make.length <= 24)
+        assertTrue(d["mo"]!!.jsonPrimitive.content.length <= 40)
+        assertFalse(d["mo"]!!.jsonPrimitive.content.contains('\n'))
+        assertEquals("en-us", d["l"]!!.jsonPrimitive.content)
+        assertEquals("true", d["em"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun emulatorsAreRecognisedAndPhonesAreNot() {
+        assertTrue(isEmulator(fingerprint = "google/sdk_gphone64_arm64/emu64a:14/UE1A/1:userdebug/dev-keys", model = "sdk_gphone64_arm64", product = "sdk_gphone64_arm64", hardware = "ranchu", brand = "google"))
+        assertTrue(isEmulator(fingerprint = "Android/sdk/vbox86p:9/1:eng", model = "Android SDK built for x86", product = "sdk", hardware = "vbox86", brand = "Android"))
+        assertFalse(isEmulator(fingerprint = "realme/RMX3261/RMX3261:11/RP1A/1:user/release-keys", model = "RMX3261", product = "RMX3261", hardware = "mt6765", brand = "realme"))
+    }
+
+    @Test
     fun restoreReadsWhatEncodeWroteAndSurvivesRubbish() {
         val queue = TelemetryQueue()
         queue.add(event("open", at = 1))

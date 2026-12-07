@@ -1,13 +1,15 @@
 // Tandem usage counts: anonymous, tiny, no dependencies (any Node 18+).
 // Sits behind nginx and the auth gateway:
-//   POST /events                       the app's batch: {install, v, events: [{k, s?, at, r?, t?}]}
-//   GET  /stats?from=&to=&tz=          JSON summary for a date range (tandem-usage.imlucky.me, Discord login)
+//   POST /events                       the app's batch: {install, v, device?, events: [{k, s?, at, r?, t?}]}
+//   GET  /stats?from=&to=&tz=          JSON summary for a date range (tandem-telemetry.axolet.com, Discord login)
 //   GET  /                             the owner's page (same host)
 //   GET  /health
 // What is stored: a random install ID the app generates, an event kind, watch or session seconds,
 // a millisecond timestamp, and for some kinds the role in a room (host, guest) or the kind of
-// title (movie, series). One JSON line per event in data/events.log. Never a title, a name, an
-// account or a device identifier.
+// title (movie, series). One JSON line per event in data/events.log. The device type the app
+// reports (make, model, Android version, chip family, screen size, language, emulator) is kept
+// apart, one line per install in data/devices.log, so it never repeats on every event. Never a
+// title, a name, an account or an identifier of the phone.
 import { createServer } from 'node:http';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +18,7 @@ import { dirname, join } from 'node:path';
 const PORT = Number(process.env.PORT) || 8831;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = process.env.TANDEM_TELEMETRY_LOG || join(HERE, 'data', 'events.log');
+const DEVICE_PATH = process.env.TANDEM_TELEMETRY_DEVICES || join(dirname(LOG_PATH), 'devices.log');
 const PAGE = join(HERE, 'public', 'index.html');
 const FONTS = join(HERE, 'public', 'fonts');
 const FONT_TYPES = { woff2: 'font/woff2', css: 'text/css; charset=utf-8', txt: 'text/plain; charset=utf-8' };
@@ -45,6 +48,9 @@ let events = [];
 const seen = new Set();
 const keyOf = (e) => `${e.install}|${e.at}|${e.kind}|${e.seconds}`;
 
+// The latest device type per install, in memory and in its own log (one line per change).
+const devices = new Map();
+
 function load() {
   let lines;
   try { lines = readFileSync(LOG_PATH, 'utf8').split('\n'); } catch { lines = []; }
@@ -61,6 +67,28 @@ function load() {
     events.push(e);
   }
   if (dropped) console.log(`telemetry log: skipped ${dropped} damaged lines`);
+}
+
+function loadDevices() {
+  let lines;
+  try { lines = readFileSync(DEVICE_PATH, 'utf8').split('\n'); } catch { return; }
+  for (const line of lines) {
+    if (!line) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row && typeof row.install === 'string' && row.d && typeof row.d === 'object') devices.set(row.install, row);
+    } catch { /* a damaged line is skipped, like in the event log */ }
+  }
+}
+
+/** Keeps the newest device type for an install; an unchanged one appends nothing. */
+function storeDevice(install, version, device, at) {
+  if (!device) return;
+  const current = devices.get(install);
+  if (current && JSON.stringify(current.d) === JSON.stringify(device)) return;
+  const row = { install, at, v: version, d: device };
+  appendFileSync(DEVICE_PATH, JSON.stringify(row) + '\n');
+  devices.set(install, row);
 }
 
 /** Accepts a validated batch; a retry of a batch the app already sent appends nothing. */
@@ -81,10 +109,12 @@ function store(batch) {
     appendFileSync(LOG_PATH, fresh.map((row) => JSON.stringify(row)).join('\n') + '\n');
     events.push(...fresh);
   }
+  storeDevice(batch.install, batch.v, batch.device, now);
   return fresh.length;
 }
 
 load();
+loadDevices();
 
 // ---------- time zones and days ----------
 
@@ -192,11 +222,16 @@ function stats(window) {
 
   // All-time figures walk every event once: each install's first day and the total watch time.
   const firstAt = new Map();
+  const lastAt = new Map();
+  const eventCount = new Map();
   const activeDays = new Map(); // install -> Set of day indexes since `start`, for retention
   let allTimeSeconds = 0;
   for (const e of events) {
     const first = firstAt.get(e.install);
     if (first === undefined || e.at < first) firstAt.set(e.install, e.at);
+    const last = lastAt.get(e.install);
+    if (last === undefined || e.at > last) lastAt.set(e.install, e.at);
+    eventCount.set(e.install, (eventCount.get(e.install) || 0) + 1);
     if (e.kind === 'watch') allTimeSeconds += e.seconds;
     if (e.at >= start && e.at < end + 7 * DAY_MS) {
       let days = activeDays.get(e.install);
@@ -232,6 +267,48 @@ function stats(window) {
   const versions = [...versionUsers]
     .map(([version, set]) => ({ version, users: set.size }))
     .sort((a, b) => b.users - a.users || (a.version < b.version ? 1 : -1));
+
+  // Devices: the last type each install reported, plus how many installs share each fact. An
+  // install that never reported one (older app) counts as unknown instead of being guessed.
+  const modelUsers = new Map();
+  const androidUsers = new Map();
+  const abiUsers = new Map();
+  const languageUsers = new Map();
+  const installDevices = [];
+  let emulators = 0;
+  let physical = 0;
+  let unknownDevices = 0;
+  const bump = (map, name) => { if (name) map.set(name, (map.get(name) || 0) + 1); };
+  const ranked = (map) => [...map]
+    .map(([name, users]) => ({ name, users }))
+    .sort((a, b) => b.users - a.users || a.name.localeCompare(b.name));
+  for (const install of firstAt.keys()) {
+    const record = devices.get(install);
+    if (!record) { unknownDevices += 1; continue; }
+    const d = record.d;
+    const make = [d.m, d.mo].filter(Boolean).join(' ') || 'Unknown device';
+    if (d.em) emulators += 1; else physical += 1;
+    bump(modelUsers, make);
+    bump(androidUsers, d.os ? `Android ${d.os}` : '');
+    bump(abiUsers, d.abi || '');
+    bump(languageUsers, d.l || '');
+    installDevices.push({
+      install,
+      device: make,
+      android: d.os || '',
+      sdk: d.sdk || 0,
+      abi: d.abi || '',
+      screen: d.w && d.h ? `${d.w} x ${d.h}` : '',
+      dpi: d.dpi || 0,
+      language: d.l || '',
+      emulator: Boolean(d.em),
+      version: record.v || '',
+      firstSeen: firstAt.get(install),
+      lastSeen: lastAt.get(install) ?? firstAt.get(install),
+      events: eventCount.get(install) || 0,
+    });
+  }
+  installDevices.sort((a, b) => b.lastSeen - a.lastSeen);
 
   const per = (seconds, users) => (users ? Math.round(seconds / users) : 0);
   const wau = installs(events, (e) => e.at >= weekStart && e.at < end);
@@ -292,10 +369,50 @@ function stats(window) {
     },
     series,
     versions,
+    devices: {
+      reported: installDevices.length,
+      physical,
+      emulators,
+      unknown: unknownDevices,
+      models: ranked(modelUsers),
+      android: ranked(androidUsers),
+      abi: ranked(abiUsers),
+      languages: ranked(languageUsers),
+      installs: installDevices,
+    },
   };
 }
 
 // ---------- ingest validation ----------
+
+/**
+ * The device type as the app reports it, kept to plain short strings and small numbers. Junk is
+ * dropped field by field, never by rejecting the batch: a lost event would be worse than a
+ * missing label, and an odd vendor string must not be able to smuggle anything in.
+ */
+function cleanDevice(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const str = (v, max) => (typeof v === 'string'
+    ? v.replace(/[^\p{L}\p{N} ._+()-]/gu, '').trim().replace(/\s+/g, ' ').slice(0, max)
+    : '');
+  const int = (v, max) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(max, Math.round(n))) : 0;
+  };
+  const device = {
+    m: str(raw.m, 24),
+    mo: str(raw.mo, 40),
+    os: str(raw.os, 12),
+    sdk: int(raw.sdk, 99),
+    abi: str(raw.abi, 16),
+    w: int(raw.w, 10000),
+    h: int(raw.h, 10000),
+    dpi: int(raw.dpi, 2000),
+    l: str(raw.l, 8).toLowerCase(),
+    em: raw.em === true,
+  };
+  return device.mo || device.m || device.os ? device : null;
+}
 
 function validBatch(body) {
   if (!body || typeof body !== 'object') return 'Expected a JSON object.';
@@ -324,7 +441,7 @@ function validBatch(body) {
     cleaned.push({ k: e.k, s, at, r, t });
   }
   if (cleaned.length === 0) return 'No event in this batch is acceptable.';
-  return { install, v: version, events: cleaned };
+  return { install, v: version, device: cleanDevice(body.device), events: cleaned };
 }
 
 // ---------- rate limits ----------
