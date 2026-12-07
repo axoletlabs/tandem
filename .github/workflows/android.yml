@@ -114,7 +114,10 @@ jobs:
       # Artifacts are the only Actions storage GitHub bills (0.5 GB included; caches are free).
       # The 14-day default kept ~100 of these (2 GB) and exhausted the month's allowance. The
       # APK also goes to the rolling release and the updater, so keep this one day for branch previews.
+      # GitHub refuses artifact uploads once the org's storage quota is hit (recalculated every
+      # 6-12 h); the release and updater publish below must not depend on this convenience copy.
       - uses: actions/upload-artifact@v5
+        continue-on-error: true
         with:
           name: tandem-apk
           retention-days: 1
