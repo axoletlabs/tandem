@@ -34,20 +34,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       # Gradle caches are the only thing in this org that fills Actions storage: every push
-      # used to save a fresh ~165 MB transforms blob. The key is pinned to the dependency
-      # lockfiles so it only changes when dependencies do, and only main writes it back.
+      # used to save a fresh ~165 MB transforms blob keyed to that commit. Pin the execution
+      # part of the key so one entry per build-config hash is rewritten in place instead of
+      # accumulating, and let only main write; feature and preview branches read.
       - uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_EXECUTION: v1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-overwrite-existing: true
-          cache-key: |
-            gradle-home-v1-linux
-            **/libs.versions.toml
-            **/build.gradle.kts
-            **/build.gradle
-            **/gradle/wrapper/gradle-wrapper.properties
-          cache-restore-keys: |
-            gradle-home-v1-linux
       - name: Restore the signing key
         run: |
           mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
