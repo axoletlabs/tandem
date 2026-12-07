@@ -11,12 +11,17 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
+      # Pins the commit-SHA tail of the Gradle cache key so one entry per build config is
+      # rewritten in place instead of a new ~165 MB blob per push. Must be job-level: the
+      # cache save runs in the action's post step, which does not see step-level env.
+      GRADLE_BUILD_ACTION_CACHE_KEY_EXECUTION: v1
       # The signing key lives in repository secrets, not in the repository. CI restores it
       # before Gradle runs; local builds point TANDEM_KEYSTORE_PATH at a local copy. See
       # signing/README.md.
@@ -38,8 +43,6 @@ jobs:
       # part of the key so one entry per build-config hash is rewritten in place instead of
       # accumulating, and let only main write; feature and preview branches read.
       - uses: gradle/actions/setup-gradle@v5
-        env:
-          GRADLE_BUILD_ACTION_CACHE_KEY_EXECUTION: v1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-overwrite-existing: true
