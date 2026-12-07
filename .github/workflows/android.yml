@@ -28,8 +28,8 @@ jobs:
       # SHA-256 of that certificate; publishing with any other key would break updates.
       TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -37,7 +37,7 @@ jobs:
       # used to save a fresh ~165 MB transforms blob keyed to that commit. Pin the execution
       # part of the key so one entry per build-config hash is rewritten in place instead of
       # accumulating, and let only main write; feature and preview branches read.
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         env:
           GRADLE_BUILD_ACTION_CACHE_KEY_EXECUTION: v1
         with:
@@ -115,7 +115,7 @@ jobs:
             --page-url https://tandem.axolet.com/ \
             $NOTICE_ARG \
             --changelog CHANGELOG.md --output out/latest.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: tandem-apk
           path: |
