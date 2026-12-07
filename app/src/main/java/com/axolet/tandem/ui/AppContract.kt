@@ -1,5 +1,6 @@
 package com.axolet.tandem.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.ExoPlayer
 import com.axolet.tandem.data.AddonHubEntry
@@ -141,7 +142,20 @@ data class PlaybackUi(
     val hasNext: Boolean = false,
 )
 
-data class PlayerTrack(val id: String, val label: String, val selected: Boolean)
+/**
+ * One selectable audio or subtitle track, as the player sheet draws it. [detail] is the quiet
+ * second line (language, codec, channels) and [badges] holds tags worth calling out, such as
+ * Forced, SDH or Description. [playable] is false when this phone has no decoder for the track.
+ */
+@Immutable
+data class PlayerTrack(
+    val id: String,
+    val label: String,
+    val selected: Boolean,
+    val detail: String? = null,
+    val badges: List<String> = emptyList(),
+    val playable: Boolean = true,
+)
 
 data class PlayerProgress(
     val positionMs: Long = 0,
@@ -240,6 +254,8 @@ data class UiState(
     val updateSheet: Boolean = false,
     /** Subtitle tracks the installed addons offer for the title currently playing. */
     val addonSubtitles: List<SubtitleOption> = emptyList(),
+    /** True while the add-on subtitle query for this title is still running. */
+    val addonSubtitlesLoading: Boolean = false,
     val selectedSubtitle: String? = null,
 )
 
@@ -273,6 +289,8 @@ interface TandemModel {
     fun retryPlayback()
     fun useBuiltInEngine()
     fun selectTrack(id: String)
+    /** Re-reads the player's tracks, for when a sheet opens on a stream that just attached. */
+    fun refreshTracks()
     fun nextEpisode()
     fun previousEpisode()
     fun hostRoom()

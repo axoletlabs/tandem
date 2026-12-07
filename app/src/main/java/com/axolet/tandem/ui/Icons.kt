@@ -289,6 +289,25 @@ object WpIcons {
         }
     }
 
+    /** Speaker with sound waves, for the audio track button. */
+    val Audio: ImageVector by wpIcon("wp-audio") {
+        p {
+            moveTo(4.2f, 9.6f)
+            lineTo(7.2f, 9.6f)
+            lineTo(11.4f, 6.2f)
+            lineTo(11.4f, 17.8f)
+            lineTo(7.2f, 14.4f)
+            lineTo(4.2f, 14.4f)
+            close()
+        }
+        p {
+            moveTo(14.6f, 9.4f)
+            curveTo(15.6f, 10.4f, 15.6f, 13.6f, 14.6f, 14.6f)
+            moveTo(17.4f, 7.2f)
+            curveTo(19.4f, 9.2f, 19.4f, 14.8f, 17.4f, 16.8f)
+        }
+    }
+
     /** Stacked layers, for switching the stream source. */
     val Layers: ImageVector by wpIcon("wp-layers") {
         p {

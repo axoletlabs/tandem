@@ -7,12 +7,14 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
@@ -83,6 +85,15 @@ import com.axolet.tandem.ui.syncsWithAccount
 import com.axolet.tandem.ui.TandemModel
 import com.axolet.tandem.ui.EnginePreset
 import com.axolet.tandem.ui.SubtitleStyle
+import com.axolet.tandem.ui.audioBadges
+import com.axolet.tandem.ui.audioChannelName
+import com.axolet.tandem.ui.audioCodecName
+import com.axolet.tandem.ui.languageName
+import com.axolet.tandem.ui.languageTagOrNull
+import com.axolet.tandem.ui.orderSubtitleOptions
+import com.axolet.tandem.ui.subtitleBadges
+import com.axolet.tandem.ui.trackDetail
+import com.axolet.tandem.ui.trackNameOrNull
 import com.axolet.tandem.update.UpdateManager
 import com.axolet.tandem.util.LanStreamProxy
 import java.io.IOException
@@ -160,6 +171,13 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private var currentMedia: EngineMedia? = null
     private var activeSubtitle: SubtitleOption? = null
     private var selectAddonWhenReady = false
+
+    /**
+     * The Media3 group behind each row id, remembered when the sheet was drawn. A subtitle
+     * attached later can re-order groups, so the index in the id is only a hint; the group
+     * itself is what the override must name.
+     */
+    private val trackGroups = HashMap<String, TrackGroup>()
     private var currentSource: StreamOption? = null
     private var currentItem: MediaItem? = null
     private var lastRemote: PlaybackSnapshot? = null
@@ -238,7 +256,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         override fun onPlayerError(error: PlaybackException) {
             mutableState.update { it.copy(playback = it.playback.copy(buffering = false, error = playbackError(error))) }
         }
-        override fun onTracksChanged(tracks: Tracks) { refreshTracks(tracks) }
+        override fun onTracksChanged(tracks: Tracks) { publishTracks(tracks) }
         override fun onCues(cueGroup: CueGroup) { mutableCues.value = cueGroup.cues }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY && playerStartedAt != 0L) {
@@ -246,6 +264,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
             // Usage counts: ready with a loaded item is a play; the same item counts once.
             if (playbackState == Player.STATE_READY) countPlay()
+            // Track groups can be published a beat after the first onTracksChanged, and some
+            // containers only report their audio once the first block is read. Re-reading on
+            // ready is what keeps the audio list honest for those streams.
+            if (playbackState == Player.STATE_READY) publishTracks(player.currentTracks)
             // A stall is only interesting once something has played: the initial buffer is
             // already covered by the ready and first-frame lines.
             if (playbackState == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 0) {
@@ -1188,17 +1210,15 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                     .build(),
             )
         if (subtitle != null) {
-            builder.setSubtitleConfigurations(
-                listOf(
-                    PlayerItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
-                        .setMimeType(AddonProtocol.subtitleMimeType(subtitle.url))
-                        .setId(ADDON_SUBTITLE_TRACK_ID)
-                        .setLanguage(subtitle.lang.take(12))
-                        .setLabel(subtitle.lang)
-                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                        .build(),
-                ),
-            )
+            val config = PlayerItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                .setMimeType(AddonProtocol.subtitleMimeType(subtitle.url))
+                .setId(ADDON_SUBTITLE_TRACK_ID)
+                .setLabel(subtitle.lang)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .setRoleFlags(C.ROLE_FLAG_SUBTITLE)
+            // Add-ons usually name the language ("English"); only a real code becomes the tag.
+            languageTagOrNull(subtitle.lang)?.let { config.setLanguage(it) }
+            builder.setSubtitleConfigurations(listOf(config.build()))
         }
         selectAddonWhenReady = false
         player.setMediaItem(builder.build(), position)
@@ -1240,7 +1260,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 engineChecking = false,
                 engineStatus = EngineStatus(),
                 roomSheet = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
                 addonSubtitles = emptyList(),
+                addonSubtitlesLoading = false,
                 selectedSubtitle = null,
             )
         }
@@ -1271,7 +1294,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             it.copy(
                 playback = PlaybackUi(),
                 sourceSheet = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
                 addonSubtitles = emptyList(),
+                addonSubtitlesLoading = false,
                 selectedSubtitle = null,
             )
         }
@@ -2285,7 +2311,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         }
         if (id.isNullOrBlank()) return
         subtitleJob?.cancel()
-        mutableState.update { it.copy(addonSubtitles = emptyList(), selectedSubtitle = null) }
+        mutableState.update {
+            it.copy(addonSubtitles = emptyList(), addonSubtitlesLoading = true, selectedSubtitle = null)
+        }
         subtitleJob = viewModelScope.launch {
             val tracks = try {
                 val repo = withContext(Dispatchers.IO) { repository }
@@ -2295,7 +2323,10 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             } catch (e: Exception) {
                 emptyList()
             }
-            mutableState.update { it.copy(addonSubtitles = tracks) }
+            // Add-ons answer in their own order and often repeat the same file; one tidy list is
+            // what the picker can actually show without making people scroll past duplicates.
+            val ordered = orderSubtitleOptions(tracks)
+            mutableState.update { it.copy(addonSubtitles = ordered, addonSubtitlesLoading = false) }
         }
     }
 
@@ -2706,58 +2737,176 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     override fun selectTrack(id: String) {
-        val parts = id.split(':')
         val builder = player.trackSelectionParameters.buildUpon()
         if (id == "text:off") {
             activeSubtitle = null
             selectAddonWhenReady = false
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else if (parts.size == 3) {
-            val type = parts[0].toIntOrNull() ?: return
-            val group = player.currentTracks.groups.getOrNull(parts[1].toIntOrNull() ?: return) ?: return
-            val index = parts[2].toIntOrNull() ?: return
-            if (group.type != type || index !in 0 until group.length) return
-            if (type == C.TRACK_TYPE_TEXT) {
-                activeSubtitle = null
-                selectAddonWhenReady = false
-            }
-            builder.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            player.trackSelectionParameters = builder.build()
+            return
         }
+        val parts = id.split(':')
+        if (parts.size != 3) return
+        val type = parts[0].toIntOrNull() ?: return
+        val groupIndex = parts[1].toIntOrNull() ?: return
+        val trackIndex = parts[2].toIntOrNull() ?: return
+        val groups = player.currentTracks.groups
+        val remembered = trackGroups[id]
+        val liveIndex = when {
+            groups.getOrNull(groupIndex)
+                ?.let { it.type == type && (remembered == null || it.mediaTrackGroup == remembered) } == true -> groupIndex
+            remembered != null -> groups.indexOfFirst { it.type == type && it.mediaTrackGroup == remembered }
+            else -> -1
+        }
+        val group = groups.getOrNull(liveIndex)
+        if (group == null || group.type != type || trackIndex !in 0 until group.length) {
+            // The stream changed while the sheet was open: redraw the rows instead of guessing.
+            publishTracks(player.currentTracks)
+            return
+        }
+        if (type == C.TRACK_TYPE_TEXT) {
+            activeSubtitle = null
+            selectAddonWhenReady = false
+        }
+        builder.setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
         player.trackSelectionParameters = builder.build()
     }
 
-    private fun refreshTracks(tracks: Tracks) {
+    override fun refreshTracks() = publishTracks(player.currentTracks)
+
+    /**
+     * Rebuilds the audio and subtitle rows from Media3's current tracks.
+     *
+     * Every track the container reports is listed, including one this phone cannot decode: the
+     * old list dropped unsupported tracks, so a stream whose only audio was AC-3 looked like it
+     * had no audio at all and the audio button never appeared. The add-on's own subtitle file is
+     * the one omission, because the add-on section already names it. Bitmap subtitles (PGS,
+     * VobSub) are listed as unplayable, so a stream whose only subtitles are images no longer
+     * looks like a stream with none.
+     */
+    private fun publishTracks(tracks: Tracks) {
+        trackGroups.clear()
+        val subtitleRows = ArrayList<PlayerTrack>()
+        val audioRows = ArrayList<PlayerTrack>()
         var addonSelected = false
-        fun options(type: Int) = tracks.groups.flatMapIndexed { groupIndex, group ->
-            if (group.type != type) emptyList() else (0 until group.length).filter { group.isTrackSupported(it) }.mapNotNull { trackIndex ->
+        var embeddedSubtitleSelected = false
+        var addonTrack: TrackGroup? = null
+        var addonTrackIndex = 0
+
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            val type = group.type
+            val isSubtitle = type == C.TRACK_TYPE_TEXT || type == C.TRACK_TYPE_IMAGE
+            if (!isSubtitle && type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+            for (trackIndex in 0 until group.length) {
                 val format = group.getTrackFormat(trackIndex)
-                // Media3 prefixes sidecar format IDs with the child index when merging sources.
-                if (type == C.TRACK_TYPE_TEXT && format.id?.substringAfterLast(':') == ADDON_SUBTITLE_TRACK_ID) {
-                    addonSelected = group.isTrackSelected(trackIndex)
-                    if (selectAddonWhenReady) {
-                        selectAddonWhenReady = false
-                        if (!addonSelected) {
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-                                .build()
-                        }
+                val selected = group.isTrackSelected(trackIndex)
+                val playable = group.isTrackSupported(trackIndex)
+                if (isSubtitle) {
+                    if (type == C.TRACK_TYPE_TEXT &&
+                        format.id?.substringAfterLast(':') == ADDON_SUBTITLE_TRACK_ID
+                    ) {
+                        if (selected) addonSelected = true
+                        addonTrack = group.mediaTrackGroup
+                        addonTrackIndex = trackIndex
+                        continue
                     }
-                    return@mapNotNull null
+                    if (selected && type == C.TRACK_TYPE_TEXT) embeddedSubtitleSelected = true
+                    val id = "$type:$groupIndex:$trackIndex"
+                    trackGroups[id] = group.mediaTrackGroup
+                    // Bitmap subtitles (PGS, VobSub) are named but stay unplayable, so a stream
+                    // whose only subtitles are images no longer looks like a stream with none.
+                    val subtitlePlayable = playable && type == C.TRACK_TYPE_TEXT
+                    subtitleRows += subtitleRow(id, format, subtitleRows.size, selected, subtitlePlayable)
+                } else {
+                    val id = "$type:$groupIndex:$trackIndex"
+                    trackGroups[id] = group.mediaTrackGroup
+                    audioRows += audioRow(id, format, audioRows.size, selected, playable)
                 }
-                val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
-                PlayerTrack("$type:$groupIndex:$trackIndex", format.label ?: language ?: if (type == C.TRACK_TYPE_AUDIO) "Audio ${trackIndex + 1}" else "Subtitles ${trackIndex + 1}", group.isTrackSelected(trackIndex))
             }
         }
-        val text = options(C.TRACK_TYPE_TEXT)
-        val audio = options(C.TRACK_TYPE_AUDIO)
-        val off = PlayerTrack("text:off", "Off", !addonSelected && text.none { it.selected })
+
+        if (selectAddonWhenReady) {
+            selectAddonWhenReady = false
+            val group = addonTrack
+            if (group != null && !addonSelected) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(TrackSelectionOverride(group, addonTrackIndex))
+                    .build()
+            }
+        }
+
+        val off = PlayerTrack(
+            id = "text:off",
+            label = "Off",
+            selected = !addonSelected && !embeddedSubtitleSelected,
+            detail = if (subtitleRows.isEmpty() && addonTrack == null) "No subtitles in this stream" else null,
+        )
+        android.util.Log.i(
+            PLAYBACK_TAG,
+            "tracks: ${audioRows.size} audio, ${subtitleRows.size} embedded subtitle",
+        )
         mutableState.update {
             it.copy(
-                audioTracks = audio,
-                subtitleTracks = listOf(off) + text,
+                audioTracks = audioRows,
+                subtitleTracks = listOf(off) + subtitleRows,
                 selectedSubtitle = activeSubtitle?.id?.takeIf { addonSelected },
             )
         }
+    }
+
+    private fun subtitleRow(
+        id: String,
+        format: Format,
+        index: Int,
+        selected: Boolean,
+        playable: Boolean,
+    ): PlayerTrack {
+        val language = languageName(format.language)
+        val label = trackNameOrNull(format.label?.toString())
+        val title = label ?: language ?: "Subtitles ${index + 1}"
+        return PlayerTrack(
+            id = id,
+            label = title,
+            selected = selected,
+            detail = trackDetail(language?.takeIf { !title.contains(it, ignoreCase = true) }),
+            badges = subtitleBadges(
+                label ?: language,
+                forced = (format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0,
+                caption = (format.roleFlags and C.ROLE_FLAG_CAPTION) != 0,
+            ),
+            playable = playable,
+        )
+    }
+
+    private fun audioRow(
+        id: String,
+        format: Format,
+        index: Int,
+        selected: Boolean,
+        playable: Boolean,
+    ): PlayerTrack {
+        val language = languageName(format.language)
+        val label = trackNameOrNull(format.label?.toString())
+        val title = label ?: language ?: "Audio ${index + 1}"
+        return PlayerTrack(
+            id = id,
+            label = title,
+            selected = selected,
+            detail = trackDetail(
+                language?.takeIf { !title.contains(it, ignoreCase = true) },
+                audioCodecName(format.sampleMimeType),
+                audioChannelName(format.channelCount),
+            ),
+            badges = audioBadges(
+                label ?: language,
+                description = (format.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO) != 0,
+                dub = (format.roleFlags and C.ROLE_FLAG_DUB) != 0,
+                commentary = (format.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0,
+            ),
+            playable = playable,
+        )
     }
 
     private fun message(message: String) { mutableState.update { it.copy(message = message) } }

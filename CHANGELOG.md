@@ -1,3 +1,10 @@
+Tandem 0.1.50
+
+- Audio tracks have their own button and sheet, so the language you hear is no longer picked from the subtitle list.
+- The player lists every audio track the stream reports, with its language, codec and channel layout, including one this phone cannot decode; that missing case is what used to make the audio button disappear.
+- The subtitle list names each track's language, marks forced and hearing-impaired tracks, names image-based subtitles the phone cannot draw, lists add-on files by language with the add-on that supplied them, drops duplicate downloads and shows a loading row while they are fetched.
+- On narrow screens, and with large text, the track buttons shrink to their icons so the transport bar always fits.
+
 Tandem 0.1.49
 
 - Usage counts now include the phone's type (make, model, Android version, chip family, screen, language, emulator), shown on the private usage page. No identifier of the phone or its owner is sent.

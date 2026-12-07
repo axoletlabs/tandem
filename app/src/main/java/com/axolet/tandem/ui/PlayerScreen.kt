@@ -69,6 +69,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.axolet.tandem.LocalInPictureInPicture
+import com.axolet.tandem.data.SubtitleOption
 import com.axolet.tandem.engine.EngineMode
 import com.axolet.tandem.engine.EnginePhase
 import com.axolet.tandem.engine.EngineStatus
@@ -94,13 +95,21 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
     fun next(): PlayerFit = entries[(ordinal + 1) % entries.size]
 }
 
+/** The player sheets that sit over the film, opened from the transport bar. */
+internal enum class PlayerSheet { SUBTITLES, AUDIO }
+
 /**
  * Media3 video surface with hand-drawn Cupertino controls. The activity owns player setup and
  * lifecycle; this composable only binds [TandemModel.player] to the view and overlays
  * chrome. Controls auto-hide while playing, and everything but the video hides in PiP.
  */
 @Composable
-fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShowTracks: (Boolean) -> Unit) {
+internal fun PlayerScreen(
+    model: TandemModel,
+    state: UiState,
+    sheet: PlayerSheet?,
+    onSheet: (PlayerSheet?) -> Unit,
+) {
     val playback = state.playback
     // The clock is a small separate flow: only this screen redraws while a film plays.
     val progress by model.progress.collectAsState()
@@ -108,7 +117,7 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
     val bufferedMs = progress.bufferedMs
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val inPip = LocalInPictureInPicture.current
-    val sheetOpen = showTracks || state.sourceSheet || state.roomSheet || state.updateSheet
+    val sheetOpen = sheet != null || state.sourceSheet || state.roomSheet || state.updateSheet
     val layout = LocalTandemLayout.current
     val sidePanelOpen = !inPip && sheetOpen && layout.sheetPlacement(modal = false) == SheetPlacement.Trailing
     val cues by model.cues.collectAsState()
@@ -190,13 +199,16 @@ fun PlayerScreen(model: TandemModel, state: UiState, showTracks: Boolean, onShow
                     isGuest = isGuest,
                     onCycleFit = { fitOverride = fit.next() },
                     onTimelineHeight = { timelineHeight = with(density) { it.toDp() } },
-                    onOpenTracks = { onShowTracks(true) },
+                    onOpenSheet = { model.refreshTracks(); onSheet(it) },
                     onOpenRoom = { model.showRoom(true) },
                 )
             }
         }
-        if (showTracks && !inPip) {
-            TrackSheet(model, state, onDismiss = { onShowTracks(false) })
+        if (sheet != null && !inPip) {
+            when (sheet) {
+                PlayerSheet.SUBTITLES -> SubtitleTrackSheet(model, state, onDismiss = { onSheet(null) })
+                PlayerSheet.AUDIO -> AudioTrackSheet(model, state, onDismiss = { onSheet(null) })
+            }
         }
     }
 }
@@ -209,7 +221,7 @@ private fun Controls(
     isGuest: Boolean,
     onCycleFit: () -> Unit,
     onTimelineHeight: (Int) -> Unit,
-    onOpenTracks: () -> Unit,
+    onOpenSheet: (PlayerSheet) -> Unit,
     onOpenRoom: () -> Unit,
 ) {
     val playback = state.playback
@@ -324,8 +336,10 @@ private fun Controls(
                     durationMs = durationMs,
                     fit = fit,
                     subtitlesOn = subtitlesOn,
+                    audioTracks = state.audioTracks,
                     onCycleFit = onCycleFit,
-                    onOpenTracks = onOpenTracks,
+                    onOpenSubtitles = { onOpenSheet(PlayerSheet.SUBTITLES) },
+                    onOpenAudio = { onOpenSheet(PlayerSheet.AUDIO) },
                     modifier = Modifier.widthIn(max = 760.dp).onSizeChanged { onTimelineHeight(it.height) },
                 )
             }
@@ -413,7 +427,7 @@ private fun TopBar(
 @Composable
 private fun ControlPill(
     icon: ImageVector,
-    label: String,
+    label: String?,
     description: String,
     accent: Boolean = false,
     onClick: () -> Unit,
@@ -431,7 +445,7 @@ private fun ControlPill(
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = if (label == null) 10.dp else 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -440,8 +454,10 @@ private fun ControlPill(
             tint = if (accent) Wp.Accent else Wp.Label,
             modifier = Modifier.size(16.dp),
         )
-        Spacer(Modifier.width(6.dp))
-        WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
+        if (label != null) {
+            Spacer(Modifier.width(6.dp))
+            WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
+        }
     }
 }
 
@@ -569,8 +585,10 @@ private fun Timeline(
     durationMs: Long,
     fit: PlayerFit,
     subtitlesOn: Boolean,
+    audioTracks: List<PlayerTrack>,
     onCycleFit: () -> Unit,
-    onOpenTracks: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+    onOpenAudio: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -629,33 +647,58 @@ private fun Timeline(
         if (dragFraction != null && durationMs > 0) {
             SeekBubble(fraction, (fraction * durationMs).toLong())
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WpText(formatTime(positionMs), WpType.Micro, Wp.Label)
-            Spacer(Modifier.weight(1f))
-            // The size control lives in the transport bar, where the rest of the playback
-            // chrome is, instead of floating over the title.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ControlPill(
-                    icon = WpIcons.Subtitles,
-                    label = "Subtitles",
-                    description = if (subtitlesOn) "Subtitles on, change track" else "Choose subtitles",
-                    accent = subtitlesOn,
-                    onClick = onOpenTracks,
-                )
-                Spacer(Modifier.width(8.dp))
-                ControlPill(
-                    icon = WpIcons.Aspect,
-                    label = fit.label,
-                    description = "Video size: ${fit.label}",
-                    onClick = onCycleFit,
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // The two labelled pills, the size glyph and two clocks need about 310dp at normal
+            // text size; the clock text grows with the system font, so the labels drop earlier
+            // when it is large. Icons keep their hit size and every pill keeps its TalkBack name.
+            val fontScale = LocalDensity.current.fontScale
+            val compact = maxWidth < 300.dp * fontScale
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                WpText(formatTime(positionMs), WpType.Micro, Wp.Label, maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                // The track and size controls live in the transport bar, where the rest of the
+                // playback chrome is, instead of floating over the title.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ControlPill(
+                        icon = WpIcons.Subtitles,
+                        label = if (compact) null else "Subtitles",
+                        description = if (subtitlesOn) "Subtitles on, change track" else "Choose subtitles",
+                        accent = subtitlesOn,
+                        onClick = onOpenSubtitles,
+                    )
+                    // The stream has to report audio for the button to exist: an empty list used
+                    // to happen whenever the only track was one this phone could not decode.
+                    if (audioTracks.isNotEmpty()) {
+                        Spacer(Modifier.width(7.dp))
+                        ControlPill(
+                            icon = WpIcons.Audio,
+                            label = if (compact) null else "Audio",
+                            description = if (audioTracks.size == 1) {
+                                "Choose audio track"
+                            } else {
+                                "Choose audio track, ${audioTracks.size} available"
+                            },
+                            onClick = onOpenAudio,
+                        )
+                    }
+                    Spacer(Modifier.width(7.dp))
+                    // The size mode is the one pill that stays a glyph: its four corners say it
+                    // and the spoken label names the mode.
+                    ControlPill(
+                        icon = WpIcons.Aspect,
+                        label = null,
+                        description = "Video size: ${fit.label}",
+                        onClick = onCycleFit,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                WpText(
+                    if (durationMs > 0) "-" + formatTime((durationMs - positionMs).coerceAtLeast(0)) else "—",
+                    WpType.Micro,
+                    Wp.Label,
+                    maxLines = 1,
                 )
             }
-            Spacer(Modifier.weight(1f))
-            WpText(
-                if (durationMs > 0) "-" + formatTime((durationMs - positionMs).coerceAtLeast(0)) else "—",
-                WpType.Micro,
-                Wp.Label,
-            )
         }
     }
 }
@@ -710,8 +753,9 @@ private fun SeekBubble(fraction: Float, timeMs: Long) {
 }
 
 /** Audio and subtitle picks in one raised sheet. */
+/** Subtitle picks: the stream's own tracks, the add-on files, and the appearance entry. */
 @Composable
-private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
+private fun SubtitleTrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     var customizingSubtitles by rememberSaveable { mutableStateOf(false) }
 
     WpSheet(
@@ -729,7 +773,7 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
             )
             return@WpSheet
         }
-        SheetTitleRow("Audio & subtitles", onDismiss = sheet::close)
+        SheetTitleRow("Subtitles", onDismiss = sheet::close)
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             item {
                 GroupRow(onClick = { customizingSubtitles = true }, pressedColor = Wp.PressedRaised) {
@@ -747,33 +791,32 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
                 GroupDivider()
             }
             item {
-                if (state.audioTracks.isEmpty() && state.subtitleTracks.isEmpty() && state.addonSubtitles.isEmpty()) {
+                WpText(
+                    "In this stream",
+                    WpType.Sub,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
+                )
+                GroupDivider()
+            }
+            itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
+                if (index > 0) GroupDivider()
+                TrackRow(track, onClick = track.onClick(model, sheet))
+            }
+            if (state.addonSubtitlesLoading) {
+                item {
                     WpText(
-                        "No selectable tracks in this stream.",
+                        "From add-ons",
                         WpType.Sub,
                         Wp.SecondaryLabel,
-                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                     )
-                }
-            }
-            if (state.audioTracks.isNotEmpty()) {
-                item {
-                    WpText("Audio", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
                     GroupDivider()
-                }
-                itemsIndexed(state.audioTracks, key = { _, track -> "a-${track.id}" }) { index, track ->
-                    if (index > 0) GroupDivider()
-                    TrackRow(track) { sheet.closeThen { model.selectTrack(track.id) } }
-                }
-            }
-            if (state.subtitleTracks.isNotEmpty()) {
-                item {
-                    WpText("Subtitles", WpType.Sub, Wp.SecondaryLabel, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
-                    GroupDivider()
-                }
-                itemsIndexed(state.subtitleTracks, key = { _, track -> "s-${track.id}" }) { index, track ->
-                    if (index > 0) GroupDivider()
-                    TrackRow(track) { sheet.closeThen { model.selectTrack(track.id) } }
+                    GroupRow {
+                        Spinner(size = 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        WpText("Looking for subtitles…", WpType.Sub, Wp.SecondaryLabel)
+                    }
                 }
             }
             // Subtitles from the installed addons. They are a separate list from the tracks
@@ -782,32 +825,31 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
             if (state.addonSubtitles.isNotEmpty()) {
                 item {
                     WpText(
-                        "Addon subtitles",
+                        "From add-ons",
                         WpType.Sub,
                         Wp.SecondaryLabel,
-                        Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp),
+                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                     )
                     GroupDivider()
                 }
                 itemsIndexed(state.addonSubtitles, key = { _, option -> "x-${option.id}" }) { index, option ->
                     if (index > 0) GroupDivider()
-                    GroupRow(onClick = {
+                    AddonSubtitleRow(option, selected = state.selectedSubtitle == option.id) {
                         sheet.closeThen { model.selectSubtitle(option) }
-                    }, pressedColor = Wp.PressedRaised) {
-                        WpText(
-                            option.lang,
-                            WpType.Body,
-                            if (state.selectedSubtitle == option.id) Wp.Accent else Wp.Label,
-                            Modifier.weight(1f),
-                        )
-                        if (option.addon.isNotBlank()) {
-                            WpText(option.addon, WpType.Micro, Wp.SecondaryLabel)
-                        }
-                        if (state.selectedSubtitle == option.id) {
-                            Spacer(Modifier.width(8.dp))
-                            Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                        }
                     }
+                }
+            }
+            if (!state.addonSubtitlesLoading &&
+                state.addonSubtitles.isEmpty() &&
+                state.subtitleTracks.size <= 1
+            ) {
+                item {
+                    WpText(
+                        "No subtitles found for this title. Subtitles add-ons can be installed in Settings.",
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
                 }
             }
         }
@@ -815,13 +857,120 @@ private fun TrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit
     }
 }
 
+/** Audio picks, on their own so the subtitle sheet never decides which language someone hears. */
 @Composable
-private fun TrackRow(track: PlayerTrack, onClick: () -> Unit) {
+private fun AudioTrackSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
+    WpSheet(onDismiss = onDismiss, modal = false) { sheet ->
+        SheetTitleRow("Audio tracks", onDismiss = sheet::close)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+            if (state.audioTracks.isEmpty()) {
+                item {
+                    WpText(
+                        "This stream reports no audio tracks.",
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+            } else {
+                itemsIndexed(state.audioTracks, key = { _, track -> "a-${track.id}" }) { index, track ->
+                    if (index > 0) GroupDivider()
+                    TrackRow(track, onClick = track.onClick(model, sheet))
+                }
+            }
+        }
+        Spacer(Modifier.navigationBarsPadding().height(10.dp))
+    }
+}
+
+/** A row that closes the sheet and applies its track, or null when the phone cannot decode it. */
+private fun PlayerTrack.onClick(model: TandemModel, sheet: SheetDismiss): (() -> Unit)? {
+    if (!playable) return null
+    return { sheet.closeThen { model.selectTrack(id) } }
+}
+
+@Composable
+private fun TrackRow(track: PlayerTrack, onClick: (() -> Unit)?) {
     GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
-        WpText(track.label, WpType.Body, if (track.selected) Wp.Accent else Wp.Label, Modifier.weight(1f))
-        if (track.selected) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WpText(
+                    track.label,
+                    WpType.Body,
+                    when {
+                        !track.playable -> Wp.SecondaryLabel
+                        track.selected -> Wp.Accent
+                        else -> Wp.Label
+                    },
+                    Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                track.badges.forEach { badge -> TrackBadge(badge) }
+            }
+            val detail = listOfNotNull(track.detail, "Not supported on this phone".takeIf { !track.playable })
+                .joinToString(" · ")
+                .ifEmpty { null }
+            if (detail != null) {
+                WpText(
+                    detail,
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (track.playable && track.selected) {
             Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))
         }
+    }
+}
+
+@Composable
+private fun AddonSubtitleRow(option: SubtitleOption, selected: Boolean, onClick: () -> Unit) {
+    // Add-ons name the language however they like; a real tag becomes its name, and a file that
+    // only says "und" still gets a row instead of a blank title.
+    val title = languageName(option.lang)
+        ?: option.lang.takeUnless { it.isBlank() || it.equals("und", ignoreCase = true) }
+        ?: "Subtitle file"
+    GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            WpText(
+                title,
+                WpType.Body,
+                if (selected) Wp.Accent else Wp.Label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (option.addon.isNotBlank()) {
+                WpText(
+                    option.addon,
+                    WpType.Micro,
+                    Wp.SecondaryLabel,
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            Icon(WpIcons.Check, contentDescription = "Selected", tint = Wp.Accent, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun TrackBadge(text: String) {
+    Box(
+        Modifier
+            .padding(start = 6.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Wp.PressedRaised)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        WpText(text, WpType.Micro, Wp.SecondaryLabel, maxLines = 1)
     }
 }
 

@@ -150,14 +150,14 @@ private fun TandemContent(model: TandemModel, state: UiState) {
         }
 
         val playerFullscreen = state.playback.visible
-        var showTracks by rememberSaveable(playerFullscreen) { mutableStateOf(false) }
+        var playerSheet by rememberSaveable(playerFullscreen) { mutableStateOf<PlayerSheet?>(null) }
         val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
         // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
         BackHandler(
             enabled = !inPip && !state.sourceSheet && !state.roomSheet &&
-                (detailVisible || playerFullscreen && !showTracks),
+                (detailVisible || playerFullscreen && playerSheet == null),
         ) {
             if (playerFullscreen) model.minimizePlayer() else model.closeDetail()
         }
@@ -178,7 +178,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
             exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } +
                 fadeOut(tween(180)),
         ) {
-            PlayerScreen(model, state, showTracks, onShowTracks = { showTracks = it })
+            PlayerScreen(model, state, playerSheet, onSheet = { playerSheet = it })
         }
 
         // Screen-level sheets share the same chrome and scrim from any tab.
