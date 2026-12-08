@@ -1321,8 +1321,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     private fun acceptPendingPlaybackRequest(playing: Boolean) {
         val session = room.session.value
         if (session.role != RoomRole.HOST || session.phase != RoomPhase.LIVE) return
-        val ask = session.requests.lastOrNull { it.kind == if (playing) "play" else "pause" } ?: return
-        room.resolve(ask.id, true)
+        val kind = if (playing) "play" else "pause"
+        // The action already happened, so every ask it satisfies is answered, not just the first.
+        session.requests.filter { it.kind == kind }.forEach { room.resolve(it.id, true) }
     }
     override fun seekTo(positionMs: Long) {
         if (isGuest()) { message("The host controls seeking."); return }
