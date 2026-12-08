@@ -676,7 +676,7 @@ private fun Timeline(
                     // The stream has to report audio for the button to exist: an empty list used
                     // to happen whenever the only track was one this phone could not decode.
                     if (audioTracks.isNotEmpty()) {
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(12.dp))
                         ControlPill(
                             icon = WpIcons.Audio,
                             label = if (compact) null else "Audio",
@@ -688,7 +688,7 @@ private fun Timeline(
                             onClick = onOpenAudio,
                         )
                     }
-                    Spacer(Modifier.width(7.dp))
+                    Spacer(Modifier.width(12.dp))
                     // The size mode is the one pill that stays a glyph: its four corners say it
                     // and the spoken label names the mode.
                     ControlPill(
