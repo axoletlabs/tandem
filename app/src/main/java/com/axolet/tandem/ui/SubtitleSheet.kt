@@ -156,7 +156,6 @@ private fun SubtitleCustomizerContent(
                 style = style,
                 scene = scene,
                 maxPreviewHeight = previewHeight,
-                minimumTextSize = if (sidePanel) 12.dp else 0.dp,
                 onCycleScene = { scene = scene.next() },
                 modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin),
             )
@@ -340,7 +339,6 @@ private fun SubtitlePreview(
     style: SubtitleStyle,
     scene: PreviewScene,
     maxPreviewHeight: Dp,
-    minimumTextSize: Dp,
     onCycleScene: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -357,6 +355,10 @@ private fun SubtitlePreview(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val badgeAlign = if (style.placement == SubtitlePlacement.TOP) Alignment.BottomEnd else Alignment.TopEnd
+    // The player sizes dialogue from min(window height, 60% of its width). Feed the preview the
+    // same reference, so a 100% caption here is the same physical size it will be in playback.
+    val layout = LocalTandemLayout.current
+    val playerStageHeight = minOf(layout.height, layout.width * 0.60f)
 
     Box(
         modifier.fillMaxWidth(),
@@ -384,7 +386,7 @@ private fun SubtitlePreview(
             SubtitleOverlay(
                 cues = sampleCues,
                 style = style,
-                minimumTextSize = minimumTextSize,
+                stageHeight = playerStageHeight,
                 modifier = Modifier.fillMaxSize(),
             )
             Row(

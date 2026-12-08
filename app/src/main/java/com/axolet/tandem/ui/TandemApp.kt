@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -80,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.axolet.tandem.LocalInPictureInPicture
 import com.axolet.tandem.R
 import com.axolet.tandem.data.MediaItem
+import com.axolet.tandem.sync.GUEST_REQUEST_TIMEOUT_MS
 import com.axolet.tandem.sync.GuestRequest
 import com.axolet.tandem.update.UpdatePhase
 import kotlinx.coroutines.delay
@@ -347,7 +350,11 @@ private fun RequestToast(model: TandemModel, request: GuestRequest?, modifier: M
     LaunchedEffect(request?.id) {
         if (request == null) return@LaunchedEffect
         haptics.confirm()
-        delay(6_000)
+        // The banner lives exactly as long as the ask can: the request itself is resolved as
+        // timed out on the host after the same window, so the nudge and the tray agree.
+        val remaining = (request.receivedAt + GUEST_REQUEST_TIMEOUT_MS - System.currentTimeMillis())
+            .coerceAtLeast(0L)
+        delay(remaining)
         model.dismissRequestToast()
     }
     AnimatedContent(
@@ -392,6 +399,14 @@ private fun RequestToastCard(model: TandemModel, request: GuestRequest) {
         label = "request-toast-drag",
     )
     val translation = if (dragging || flung) dragY else settled
+    // A hairline that drains over the ask's lifetime: the timeout is visible instead of silent.
+    val drain = remember(request.id) { Animatable(1f) }
+    LaunchedEffect(request.id) {
+        val remaining = (request.receivedAt + GUEST_REQUEST_TIMEOUT_MS - System.currentTimeMillis())
+            .coerceAtLeast(0L)
+        drain.snapTo(1f)
+        drain.animateTo(0f, tween(remaining.toInt().coerceAtLeast(1), easing = LinearEasing))
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -433,54 +448,70 @@ private fun RequestToastCard(model: TandemModel, request: GuestRequest) {
                         if (!flung) dragY = 0f
                     },
                 )
-            }
-            .padding(16.dp),
+            },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Wp.Accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (request.kind == "pause") WpIcons.Pause else WpIcons.Play,
-                    contentDescription = null,
-                    tint = Wp.Accent,
-                    modifier = Modifier.size(18.dp),
-                )
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Wp.Accent.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (request.kind == "pause") WpIcons.Pause else WpIcons.Play,
+                        contentDescription = null,
+                        tint = Wp.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    WpText(
+                        requestWho(request),
+                        WpType.Title,
+                        Wp.Label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    WpText(
+                        requestAsk(request),
+                        WpType.Sub,
+                        Wp.SecondaryLabel,
+                        Modifier.padding(top = 1.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                WpText(requestWho(request), WpType.Title, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                WpText(
-                    requestAsk(request),
-                    WpType.Sub,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 2.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToastChoice(
+                    text = "Not now",
+                    container = Color.White.copy(alpha = 0.08f),
+                    pressedContainer = Color.White.copy(alpha = 0.16f),
+                    confirm = false,
+                    onClick = model::dismissRequestToast,
+                    modifier = Modifier.weight(1f),
+                )
+                ToastChoice(
+                    text = requestAcceptLabel(request),
+                    container = Wp.Accent,
+                    pressedContainer = Wp.AccentPressed,
+                    confirm = true,
+                    onClick = { model.resolve(request.id, true) },
+                    modifier = Modifier.weight(1.12f),
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToastChoice(
-                text = "Not now",
-                container = Wp.PressedRaised,
-                pressedContainer = Wp.Tertiary,
-                confirm = false,
-                onClick = model::dismissRequestToast,
-                modifier = Modifier.weight(1f),
-            )
-            ToastChoice(
-                text = requestAcceptLabel(request),
-                container = Wp.Accent,
-                pressedContainer = Wp.AccentPressed,
-                confirm = true,
-                onClick = { model.resolve(request.id, true) },
-                modifier = Modifier.weight(1f),
+        // The timeout rail, only as wide as the time the ask has left.
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.06f))) {
+            Box(
+                Modifier
+                    .fillMaxWidth(drain.value.coerceIn(0f, 1f))
+                    .height(2.dp)
+                    .background(Wp.Accent.copy(alpha = 0.85f)),
             )
         }
     }
@@ -502,7 +533,7 @@ private fun ToastChoice(
     Box(
         modifier
             .pressScale(pressed)
-            .height(48.dp)
+            .height(42.dp)
             .clip(WpButtonShape)
             .background(if (pressed) pressedContainer else container)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button) {

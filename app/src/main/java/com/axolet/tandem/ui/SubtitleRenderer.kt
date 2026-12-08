@@ -154,7 +154,11 @@ fun SubtitleOverlay(
     modifier: Modifier = Modifier,
     bottomControlsInset: Dp = 0.dp,
     endControlsInset: Dp = 0.dp,
-    minimumTextSize: Dp = 0.dp,
+    /**
+     * The real player's stage height, when this overlay is a scaled-down preview: sizing then
+     * uses playback's own reference so the preview shows the exact on-screen text size.
+     */
+    stageHeight: Dp? = null,
 ) {
     if (cues.isEmpty()) return
     val clean = remember(style) { style.normalized() }
@@ -171,9 +175,10 @@ fun SubtitleOverlay(
         val density = LocalDensity.current
         val maxWidthPx = with(density) { maxWidth.toPx() }
         val maxHeightPx = with(density) { maxHeight.toPx() }
-        val baseHeightPx = min(maxHeightPx, maxWidthPx * 0.60f).coerceAtLeast(1f)
-        val minTextSizePx = with(density) { minimumTextSize.toPx() }
-        val fontSizePx = maxOf(baseHeightPx * 0.058f, minTextSizePx) * clean.scale
+        val baseHeightPx = stageHeight
+            ?.let { with(density) { it.toPx() } }
+            ?: min(maxHeightPx, maxWidthPx * 0.60f)
+        val fontSizePx = baseHeightPx.coerceAtLeast(1f) * 0.058f * clean.scale
         val fontSizeSp = with(density) { fontSizePx.toSp() }
         val lineHeightSp = with(density) { (fontSizePx * 1.26f).toSp() }
         val strokeWidthPx = (fontSizePx * 0.14f).coerceAtLeast(1.5f)
