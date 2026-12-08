@@ -355,10 +355,14 @@ private fun SubtitlePreview(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val badgeAlign = if (style.placement == SubtitlePlacement.TOP) Alignment.BottomEnd else Alignment.TopEnd
-    // The player sizes dialogue from min(window height, 60% of its width). Feed the preview the
-    // same reference, so a 100% caption here is the same physical size it will be in playback.
+    // The player sizes dialogue from min(stage height, 60% of its width). Playback is landscape
+    // on this app, and the settings sheet is usually open in portrait, so feed the preview the
+    // rotated stage: long side as width, short side as height. That makes a 100% caption here
+    // the same physical size it will be over the video.
     val layout = LocalTandemLayout.current
-    val playerStageHeight = minOf(layout.height, layout.width * 0.60f)
+    val playerWidth = maxOf(layout.width, layout.height)
+    val playerHeight = minOf(layout.width, layout.height)
+    val playerStageHeight = minOf(playerHeight, playerWidth * 0.60f)
 
     Box(
         modifier.fillMaxWidth(),
