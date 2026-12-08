@@ -213,7 +213,9 @@ private fun SheetPanel(
                         if (trailing) {
                             Modifier.fillMaxHeight()
                         } else {
-                            Modifier.heightIn(max = (maxHeight - if (bottom) 8.dp else 0.dp).coerceAtLeast(0.dp))
+                            // Centred dialogs keep breathing room on every edge; bottom sheets
+                            // only need to clear the gesture bar.
+                            Modifier.heightIn(max = (maxHeight - if (bottom) 8.dp else 24.dp).coerceAtLeast(0.dp))
                         },
                     )
                     .graphicsLayer {
