@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,10 @@ import kotlin.math.roundToInt
 
 /** The two round seek steps, ten seconds each like the players people already know. */
 private const val SEEK_STEP_MS = 10_000L
+
+/** One shared target size for the transport, so every control centres on the same line. */
+private val PlayTargetSize = 72.dp
+private val TransportPillHeight = 36.dp
 
 /** How the video surface fills the window; cycles like a mainstream player. */
 enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1f) {
@@ -231,7 +236,6 @@ private fun Controls(
     val durationMs = progress.durationMs.takeIf { it > 0 } ?: playback.durationMs
     val hasError = playback.error != null
 
-    val short = LocalTandemLayout.current.short
     Column(Modifier.fillMaxSize().safeHorizontalPadding()) {
         val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) state.engineStatus.copy(phase = EnginePhase.READY) else state.engineStatus
         TopBar(
@@ -294,7 +298,7 @@ private fun Controls(
                     Box(
                         Modifier
                             .pressScale(playPressed, minScale = 0.92f)
-                            .size(if (short) 68.dp else 84.dp)
+                            .size(PlayTargetSize)
                             .clickable(interactionSource = playInteraction, indication = null) {
                                 haptics.tap()
                                 model.togglePlayback()
@@ -423,7 +427,7 @@ private fun TopBar(
     }
 }
 
-/** A small translucent pill for the transport row: size, subtitles. */
+/** A transport control: same height for every control, with no plate behind it. */
 @Composable
 private fun ControlPill(
     icon: ImageVector,
@@ -438,15 +442,16 @@ private fun ControlPill(
     Row(
         Modifier
             .pressScale(pressed, minScale = 0.92f)
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0x66000000))
+            .height(TransportPillHeight)
+            .then(if (label == null) Modifier.width(TransportPillHeight) else Modifier)
+            .clip(RoundedCornerShape(TransportPillHeight / 2f))
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = if (label == null) 10.dp else 11.dp, vertical = 6.dp),
+            .padding(horizontal = if (label == null) 0.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Icon(
             icon,
@@ -553,7 +558,7 @@ private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .pressScale(pressed, minScale = 0.9f)
-            .size(64.dp)
+            .size(PlayTargetSize)
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
@@ -564,14 +569,16 @@ private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
             if (back) WpIcons.Back15 else WpIcons.Fwd15,
             contentDescription = if (back) "Back 10 seconds" else "Forward 10 seconds",
             tint = Wp.Label,
-            modifier = Modifier.size(34.dp),
+            // The arc is drawn a touch below the viewport centre; lift it so the three transport
+            // controls share one optical centre line.
+            modifier = Modifier.size(34.dp).offset(y = (-1).dp),
         )
         // The numeral inside the circular arrow.
         WpText(
             "10",
             WpType.Caption.copy(fontSize = 11.sp),
             Wp.Label,
-            Modifier.offset(y = 4.dp),
+            Modifier.offset(y = 3.dp),
         )
     }
 }
@@ -669,7 +676,7 @@ private fun Timeline(
                     // The stream has to report audio for the button to exist: an empty list used
                     // to happen whenever the only track was one this phone could not decode.
                     if (audioTracks.isNotEmpty()) {
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(12.dp))
                         ControlPill(
                             icon = WpIcons.Audio,
                             label = if (compact) null else "Audio",
@@ -681,7 +688,7 @@ private fun Timeline(
                             onClick = onOpenAudio,
                         )
                     }
-                    Spacer(Modifier.width(7.dp))
+                    Spacer(Modifier.width(12.dp))
                     // The size mode is the one pill that stays a glyph: its four corners say it
                     // and the spoken label names the mode.
                     ControlPill(

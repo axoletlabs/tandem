@@ -1311,7 +1311,19 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause() else player.play()
         if (!player.playWhenReady) saveProgressIfNeeded(force = true)
+        // Pausing or playing by hand is the answer a guest was waiting for: settle their ask now
+        // instead of leaving the popup up after the thing it asked for already happened.
+        acceptPendingPlaybackRequest(playing = player.playWhenReady)
         broadcast()
+    }
+
+    /** A manual host pause/play silently accepts the matching queued ask, if there is one. */
+    private fun acceptPendingPlaybackRequest(playing: Boolean) {
+        val session = room.session.value
+        if (session.role != RoomRole.HOST || session.phase != RoomPhase.LIVE) return
+        val kind = if (playing) "play" else "pause"
+        // The action already happened, so every ask it satisfies is answered, not just the first.
+        session.requests.filter { it.kind == kind }.forEach { room.resolve(it.id, true) }
     }
     override fun seekTo(positionMs: Long) {
         if (isGuest()) { message("The host controls seeking."); return }

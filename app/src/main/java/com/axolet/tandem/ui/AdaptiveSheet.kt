@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -191,7 +192,9 @@ private fun SheetPanel(
             safeInsets
         }
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(outerInsets).imePadding()) {
-            val margin = if (bottom) 0.dp else TrailingSheetMargin
+            // A trailing panel is a real side panel: it fills the window height and runs to the
+            // safe edge instead of hugging short content and floating in the middle. Only its
+            // leading corners are rounded, so it reads as a panel rather than a centered card.
             val maxPanelWidth = when (placement) {
                 SheetPlacement.Trailing -> trailingSheetWidth(maxWidth, modal)
                 SheetPlacement.Center -> 590.dp
@@ -204,14 +207,21 @@ private fun SheetPanel(
             }
             Column(
                 modifier.align(alignment)
-                    .padding(margin)
                     .widthIn(max = maxPanelWidth)
                     .fillMaxWidth()
-                    .heightIn(max = (maxHeight - if (bottom) 8.dp else margin * 2f).coerceAtLeast(0.dp))
+                    .then(
+                        if (trailing) {
+                            Modifier.fillMaxHeight()
+                        } else {
+                            // Centred dialogs keep breathing room on every edge; bottom sheets
+                            // only need to clear the gesture bar.
+                            Modifier.heightIn(max = (maxHeight - if (bottom) 8.dp else 24.dp).coerceAtLeast(0.dp))
+                        },
+                    )
                     .graphicsLayer {
                         val fraction = hidden.value + (1f - hidden.value) * back.value * 0.24f
                         when (placement) {
-                            SheetPlacement.Trailing -> translationX = (size.width + margin.toPx()) * fraction
+                            SheetPlacement.Trailing -> translationX = size.width * fraction
                             SheetPlacement.Bottom -> translationY = size.height * fraction + drag * (1f - hidden.value)
                             SheetPlacement.Center -> {
                                 alpha = 1f - 0.6f * fraction
@@ -220,7 +230,13 @@ private fun SheetPanel(
                             }
                         }
                     }
-                    .clip(if (bottom) WpSheetShape else WpGroupShape)
+                    .clip(
+                        when (placement) {
+                            SheetPlacement.Trailing -> WpSideSheetShape
+                            SheetPlacement.Bottom -> WpSheetShape
+                            SheetPlacement.Center -> WpGroupShape
+                        },
+                    )
                     .background(Wp.Raised)
                     .semantics {
                         if (dismissible) dismiss {

@@ -240,13 +240,6 @@ private fun SettingsIndex(
                     description = status,
                     onClick = { model.showAccount(true) },
                 )
-                if (account != null && settings.librarySource == LibrarySource.STREMIO) {
-                    GroupDivider(indent = 58.dp)
-                    GroupRow(onClick = model::syncNow, scaleOnPress = true) {
-                        WpText("Sync now", WpType.Body, Wp.Accent, Modifier.weight(1f))
-                        if (state.sync.busy) Spinner(size = 18.dp)
-                    }
-                }
                 GroupDivider(indent = 58.dp)
                 SettingsLink(
                     "Library",
@@ -368,7 +361,6 @@ private fun SettingsLink(
     GroupRow(
         onClick = onClick,
         modifier = if (active) Modifier.background(Wp.Accent.copy(alpha = 0.10f)).semantics { selected = true } else Modifier,
-        scaleOnPress = true,
     ) {
         Box(
             Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Wp.Accent.copy(alpha = 0.15f)),

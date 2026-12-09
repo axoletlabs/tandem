@@ -155,6 +155,8 @@ val WpGroupShape = ContinuousCornerShape(WpMetrics.GroupCorner)
 val WpPosterShape = ContinuousCornerShape(WpMetrics.PosterCorner)
 val WpButtonShape = RoundedCornerShape(WpMetrics.ButtonCorner)
 val WpSheetShape = RoundedCornerShape(topStart = WpMetrics.GroupCorner, topEnd = WpMetrics.GroupCorner)
+/** A side panel runs to the trailing edge, so only its leading edge is rounded. */
+val WpSideSheetShape = RoundedCornerShape(topStart = WpMetrics.GroupCorner, bottomStart = WpMetrics.GroupCorner)
 /** True inside a raised sheet, where [Wp.Pressed] would vanish against the background. */
 val LocalRaisedSurface = staticCompositionLocalOf { false }
 

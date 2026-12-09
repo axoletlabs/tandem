@@ -184,6 +184,10 @@ fun InsetGroup(
 /**
  * A group row with iOS press behavior: instant graphite highlight, no ripple. Pass a null
  * [onClick] for static rows. Minimum height 52dp.
+ *
+ * The highlight is always the full row, clipped by the group card. Rows never scale: a scaled
+ * row shrinks its own highlight into a square inset well inside the card, which is exactly the
+ * broken-looking press state this avoids.
  */
 @Composable
 fun GroupRow(
@@ -191,7 +195,6 @@ fun GroupRow(
     modifier: Modifier = Modifier,
     contentPadding: Dp = 16.dp,
     pressedColor: Color = if (LocalRaisedSurface.current) Wp.PressedRaised else Wp.Pressed,
-    scaleOnPress: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -202,7 +205,6 @@ fun GroupRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = WpMetrics.MinRowHeight)
-            .then(if (scaleOnPress) Modifier.pressScale(pressed) else Modifier)
             .background(background)
             .then(
                 if (onClick != null) {
@@ -1051,7 +1053,7 @@ fun SheetTitleRow(
 /** Row used inside a group as a radio choice: label + subline + blue check. */
 @Composable
 fun RadioRow(title: String, subline: String?, selected: Boolean, onClick: () -> Unit) {
-    GroupRow(onClick = onClick, scaleOnPress = true, modifier = Modifier.semantics {
+    GroupRow(onClick = onClick, modifier = Modifier.semantics {
         this.selected = selected
         role = Role.RadioButton
     }) {

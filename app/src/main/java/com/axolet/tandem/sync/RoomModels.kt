@@ -35,7 +35,15 @@ data class GuestRequest(
     val at: Long = 0,
     /** Who asked; the host toast names them. */
     val name: String = "",
+    /** Local receipt time, so an unanswered ask expires on this phone's clock, not the guest's. */
+    val receivedAt: Long = System.currentTimeMillis(),
 )
+
+/** How long a guest ask waits for an answer before it is resolved as timed out. */
+internal const val GUEST_REQUEST_TIMEOUT_MS = 30_000L
+
+internal fun GuestRequest.isExpired(now: Long = System.currentTimeMillis()): Boolean =
+    now - receivedAt >= GUEST_REQUEST_TIMEOUT_MS
 
 /** What came back for a request this guest sent (`rid` is the client's own tag). */
 data class RequestResult(
