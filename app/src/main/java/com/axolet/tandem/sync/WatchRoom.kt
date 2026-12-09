@@ -226,7 +226,7 @@ class WatchRoom(
         // until it has clearly been lost.
         val pending = _session.value.pendingRequest
         if (pending != null) {
-            if (System.currentTimeMillis() - _session.value.pendingSince < REQUEST_TIMEOUT_MS) return
+            if (System.currentTimeMillis() - _session.value.pendingSince < GUEST_REQUEST_TIMEOUT_MS) return
             patch(rt) { it.copy(pendingRequest = null, pendingSince = 0) }
         }
         val rid = "c${requestSeq.incrementAndGet()}"
@@ -279,6 +279,8 @@ class WatchRoom(
         val runtimeScope = CoroutineScope(scope.coroutineContext + childJob + Dispatchers.IO)
         val rt = Runtime(role, local, initialName, runtimeScope)
         synchronized(runtimeLock) { runtime = rt }
+        // An unanswered ask must not stay on the host's tray (or block the guest) forever.
+        if (role == HOST) rt.scope.launch { sweepRequests(rt) }
         return rt
     }
 
@@ -671,6 +673,7 @@ class WatchRoom(
             payload = payload,
             at = frame.long("at") ?: System.currentTimeMillis(),
             name = frame.string("name").orEmpty(),
+            receivedAt = System.currentTimeMillis(),
         )
         patch(rt) { session ->
             val duplicate = session.requests.any { existing ->
@@ -678,7 +681,7 @@ class WatchRoom(
                     (
                         existing.kind == request.kind &&
                             existing.payload?.imdbId == request.payload?.imdbId &&
-                            System.currentTimeMillis() - existing.at < DUPLICATE_WINDOW_MS
+                            System.currentTimeMillis() - existing.receivedAt < DUPLICATE_WINDOW_MS
                         )
             }
             if (duplicate) {
@@ -753,6 +756,24 @@ class WatchRoom(
         _session.update(block)
     }
 
+    /**
+     * Host side of the ask timeout: after [GUEST_REQUEST_TIMEOUT_MS] the tray entry goes away and
+     * the guest gets a refusal, so their "waiting" row and next tap are released at the same time.
+     */
+    private suspend fun sweepRequests(rt: Runtime) {
+        while (currentCoroutineContext().isActive && !rt.leaving) {
+            delay(1_000)
+            val now = System.currentTimeMillis()
+            val open = _session.value.requests.filter { it.isExpired(now) }
+            if (open.isEmpty()) continue
+            val ids = open.mapTo(HashSet()) { it.id }
+            for (request in open) {
+                sendHostFrame(rt, RoomWire.resolve(request.id, false, "The host didn't answer in time."))
+            }
+            patch(rt) { it.copy(requests = it.requests.filterNot { request -> request.id in ids }) }
+        }
+    }
+
     private fun JsonObject.toParticipant(fallbackId: String = ""): Participant = Participant(
         id = string("id") ?: fallbackId,
         name = string("name").orEmpty(),
@@ -813,7 +834,6 @@ class WatchRoom(
 
         /** Keep reconnecting for this long before declaring the room gone. */
         private const val RETRY_WINDOW_MS = 120_000L
-        private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val MAX_TRAY = 12
 
