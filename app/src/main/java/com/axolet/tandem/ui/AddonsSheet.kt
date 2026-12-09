@@ -726,7 +726,7 @@ private fun HubRow(entry: AddonHubEntry, installed: Boolean, busy: Boolean, onIn
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                WpText("Add", WpType.SubMedium, if (busy) Wp.SecondaryLabel else Wp.Label)
+                WpText("Add", WpType.SubMedium, if (busy) Wp.SecondaryLabel else Wp.OnAccent)
             }
         }
     }

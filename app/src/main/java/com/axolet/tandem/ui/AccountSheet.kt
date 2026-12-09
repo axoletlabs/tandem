@@ -567,7 +567,7 @@ private fun AccountHeader(account: StremioAccount, syncing: Boolean) {
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                WpText(account.initials, WpType.Title, Wp.Label)
+                WpText(account.initials, WpType.Title, Wp.OnAccent)
             }
         }
         Spacer(Modifier.width(12.dp))

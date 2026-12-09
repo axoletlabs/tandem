@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -256,11 +257,15 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp),
         ) {
-            Image(
-                painterResource(R.drawable.tandem_foreground),
-                contentDescription = null,
-                modifier = Modifier.size(if (short) 54.dp else 64.dp),
-            )
+            // The bare Weave mark. The launcher foreground keeps the mark in the middle 35% of
+            // its size, as adaptive icons need, so it is drawn larger than its place in the rail.
+            Box(Modifier.size(if (short) 54.dp else 64.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    painterResource(R.drawable.tandem_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.requiredSize(if (short) 76.dp else 90.dp),
+                )
+            }
             destinations.forEach { (tab, label, icon) ->
                 TabItem(label, icon, selected == tab, Modifier.fillMaxWidth(), rail = true) {
                     select(tab)
@@ -408,7 +413,7 @@ private fun RequestToastCard(model: TandemModel, request: GuestRequest) {
             )
             .clip(WpGroupShape)
             .background(Wp.Raised)
-            .border(0.5.dp, Color.White.copy(alpha = 0.10f), WpGroupShape)
+            .border(0.5.dp, Wp.Label.copy(alpha = 0.10f), WpGroupShape)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .pointerInput(request.id) {
                 detectVerticalDragGestures(
@@ -511,7 +516,7 @@ private fun ToastChoice(
             },
         contentAlignment = Alignment.Center,
     ) {
-        WpText(text, WpType.SubMedium, Wp.Label)
+        WpText(text, WpType.SubMedium, if (confirm) Wp.OnAccent else Wp.Label)
     }
 }
 

@@ -40,11 +40,14 @@ import com.axolet.tandem.R
 import kotlin.math.min
 
 /**
- * Cupertino dark inset-grouped tokens. One source of truth: black canvas, graphite groups,
- * hairline separators, a single blue accent, Inter for SF-like proportions.
+ * Cupertino dark inset-grouped tokens. One source of truth: Night canvas, graphite groups,
+ * hairline separators, a single Blue accent, Inter for SF-like proportions.
+ *
+ * Canvas, Label and Accent are the brand kit's Night, Mist and Blue (the Weave mark). The
+ * graphite steps between them are not in the kit; they sit on the same Night-to-Mist line.
  */
 object Wp {
-    val Canvas = Color(0xFF000000)
+    val Canvas = Color(0xFF0B0B0C)
     val Group = Color(0xFF1C1C1E)
     val Raised = Color(0xFF2C2C2E)
     /** Row highlight while pressed, inside a group. */
@@ -55,17 +58,22 @@ object Wp {
     val Tertiary = Color(0xFF48484A)
     val SecondaryLabel = Color(0xFF98989F)
     val Separator = Color(0xFF38383A)
-    val Label = Color(0xFFFFFFFF)
-    val Accent = Color(0xFF0A84FF)
-    /** Accent, dimmed while pressed. */
-    val AccentPressed = Color(0xFF0868C4)
+    val Label = Color(0xFFE6E6EA)
+    val Accent = Color(0xFF409CFF)
+    /** Accent, dimmed while pressed: the accent's own blue scaled to 80%. */
+    val AccentPressed = Color(0xFF337DCC)
+    /**
+     * Text and icons on a filled accent. Blue is a light colour: Mist on it is 2.3:1 and white
+     * 2.8:1, where Night is 6.9:1. The kit pairs the two the same way, Blue on Night.
+     */
+    val OnAccent = Color(0xFF0B0B0C)
     /** Reserved for actionable failures only. */
     val Red = Color(0xFFFF453A)
 
     /** Translucent black for circles floating over art or video. */
     val Scrim = Color(0x66000000)
-    /** Near-opaque black for the tab bar over scrolling content. */
-    val Chrome = Color(0xF2000000)
+    /** Near-opaque canvas for the tab bar over scrolling content. */
+    val Chrome = Color(0xF20B0B0C)
 }
 
 /** Inter, bundled at res/font, covering the weights the type scale uses. */

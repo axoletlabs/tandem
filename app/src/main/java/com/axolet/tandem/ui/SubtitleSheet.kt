@@ -368,7 +368,7 @@ private fun SubtitlePreview(
                 .aspectRatio(16f / 9f)
                 .pressScale(pressed)
                 .clip(WpGroupShape)
-                .border(0.5.dp, Color.White.copy(alpha = 0.12f), WpGroupShape)
+                .border(0.5.dp, Wp.Label.copy(alpha = 0.12f), WpGroupShape)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -613,7 +613,7 @@ private fun ColorSwatchRow(
                                 ) {
                                     Box(
                                         Modifier.size(28.dp).background(color, CircleShape)
-                                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                            .border(1.dp, Wp.Label.copy(alpha = 0.22f), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (isSelected) {

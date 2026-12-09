@@ -583,7 +583,7 @@ private fun EpisodeCard(
                     Icon(
                         WpIcons.Check,
                         contentDescription = "Watched",
-                        tint = Wp.Canvas,
+                        tint = Wp.OnAccent,
                         modifier = Modifier.size(11.dp),
                     )
                 }
@@ -805,7 +805,7 @@ private fun LibraryIcon(saved: Boolean) {
             Icon(
                 WpIcons.Check,
                 contentDescription = null,
-                tint = Wp.Canvas.copy(alpha = progress),
+                tint = Wp.OnAccent.copy(alpha = progress),
                 modifier = Modifier.size(9.dp),
             )
         }
@@ -820,12 +820,12 @@ private fun WatchedIcon(watched: Boolean) {
         label = "Watched mark",
     )
     Box(Modifier.size(21.dp), contentAlignment = Alignment.Center) {
-        // A bare check while unmarked, an accent badge with a canvas check once marked.
+        // A bare check while unmarked, an accent badge with a Night check once marked.
         Box(Modifier.size(20.dp).clip(CircleShape).background(Wp.Accent.copy(alpha = progress)))
         Icon(
             WpIcons.Check,
             contentDescription = null,
-            tint = lerp(Wp.Label, Wp.Canvas, progress),
+            tint = lerp(Wp.Label, Wp.OnAccent, progress),
             modifier = Modifier.size(14.dp),
         )
     }

@@ -234,7 +234,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
         WpText(
             label,
             WpType.SubMedium,
-            if (selected) Wp.Label else Wp.SecondaryLabel,
+            if (selected) Wp.OnAccent else Wp.SecondaryLabel,
             maxLines = 1,
         )
     }
@@ -309,7 +309,7 @@ private fun Badge(text: String, color: Color, filled: Boolean = false) {
         WpText(
             text,
             WpType.Caption,
-            if (filled) Wp.Canvas else color,
+            if (filled) Wp.OnAccent else color,
             maxLines = 1,
             overflow = TextOverflow.Clip,
         )

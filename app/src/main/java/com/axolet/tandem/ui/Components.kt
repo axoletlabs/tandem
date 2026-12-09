@@ -232,7 +232,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     WpText(text, WpType.RailTitle, Wp.Label, modifier.padding(horizontal = WpMetrics.ScreenMargin))
 }
 
-/** Filled blue action, white 17sp semibold, min 50dp tall. */
+/** Filled blue action, Night 17sp semibold on it, min 50dp tall. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
@@ -255,7 +255,8 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
             },
         contentAlignment = Alignment.Center,
     ) {
-        WpText(text, WpType.Title, Wp.Label, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        // Night on the blue fills; the graphite of a disabled button needs the light label.
+        WpText(text, WpType.Title, if (enabled) Wp.OnAccent else Wp.Label, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
     }
 }
 
@@ -487,7 +488,7 @@ fun Segmented(
     modifier: Modifier = Modifier,
     trackColor: Color = Wp.Group,
     /**
-     * The accent language: the selected segment is the app's blue with a white label, the same
+     * The accent language: the selected segment is the app's blue with a Night label, the same
      * selection the preset chips use. Slightly taller and a step up in type so a mixed screen
      * (chips, tabs, control rows) reads as one control family rather than three.
      */
@@ -535,7 +536,11 @@ fun Segmented(
                     WpText(
                         option,
                         if (accent) WpType.SubMedium else WpType.Caption,
-                        if (index == selected) Wp.Label else Wp.SecondaryLabel,
+                        when {
+                            index != selected -> Wp.SecondaryLabel
+                            accent -> Wp.OnAccent
+                            else -> Wp.Label
+                        },
                         Modifier.pressScale(pressed),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -547,8 +552,8 @@ fun Segmented(
 }
 
 /**
- * Hand-drawn Cupertino slider: 4dp rounded track with Accent active fill and a white circular
- * thumb. Supports both tap-to-jump and smooth horizontal dragging without stealing vertical scroll.
+ * Hand-drawn Cupertino slider: 4dp rounded track with Accent active fill and a circular thumb in
+ * the label colour. Supports both tap-to-jump and smooth horizontal dragging without stealing vertical scroll.
  */
 @Composable
 fun CupertinoSlider(

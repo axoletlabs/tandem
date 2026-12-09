@@ -3,10 +3,10 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#000000</item>
-        <item name="android:colorAccent">#0A84FF</item>
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#0B0B0C</item>
+        <item name="android:colorAccent">#409CFF</item>
+        <item name="android:statusBarColor">#0B0B0C</item>
+        <item name="android:navigationBarColor">#0B0B0C</item>
     </style>
     <style name="Theme.Tandem" parent="Theme.Tandem.Base" />
 </resources>

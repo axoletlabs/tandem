@@ -576,7 +576,7 @@ private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Elapsed / slider / remaining, Cupertino style: blue played track, white knob. */
+/** Elapsed / slider / remaining, Cupertino style: blue played track, light knob. */
 @Composable
 private fun Timeline(
     model: TandemModel,
