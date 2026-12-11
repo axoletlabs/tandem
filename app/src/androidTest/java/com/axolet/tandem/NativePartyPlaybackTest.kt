@@ -49,7 +49,6 @@ import org.junit.runner.RunWith
  * which [requireActor] enforces with an assumption, so `connectedDebugAndroidTest` skips them
  * instead of hanging while it waits for a second device.
  *
- * Follow `docs/QA_PARTY.md` for the exact adb commands, port forwarding and screenshot pull.
  * The test tag is `TandemPartyTest`.
  */
 @RunWith(AndroidJUnit4::class)
@@ -400,7 +399,7 @@ class NativePartyPlaybackTest {
     private fun requireActor(expected: String) {
         val actor = InstrumentationRegistry.getArguments().getString("partyActor")?.trim()?.lowercase()
         Assume.assumeTrue(
-            "Paired two-emulator test: run with -e partyActor $expected on the $expected emulator (see docs/QA_PARTY.md).",
+            "Paired two-emulator test: run with -e partyActor $expected on the $expected emulator.",
             actor == expected,
         )
     }

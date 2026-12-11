@@ -85,7 +85,7 @@ val Inter = FontFamily(
 )
 
 /**
- * Type scale from docs/DESIGN.md. Large left-aligned titles, quiet body, no all-caps
+ * Type scale: large left-aligned titles, quiet body, no all-caps
  * decoration anywhere.
  */
 object WpType {
@@ -111,7 +111,7 @@ object WpType {
     val Caption = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 14.sp)
 }
 
-/** Screen margins and row rhythm from docs/DESIGN.md. */
+/** Screen margins and row rhythm. */
 object WpMetrics {
     val ScreenMargin = 20.dp
     /**
