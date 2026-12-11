@@ -7,6 +7,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+abstract class BundleChangelog : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val changelog: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        changelog.get().asFile.copyTo(assets.file("CHANGELOG.md").get().asFile, overwrite = true)
+    }
+}
+
 // The published version lives in exactly one place: version.properties at the repo root.
 val releaseProperties = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
@@ -74,6 +88,14 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint { abortOnError = true; checkReleaseBuilds = true }
+}
+
+androidComponents.onVariants { variant ->
+    val bundleChangelog = tasks.register<BundleChangelog>("bundle${variant.name.replaceFirstChar { it.uppercaseChar() }}Changelog") {
+        changelog.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
+        assets.set(layout.buildDirectory.dir("generated/changelog/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleChangelog, BundleChangelog::assets)
 }
 
 dependencies {

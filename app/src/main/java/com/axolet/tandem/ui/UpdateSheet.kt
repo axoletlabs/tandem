@@ -28,14 +28,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.R
-import com.axolet.tandem.update.UpdateNote
 import com.axolet.tandem.update.UpdatePhase
 import com.axolet.tandem.update.UpdateState
 import com.axolet.tandem.update.updateNotes
@@ -45,8 +43,9 @@ import com.axolet.tandem.update.updateNotes
 fun UpdateSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     val update = state.update
     val manifest = update.available
-    val changelog = manifest?.changelog.orEmpty()
-    val notes = remember(changelog) { updateNotes(changelog) }
+    val notes = remember(manifest?.changelog, manifest?.versionName) {
+        manifest?.let { updateNotes(it.changelog, it.versionName) }.orEmpty()
+    }
 
     WpSheet(onDismiss = onDismiss, modal = !state.playback.visible) { sheet ->
         Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 520.dp).fillMaxWidth()) {
@@ -87,7 +86,9 @@ fun UpdateSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                 }
                 if (notes.isNotEmpty()) {
                     Spacer(Modifier.height(24.dp))
-                    ReleaseNotes(notes)
+                    WpText("What's new", WpType.RailTitle, modifier = Modifier.semantics { heading() })
+                    Spacer(Modifier.height(12.dp))
+                    ReleaseNoteCard(notes)
                 }
             }
             Column(
@@ -127,22 +128,6 @@ private fun UpdateVersion(version: String) {
             WpText("Tandem", WpType.RailTitle, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(2.dp))
             WpText("Version $version", WpType.Sub, Wp.SecondaryLabel)
-        }
-    }
-}
-
-@Composable
-private fun ReleaseNotes(notes: List<UpdateNote>) {
-    WpText("What's new", WpType.Title, modifier = Modifier.semantics { heading() })
-    Spacer(Modifier.height(8.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        notes.forEach { note ->
-            Row(Modifier.fillMaxWidth()) {
-                if (note.bulleted) {
-                    WpText("•", WpType.Sub, Wp.SecondaryLabel, Modifier.width(16.dp).clearAndSetSemantics { })
-                }
-                WpText(note.text, WpType.Sub, modifier = Modifier.weight(1f))
-            }
         }
     }
 }

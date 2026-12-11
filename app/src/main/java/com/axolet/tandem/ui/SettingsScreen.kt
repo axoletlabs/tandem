@@ -89,6 +89,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var storageOpen by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
+    var changelogOpen by rememberSaveable { mutableStateOf(false) }
     val indexScroll = rememberLazyListState()
     val pageScroll = SettingsPage.entries.associateWith { key(it) { rememberLazyListState() } }
     val layout = LocalTandemLayout.current
@@ -146,6 +147,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
                             state = state,
                             onBack = if (split) null else onBack,
                             scrollState = pageScroll.getValue(currentPage),
+                            onOpenChangelog = { changelogOpen = true },
                         )
                     }
                 }
@@ -154,6 +156,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     }
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
     if (aboutOpen) AboutSheet(onDismiss = { aboutOpen = false })
+    if (changelogOpen) ChangelogSheet(onDismiss = { changelogOpen = false })
 }
 
 @Composable
@@ -391,6 +394,7 @@ private fun SettingsPageContent(
     state: UiState,
     onBack: (() -> Unit)?,
     scrollState: LazyListState,
+    onOpenChangelog: () -> Unit,
 ) {
     val compact = LocalTandemLayout.current.short
     Column(Modifier.fillMaxSize()) {
@@ -428,6 +432,11 @@ private fun SettingsPageContent(
                         }
                         GroupDivider()
                         UpdateRows(model, state)
+                        GroupDivider()
+                        GroupRow(onClick = onOpenChangelog) {
+                            WpText("Release notes", WpType.Body, modifier = Modifier.weight(1f))
+                            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }

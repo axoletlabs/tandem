@@ -12,6 +12,41 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 BASE_URL = "https://tandem.axolet.com/apk"
+# An ASCII JSON string also bounds the decoded UTF-16 length on older clients.
+# Leave room for manifest metadata under the receiver's 64 KiB upload limit.
+MAX_ENCODED_NOTES = 24 * 1024
+RELEASE_HEADING = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(Tandem|Cinepair)[ \t]+v?([0-9]+(?:\.[0-9]+)*)(?:[ \t]+#+)?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def manifest_notes(changelog, version_name):
+    headings = list(RELEASE_HEADING.finditer(changelog))
+    notes = changelog.strip() if not headings else ""
+    for index, heading in enumerate(headings):
+        product, version = heading.groups()
+        if version != version_name.strip().lstrip("vV"):
+            continue
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(changelog)
+        # Older apps recognize plain release headings.
+        notes = f"{product} {version}{changelog[heading.end():end]}".strip()
+        break
+
+    if len(json.dumps(notes)) <= MAX_ENCODED_NOTES:
+        return notes
+
+    # Reserve room for the omission marker while keeping as much of the release as fits.
+    suffix = "\n\n…"
+    low, high = 0, MAX_ENCODED_NOTES
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(json.dumps(notes[:middle] + suffix)) <= MAX_ENCODED_NOTES:
+            low = middle
+        else:
+            high = middle - 1
+    return notes[:low].rstrip() + suffix
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("apk", type=Path)
@@ -48,7 +83,7 @@ manifest = {
     "versionName": args.version_name,
     "url": f"{base}/tandem-{args.version_code}.apk",
     "sha256": hashlib.file_digest(args.apk.open("rb"), "sha256").hexdigest(),
-    "changelog": args.changelog.read_text().strip(),
+    "changelog": manifest_notes(args.changelog.read_text(encoding="utf-8-sig"), args.version_name),
 }
 if args.package_name is not None:
     manifest["packageName"] = args.package_name
