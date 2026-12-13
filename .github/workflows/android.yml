@@ -1,48 +1,46 @@
 name: Tandem Android APK
-
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+    branches: [main]
   workflow_dispatch:
-
 concurrency:
   group: tandem-android-${{ github.ref }}
   cancel-in-progress: true
-
-permissions:
-  contents: write
-
+env:
+  # The signing key lives in repository secrets, not in the repository. CI restores it
+  # before Gradle runs; local builds point TANDEM_KEYSTORE_PATH at a local copy. See
+  # signing/README.md.
+  TANDEM_KEYSTORE_BASE64: ${{ secrets.TANDEM_KEYSTORE_BASE64 }}
+  TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
+  TANDEM_KEYSTORE_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
+  TANDEM_KEY_ALIAS: ${{ secrets.TANDEM_KEY_ALIAS }}
+  TANDEM_KEY_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
+  # SHA-256 of that certificate; publishing with any other key would break updates.
+  TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
 jobs:
-  android:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      # The signing key lives in repository secrets, not in the repository. CI restores it
-      # before Gradle runs; local builds point TANDEM_KEYSTORE_PATH at a local copy. See
-      # signing/README.md.
-      TANDEM_KEYSTORE_BASE64: ${{ secrets.TANDEM_KEYSTORE_BASE64 }}
-      TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
-      TANDEM_KEYSTORE_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
-      TANDEM_KEY_ALIAS: ${{ secrets.TANDEM_KEY_ALIAS }}
-      TANDEM_KEY_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
-      # SHA-256 of that certificate; publishing with any other key would break updates.
-      TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
+    timeout-minutes: 25
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       # Only main writes the Gradle cache; feature and preview branches restore it read-only,
       # so a burst of branch pushes does not mint a fresh ~200 MB entry per commit.
-      - uses: gradle/actions/setup-gradle@v5
+
+      - uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-          cache-overwrite-existing: true
-      - name: Restore the signing key
-        run: |
-          mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
-          printf '%s' "$TANDEM_KEYSTORE_BASE64" | base64 -d > "$TANDEM_KEYSTORE_PATH"
+          cache-read-only: true
+
       - name: SDK packages
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -50,9 +48,11 @@ jobs:
           SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0'
+
       - name: Test update manifest generation
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Lint, unit tests, release APK
+
+      - name: Lint and unit tests
         run: |
           # version.properties is the only version source. versionCode only ever moves by one
           # per published release; deriving it from run numbers made it jump by hundreds.
@@ -64,9 +64,69 @@ jobs:
           fi
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          ./gradlew lintRelease testReleaseUnitTest assembleRelease --no-daemon --stacktrace \
+          ./gradlew lintRelease testReleaseUnitTest --no-daemon --configuration-cache \
             -PtandemVersionCode="$VERSION_CODE" \
             -PtandemVersionName="$VERSION_NAME"
+
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: tandem-reports
+          retention-days: 1
+          path: app/build/reports/
+          if-no-files-found: ignore
+
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Only main writes the Gradle cache; feature and preview branches restore it read-only,
+      # so a burst of branch pushes does not mint a fresh ~200 MB entry per commit.
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-overwrite-existing: true
+
+      - name: Restore the signing key
+        run: |
+          mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
+          printf '%s' "$TANDEM_KEYSTORE_BASE64" | base64 -d > "$TANDEM_KEYSTORE_PATH"
+
+      - name: SDK packages
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Release APK
+        run: |
+          # version.properties is the only version source. versionCode only ever moves by one
+          # per published release; deriving it from run numbers made it jump by hundreds.
+          VERSION_CODE="$(sed -n 's/^versionCode=//p' version.properties | tr -d '[:space:]')"
+          VERSION_NAME="$(sed -n 's/^versionName=//p' version.properties | tr -d '[:space:]')"
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "version.properties is missing versionCode or versionName" >&2
+            exit 1
+          fi
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          ./gradlew assembleRelease --no-daemon --configuration-cache \
+            -PtandemVersionCode="$VERSION_CODE" \
+            -PtandemVersionName="$VERSION_NAME"
+
       - name: Verify the signing key
         run: |
           APKSIGNER="$(command -v apksigner || true)"
@@ -86,6 +146,7 @@ jobs:
               exit 1
             fi
           done
+
       - name: Prepare APK and update manifest
         run: |
           mkdir -p out
@@ -118,7 +179,8 @@ jobs:
       # APK also goes to the rolling release and the updater, so keep this one day for branch previews.
       # GitHub refuses artifact uploads once the org's storage quota is hit (recalculated every
       # 6-12 h); the release and updater publish below must not depend on this convenience copy.
-      - uses: actions/upload-artifact@v5
+
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: tandem-apk
@@ -127,10 +189,25 @@ jobs:
             out/tandem.apk
             out/tandem-armv7.apk
             out/latest.json
-            app/build/reports/
           if-no-files-found: error
+
+  publish:
+    needs: [checks, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: tandem-apk
+          path: out
+
       - name: Publish rolling GitHub release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -139,8 +216,8 @@ jobs:
           fi
           gh release upload android-latest out/tandem.apk out/tandem-armv7.apk out/latest.json --clobber
           gh release edit android-latest --notes-file CHANGELOG.md
+
       - name: Publish APK and manifest to the updater endpoint
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
