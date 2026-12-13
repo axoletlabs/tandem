@@ -12,12 +12,13 @@ data class StoredRoom(
     val name: String,
     /** When the room was last live. A record older than [MAX_AGE_MS] is a dead room. */
     val at: Long = 0,
+    /** The relay's reclaim key for a hosted room; null for LAN rooms or guests. */
+    val hostKey: String? = null,
 )
 
 /**
  * Persists just enough of a live room to rebuild it after the process is recreated: who was
- * hosting, the code, and the LAN address. The relay is authoritative for its own state, so a
- * relay host gets a fresh room on rebound; a LAN host can keep the same code on the same port.
+ * hosting, the code, the relay reclaim key, and the LAN address.
  */
 class RoomPersistence(context: Context) {
     private val preferences = context.getSharedPreferences("tandem.room", Context.MODE_PRIVATE)
@@ -25,20 +26,23 @@ class RoomPersistence(context: Context) {
     fun load(): StoredRoom? {
         val role = runCatching { RoomRole.valueOf(preferences.getString("role", "")!!) }.getOrNull()
             ?: return null
-        val code = preferences.getString("code", "").orEmpty()
-        if (code.isBlank()) return null
+        val code = preferences.getString("code", "").orEmpty().trim().uppercase()
+        if (!RoomCode.isValid(code)) return null
+        val savedPort = preferences.getInt("port", WatchRoom.DEFAULT_PORT)
+        val port = if (savedPort in 1024..65535) savedPort else WatchRoom.DEFAULT_PORT
         return StoredRoom(
             role = role,
             code = code,
             local = preferences.getBoolean("local", false),
             hostAddress = preferences.getString("hostAddress", null)?.takeIf { it.isNotBlank() },
-            port = preferences.getInt("port", WatchRoom.DEFAULT_PORT),
+            port = port,
             name = preferences.getString("name", "").orEmpty(),
             at = preferences.getLong("at", 0L),
+            hostKey = preferences.getString("hostKey", null)?.takeIf { it.length in 1..256 },
         )
     }
 
-    fun save(session: RoomSession, name: String) {
+    fun save(session: RoomSession, name: String, hostKey: String? = null) {
         if (session.role == null || session.code.isBlank()) return
         preferences.edit()
             .putString("role", session.role.name)
@@ -48,6 +52,10 @@ class RoomPersistence(context: Context) {
             .putInt("port", session.port)
             .putString("name", name.take(24))
             .putLong("at", System.currentTimeMillis())
+            .apply {
+                val validKey = hostKey?.takeIf { session.role == RoomRole.HOST && !session.local && it.length in 1..256 }
+                if (validKey != null) putString("hostKey", validKey) else remove("hostKey")
+            }
             .apply()
     }
 

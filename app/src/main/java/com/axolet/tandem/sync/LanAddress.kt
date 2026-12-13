@@ -40,6 +40,9 @@ object LanAddress {
                 if (address !is Inet4Address) continue
                 if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isAnyLocalAddress) continue
                 val host = address.hostAddress ?: continue
+                // Only advertise addresses that guests' JoinLinks validation accepts (RFC1918 or
+                // 100.64.0.0/10), so a host never prints a QR or share link that guests refuse.
+                if (!JoinLinks.isLanHost(host)) continue
                 val score = when {
                     wiFiLike && address.isSiteLocalAddress -> 0
                     address.isSiteLocalAddress -> 1

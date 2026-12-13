@@ -6,9 +6,13 @@
   "description": "Room + playback-state sync server for the Tandem app",
   "main": "server.mjs",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node smoke.mjs"
   },
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "8.23.2"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

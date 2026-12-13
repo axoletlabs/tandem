@@ -42,6 +42,22 @@ class StremioLibraryTest {
     }
 
     @Test
+    fun aRecordIsOnlyUnfoldedAsFarAsItCanBeRead() {
+        // The anchor describes a single byte of flags. The payload behind it unfolds into
+        // 64 MB of zeros, none of which the lookups can reach.
+        val zeros = ByteArray(1024 * 1024)
+        val compressed = java.io.ByteArrayOutputStream().also { sink ->
+            java.util.zip.DeflaterOutputStream(sink, java.util.zip.Deflater(1)).use { stream ->
+                repeat(64) { stream.write(zeros) }
+            }
+        }.toByteArray()
+        val bomb = java.util.Base64.getEncoder().encodeToString(compressed)
+
+        assertEquals(emptySet<String>(), WatchedBitfield.decode("tt2934286:1:5:5:$bomb", episodes))
+        assertEquals(emptySet<String>(), WatchedBitfield.decode("tt2934286:1:5:2147483647:$bomb", episodes))
+    }
+
+    @Test
     fun watchedKeysFollowTheRoomKeyFormat() {
         assertEquals("tt123|S1E2", watchedKeyForVideoId("tt123", "tt123:1:2"))
         assertEquals("tt123|movie", watchedKeyForVideoId("tt123", "tt123"))

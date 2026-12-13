@@ -24,9 +24,12 @@ class RoomService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Not sticky on purpose. The room lives in the app's own objects, so a service the system
+    // restarts after killing the process would only show a "Room open" notice for a room that
+    // no longer exists. The room is rebuilt from its saved session the next time Tandem opens.
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startInForeground()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     /**

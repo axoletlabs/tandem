@@ -849,11 +849,17 @@ class StandaloneEngine internal constructor(
 
         override fun alert(alert: Alert<*>) {
             if (alert is FilePrioAlert) {
-                val active = activeRef.get() ?: return
-                if (alert.handle().infoHash()?.toHex()?.lowercase() != active.hash) return
-                synchronized(active.priorityLock) {
-                    // File priorities update asynchronously and can reset every piece's priority.
-                    if (!active.closed) updateWantedPieces(active, reset = true)
+                // This runs on libtorrent's own thread, where a throw kills the process. A
+                // torrent removed between this alert being queued and now has an invalid handle.
+                try {
+                    val active = activeRef.get() ?: return
+                    if (alert.handle().infoHash()?.toHex()?.lowercase() != active.hash) return
+                    synchronized(active.priorityLock) {
+                        // File priorities update asynchronously and can reset every piece's priority.
+                        if (!active.closed) updateWantedPieces(active, reset = true)
+                    }
+                } catch (_: Exception) {
+                    // Handle was invalidated while the alert was in flight.
                 }
                 return
             }
@@ -1082,7 +1088,7 @@ class StandaloneEngine internal constructor(
 
         fun pieceAt(offset: Long): Int {
             val global = torrentOffset + offset.coerceIn(0, (fileSize - 1).coerceAtLeast(0))
-            val piece = (global / pieceLength).toInt()
+            val piece = (global / pieceLength.coerceAtLeast(1)).toInt()
             return piece.coerceIn(firstPiece, lastPiece)
         }
     }

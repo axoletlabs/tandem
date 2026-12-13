@@ -370,7 +370,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
             }
         }
         viewModelScope.launch {
-            val installed = withContext(Dispatchers.IO) { addonStore.addons() }
+            val installed = installedAddons()
             mutableState.update { it.copy(addons = installed) }
             loadHome(force = false)
         }
@@ -870,7 +870,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 currentMedia = media
                 rememberSource(memoryKey, next)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
-                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url, listening = true) }
                 startPlayer(media.url, title, item.poster, 0L, true)
                 broadcast()
             } catch (e: CancellationException) { throw e }
@@ -1056,7 +1056,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 currentMedia = media
                 rememberSource(progressKey(item.id, episode), source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
-                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url, listening = true) }
                 activeSubtitle = null
                 startPlayer(media.url, title, item.poster, saved?.positionMs ?: 0L, true)
                 broadcast()
@@ -1383,9 +1383,17 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 val settings = state.value.settings
                 // Reuse the code already on screen (and in the last shared link) when this phone
                 // is reopening its own room.
-                val reuse = roomStore.load()?.takeIf { it.role == RoomRole.HOST }?.code
-                if (settings.localRooms) room.hostLocal(settings.name, preferredCode = reuse) else room.hostRelay(settings.name, settings.relayUrl, reuse)
-                if (currentMedia != null) withContext(Dispatchers.IO) { streamProxy.setSource(currentMedia!!.url) }
+                val previousHost = roomStore.load()?.takeIf { it.role == RoomRole.HOST }
+                val reuse = previousHost?.code
+                if (settings.localRooms) {
+                    room.hostLocal(settings.name, preferredCode = reuse)
+                } else {
+                    room.hostRelay(settings.name, settings.relayUrl, reuse, previousHost?.hostKey)
+                }
+                // Only a room on this phone's Wi-Fi serves the film from this phone. A relay room
+                // hands guests the source address itself and opens no listener here.
+                val media = currentMedia
+                if (media != null && settings.localRooms) withContext(Dispatchers.IO) { streamProxy.setSource(media.url, listening = true) }
                 broadcast()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message(e.message ?: "Could not create a room.") }
@@ -1500,7 +1508,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         if (session.role != RoomRole.HOST || session.phase != RoomPhase.LIVE) return
         val media = currentMedia ?: return
         val playback = state.value.playback
-        val sharedUrl = if (session.local) session.hostAddress?.let { "http://$it:${streamProxy.port}/stream" } else media.url.takeIf { !it.contains("127.0.0.1") && !it.contains("localhost") }
+        // The LAN link carries a secret that only ever travels inside the room.
+        val sharedUrl = if (session.local) session.hostAddress?.let { streamProxy.sharedUrl(it) } else media.url.takeIf { !it.contains("127.0.0.1") && !it.contains("localhost") }
         // Intent, not `isPlaying`: a host that is buffering still wants guests to play.
         val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
         broadcastSeq += 1
@@ -1774,7 +1783,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 currentMedia = media
                 rememberSource(memoryKey, source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
-                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url, listening = true) }
                 activeSubtitle = null
                 startPlayer(media.url, title, item.poster, 0L, true)
                 broadcast()
@@ -2214,9 +2223,24 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun loadAddons() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val installed = addonStore.addons()
+        viewModelScope.launch {
+            val installed = installedAddons()
             mutableState.update { it.copy(addons = installed) }
+        }
+    }
+
+    /**
+     * The installed addons, or none when the store cannot be read. This runs on every launch,
+     * and a throw inside [viewModelScope] takes the whole process down, so an unreadable store
+     * would crash the app on start instead of showing an empty shelf.
+     */
+    private suspend fun installedAddons(): List<InstalledAddon> = withContext(Dispatchers.IO) {
+        try {
+            addonStore.addons()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
@@ -2230,7 +2254,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 if (runCatching { addonStore.refresh(url) }.isSuccess) changed = true
             }
             if (changed) {
-                val installed = addonStore.addons()
+                val installed = installedAddons()
                 mutableState.update { it.copy(addons = installed) }
             }
         }
@@ -2305,8 +2329,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
 
     private fun addonMessageFor(error: Throwable): String = when (error) {
         is AddonException -> error.message ?: "That addon couldn't be added."
-        else -> error.message?.takeIf { it.isNotBlank() }
-            ?: "That addon couldn't be added. Check the link and your connection."
+        // Never surface raw exception text here: URL parser and HTTP errors can echo the install
+        // link, which for configured addons carries a debrid API key in its path.
+        else -> "That addon couldn't be added. Check the link and your connection."
     }
 
     // ------------------------------------------------------------------ subtitles
@@ -2480,7 +2505,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 currentMedia = media
                 rememberSource(memoryKey, source)
                 if (room.session.value.local && room.session.value.role == RoomRole.HOST)
-                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url) }
+                    withContext(Dispatchers.IO) { streamProxy.setSource(media.url, listening = true) }
                 activeSubtitle = null
                 startPlayer(media.url, title, item.poster, saved.positionMs, true)
                 broadcast()
@@ -2949,7 +2974,8 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         pendingConfiguredUrl = null
         viewModelScope.launch(Dispatchers.IO) {
             if (runCatching { addonStore.refresh(target) }.isFailure) return@launch
-            mutableState.update { it.copy(addons = addonStore.addons()) }
+            val installed = installedAddons()
+            mutableState.update { it.copy(addons = installed) }
             addonsChanged()
         }
     }
@@ -3010,9 +3036,9 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
                 if (stored.local) {
                     room.hostLocal(name, stored.port, stored.code)
                 } else {
-                    // The relay keeps a dropped room for a grace window; reclaim the code so
-                    // every link already shared still works.
-                    room.hostRelay(name, settings.relayUrl, stored.code)
+                    // The relay keeps a dropped room for a grace window; reclaim the code with
+                    // the saved key so every link already shared still works.
+                    room.hostRelay(name, settings.relayUrl, stored.code, stored.hostKey)
                 }
             } else {
                 room.join(JoinTarget(stored.code, stored.hostAddress, stored.port), name, settings.relayUrl)
@@ -3032,7 +3058,7 @@ class TandemViewModel(application: Application) : AndroidViewModel(application),
         roomMarker = marker
         when (session.phase) {
             RoomPhase.LIVE -> {
-                roomStore.save(session, state.value.settings.name)
+                roomStore.save(session, state.value.settings.name, room.currentHostKey())
                 if (session.role == RoomRole.HOST) RoomService.start(app) else RoomService.stop(app)
             }
             RoomPhase.CONNECTING, RoomPhase.RECONNECTING -> {

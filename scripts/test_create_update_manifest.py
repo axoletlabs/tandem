@@ -46,3 +46,20 @@ class ManifestNotesTest(unittest.TestCase):
 
     def test_does_not_send_notes_from_the_wrong_release(self):
         self.assertEqual(self.create_manifest("Tandem 0.1.49\n- Previous release.")["changelog"], "")
+
+    def test_rejects_insecure_or_credential_bearing_base_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "tandem.apk"
+            apk.write_bytes(b"APK contents")
+            notes = root / "CHANGELOG.md"
+            notes.write_text("Tandem 0.1.50\n- Note.\n", encoding="utf-8")
+            output = root / "latest.json"
+            for bad in ("http://tandem.axolet.com/apk", "https://user:pass@tandem.axolet.com/apk", "file:///tmp"):
+                with self.subTest(base_url=bad):
+                    result = subprocess.run([
+                        sys.executable, str(SCRIPT), str(apk), "--version-code", "59",
+                        "--version-name", "0.1.50", "--base-url", bad,
+                        "--changelog", str(notes), "--output", str(output),
+                    ], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)

@@ -39,7 +39,19 @@ internal interface HttpTransport {
     ): HttpResult
 }
 
-internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport {
+/**
+ * True when a request made securely was answered over an open connection. The client follows
+ * redirects, HTTPS to HTTP included, so the address that answered is not necessarily the one
+ * that was asked for, and what arrived is not the addon's.
+ */
+internal fun isDowngrade(requested: okhttp3.HttpUrl, answered: okhttp3.HttpUrl): Boolean =
+    requested.isHttps && !answered.isHttps
+
+internal class OkHttpTransport(
+    private val client: OkHttpClient,
+    /** Largest response body kept. Everything fetched through here is JSON; catalogs are a few hundred kilobytes at most. */
+    private val maxBodyBytes: Long = MAX_BODY_BYTES,
+) : HttpTransport {
 
     override suspend fun execute(
         method: String,
@@ -58,6 +70,8 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
         builder.method(method.uppercase(), requestBody)
         val result = try {
             withTimeoutOrNull(timeoutMs) { await(builder.build()) }
+        } catch (e: HttpTransportException) {
+            throw e
         } catch (e: IOException) {
             throw HttpTransportException(friendlyNetworkMessage(e), e)
         } ?: throw HttpTransportException("The request timed out. Check your connection.")
@@ -97,9 +111,19 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
                     val result = try {
                         response.use {
                             if (!continuation.isActive) return
+                            if (isDowngrade(request.url, it.request.url)) {
+                                throw HttpTransportException("The response arrived over an open connection.")
+                            }
+                            val raw = it.body
+                            // Read with a ceiling: an addon must not be able to make the app pull a
+                            // body of any size into memory.
+                            if (raw != null) {
+                                if (raw.contentLength() > maxBodyBytes) throw HttpTransportException("The response is too large.")
+                                if (raw.source().request(maxBodyBytes + 1)) throw HttpTransportException("The response is too large.")
+                            }
                             HttpResult(
                                 code = it.code,
-                                body = it.body?.string().orEmpty(),
+                                body = raw?.string().orEmpty(),
                                 contentType = it.header("Content-Type"),
                                 finalUrl = it.request.url.toString(),
                             )
@@ -115,6 +139,7 @@ internal class OkHttpTransport(private val client: OkHttpClient) : HttpTransport
 
     companion object {
         const val USER_AGENT = "Tandem/1.0 (Android)"
+        const val MAX_BODY_BYTES = 8L * 1024 * 1024
     }
 }
 

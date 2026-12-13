@@ -211,15 +211,37 @@ private fun SignInBody(
         InsetGroup {
             FieldRow(if (mode == SignInMode.TOKEN) "Sign-in token" else "Email") {
                 if (mode == SignInMode.TOKEN) {
-                    PlainTextField(
-                        value = token,
-                        onValueChange = onToken,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = "Paste the auth key",
-                        imeAction = ImeAction.Done,
-                        contentType = ContentType.Username,
-                        keyboardActions = KeyboardActions(onDone = { if (ready) submit() }),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PlainTextField(
+                            value = token,
+                            onValueChange = onToken,
+                            modifier = Modifier.weight(1f),
+                            placeholder = "Paste the auth key",
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                            visualTransformation = if (reveal) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            contentType = ContentType.Password,
+                            keyboardActions = KeyboardActions(onDone = { if (ready) submit() }),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .heightIn(min = WpMetrics.MinTouch)
+                                .clickable(onClick = onReveal, indication = null, interactionSource = null)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WpText(
+                                if (reveal) "Hide" else "Show",
+                                WpType.SubMedium,
+                                Wp.Accent,
+                            )
+                        }
+                    }
                 } else {
                     PlainTextField(
                         value = email,

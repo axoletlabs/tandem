@@ -28,6 +28,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -57,8 +58,10 @@ class StremioEngine internal constructor(
 
     /** A server on this phone can be told to "open STREMIO"; a remote one cannot. */
     private val localServer: Boolean = run {
-        val host = base.substringAfter("://").substringBefore(':').substringBefore('/')
-        host == "127.0.0.1" || host == "localhost" || host == "[::1]"
+        // Parsed as a URL: a bare split on ':' can never match the IPv6 loopback "[::1]:11470".
+        val host = base.toHttpUrlOrNull()?.host
+            ?: base.substringAfter("://").substringBefore(':').substringBefore('/')
+        host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     private val mutableStatus = MutableStateFlow(EngineStatus())

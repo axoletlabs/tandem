@@ -104,6 +104,16 @@ class TelemetryTest {
     }
 
     @Test
+    fun onlyMovieOrSeriesEverReachesTheReportAsATitleType() {
+        assertEquals("movie", mediaKind("movie"))
+        assertEquals("series", mediaKind("series"))
+        // The type comes from addon catalogs, so none of these may travel as text.
+        for (type in listOf<String?>(null, "", "channel", "Movie", " movie", "movie\u0000", "tt0133093", "x".repeat(10_000))) {
+            assertNull(type?.take(24), mediaKind(type))
+        }
+    }
+
+    @Test
     fun thePayloadCarriesTheCoarseDeviceTypeWhenGiven() {
         val queue = TelemetryQueue()
         queue.add(event("open", at = 5))

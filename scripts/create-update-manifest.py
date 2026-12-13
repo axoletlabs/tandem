@@ -77,6 +77,9 @@ if args.page_url is not None:
     page = urlparse(args.page_url)
     if page.scheme != "https" or not page.netloc or page.username or page.password:
         parser.error("--page-url must be a secure HTTPS address")
+parsed_base = urlparse(base)
+if parsed_base.scheme != "https" or not parsed_base.netloc or parsed_base.username or parsed_base.password:
+    parser.error("--base-url must be a secure HTTPS address")
 
 manifest = {
     "versionCode": args.version_code,

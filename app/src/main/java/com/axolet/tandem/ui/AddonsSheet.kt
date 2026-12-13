@@ -49,6 +49,7 @@ import coil3.request.ImageRequest
 import com.axolet.tandem.data.AddonHubEntry
 import com.axolet.tandem.data.InstalledAddon
 import com.axolet.tandem.data.isCoreAddon
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The addon manager: install from a link, browse the community list, enable, reorder, configure
@@ -295,7 +296,7 @@ private fun AddonRow(
                     addon.types.joinToString(", ").takeIf { it.isNotBlank() }?.let(::add)
                 }.joinToString(" — ")
                 WpText(
-                    subtitle.ifBlank { addon.transportUrl },
+                    subtitle.ifBlank { redactedAddonUrl(addon.transportUrl) },
                     WpType.Micro,
                     Wp.SecondaryLabel,
                     Modifier.padding(top = 1.dp),
@@ -501,7 +502,7 @@ private fun AddonDetailBody(
             }
         }
         WpText(
-            addon.transportUrl,
+            redactedAddonUrl(addon.transportUrl),
             WpType.Micro,
             Wp.Tertiary,
             Modifier.padding(horizontal = WpMetrics.GroupTextInset, vertical = 10.dp),
@@ -510,6 +511,17 @@ private fun AddonDetailBody(
         )
         Spacer(Modifier.navigationBarsPadding().height(14.dp))
     }
+}
+
+/**
+ * Show only the origin of an addon URL: configured Torrentio/Comet URLs carry paid debrid API
+ * keys in the path, which must not appear in plain sight or land in screenshots.
+ */
+private fun redactedAddonUrl(raw: String): String {
+    val parsed = raw.toHttpUrlOrNull() ?: return raw.substringBefore('?').substringBefore('#')
+    val portSuffix = if (parsed.port != okhttp3.HttpUrl.defaultPort(parsed.scheme)) ":${parsed.port}" else ""
+    val hasPath = parsed.encodedPath.isNotEmpty() && parsed.encodedPath != "/"
+    return "${parsed.scheme}://${parsed.host}$portSuffix${if (hasPath) "/…" else ""}"
 }
 
 @Composable

@@ -109,7 +109,7 @@ internal fun TrailerFlyout(videoIds: List<String>, title: String, onDismiss: () 
 internal fun TrailerPlayer(videoIds: List<String>, title: String, modifier: Modifier = Modifier) {
     var candidate by remember(videoIds) { mutableIntStateOf(0) }
     var unavailable by remember(videoIds) { mutableStateOf(false) }
-    val videoId = videoIds[candidate]
+    val videoId = videoIds.getOrNull(candidate) ?: return
     Box(modifier.background(Wp.Canvas), contentAlignment = Alignment.Center) {
         if (unavailable) {
             val context = LocalContext.current
@@ -216,13 +216,22 @@ private fun TrailerEmbed(videoId: String, title: String, onFailure: (Int?) -> Un
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { webView?.onResume() }
 
+    DisposableEffect(Unit) { onDispose { exitFullscreen() } }
+
     LaunchedEffect(webView) {
         val view = webView ?: return@LaunchedEffect
-        val deadline = SystemClock.elapsedRealtime() + 20_000
+        val loadDeadline = SystemClock.elapsedRealtime() + 20_000
+        var readySince = 0L
         while (status != "playing" && !status.startsWith("error")) {
-            if (status == "loading" && SystemClock.elapsedRealtime() >= deadline) {
+            val now = SystemClock.elapsedRealtime()
+            if (status == "loading" && now >= loadDeadline) {
                 status = "error"
                 break
+            }
+            if (status == "ready") {
+                if (readySince == 0L) readySince = now
+                // Stop polling if autoplay stays blocked or paused, avoiding endless JS round-trips.
+                else if (now - readySince >= 10_000) break
             }
             view.evaluateJavascript("window.trailerStatus") { result ->
                 if (!status.startsWith("error") && result != null && result != "null") {
@@ -309,6 +318,9 @@ private fun TrailerFullscreen(video: View, title: String, onDismiss: () -> Unit)
 }
 
 private fun WebView.loadTrailer(videoId: String) {
+    // Defense in depth: callers already validate the 11-character YouTube ID, but never
+    // interpolate unescaped characters into inline JavaScript.
+    val safeId = videoId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(20)
     // YouTube expects an HTTPS referrer whose host is the installed app's ID.
     val origin = "https://${context.packageName}"
     val html = """
@@ -328,7 +340,7 @@ private fun WebView.loadTrailer(videoId: String) {
             window.trailerStatus = 'loading';
             function onYouTubeIframeAPIReady() {
               window.trailerPlayer = new YT.Player('trailer', {
-                videoId: '$videoId',
+                videoId: '$safeId',
                 playerVars: {autoplay: 1, playsinline: 1, rel: 0, origin: '$origin'},
                 events: {
                   onReady: function() { window.trailerStatus = 'ready'; },

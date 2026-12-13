@@ -10,16 +10,12 @@ concurrency:
   group: tandem-android-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # The signing key lives in repository secrets, not in the repository. CI restores it
-  # before Gradle runs; local builds point TANDEM_KEYSTORE_PATH at a local copy. See
-  # signing/README.md.
-  TANDEM_KEYSTORE_BASE64: ${{ secrets.TANDEM_KEYSTORE_BASE64 }}
-  TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
-  TANDEM_KEYSTORE_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
-  TANDEM_KEY_ALIAS: ${{ secrets.TANDEM_KEY_ALIAS }}
-  TANDEM_KEY_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
-  # SHA-256 of that certificate; publishing with any other key would break updates.
+  # SHA-256 of the release certificate. It is public (the site's assetlinks.json lists it);
+  # publishing with any other key would break updates.
   TANDEM_CERT_SHA256: 49debffac197313d6019bb0b2fe59ccb72f6e90729a626018addedc9b21eaf5d
+# Actions are pinned to the commit of the release named in the comment, not to the moving
+# major tag: the build job holds the signing key, and a tag can be moved by whoever owns the
+# repository it lives in. To update one, look up the new release's commit hash and change both.
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -28,16 +24,16 @@ jobs:
       contents: read
     steps:
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
       # Only main writes the Gradle cache; feature and preview branches restore it read-only,
       # so a burst of branch pushes does not mint a fresh ~200 MB entry per commit.
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
 
@@ -68,7 +64,7 @@ jobs:
             -PtandemVersionCode="$VERSION_CODE" \
             -PtandemVersionName="$VERSION_NAME"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: tandem-reports
@@ -82,24 +78,37 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+    env:
+      # The signing key lives in repository secrets, and only this job is given it: it restores
+      # the keystore right before Gradle runs. `checks` builds the same code for every pull
+      # request, so it must never see the key. See signing/README.md.
+      TANDEM_KEYSTORE_BASE64: ${{ secrets.TANDEM_KEYSTORE_BASE64 }}
+      TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
+      TANDEM_KEYSTORE_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
+      TANDEM_KEY_ALIAS: ${{ secrets.TANDEM_KEY_ALIAS }}
+      TANDEM_KEY_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}
     steps:
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
       # Only main writes the Gradle cache; feature and preview branches restore it read-only,
       # so a burst of branch pushes does not mint a fresh ~200 MB entry per commit.
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-overwrite-existing: true
 
       - name: Restore the signing key
         run: |
+          if [ -z "$TANDEM_KEYSTORE_BASE64" ]; then
+            echo "TANDEM_KEYSTORE_BASE64 is empty, so there is nothing to sign with." >&2
+            exit 1
+          fi
           mkdir -p "$(dirname "$TANDEM_KEYSTORE_PATH")"
           printf '%s' "$TANDEM_KEYSTORE_BASE64" | base64 -d > "$TANDEM_KEYSTORE_PATH"
 
@@ -180,7 +189,7 @@ jobs:
       # GitHub refuses artifact uploads once the org's storage quota is hit (recalculated every
       # 6-12 h); the release and updater publish below must not depend on this convenience copy.
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: tandem-apk
@@ -197,25 +206,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     steps:
 
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tandem-apk
           path: out
-
-      - name: Publish rolling GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! gh release view android-latest >/dev/null 2>&1; then
-            gh release create android-latest --title 'Tandem Android' --notes-file CHANGELOG.md --prerelease
-          fi
-          gh release upload android-latest out/tandem.apk out/tandem-armv7.apk out/latest.json --clobber
-          gh release edit android-latest --notes-file CHANGELOG.md
 
       - name: Publish APK and manifest to the updater endpoint
         env:

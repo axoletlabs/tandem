@@ -205,11 +205,15 @@ internal class StremioAccountClient(
 
     /** Ends the session server-side. A dead session is already signed out, so failures are quiet. */
     suspend fun logout(account: StremioAccount) {
-        runCatching {
+        try {
             post("logout", buildJsonObject {
                 put("type", "Logout")
                 put("authKey", account.authKey)
             })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A dead session is already signed out.
         }
     }
 

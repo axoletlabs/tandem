@@ -8,8 +8,20 @@ captures/
 out/
 *.apk
 *.aab
+# Signing material of every kind. The release key is never in this repository.
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.key
+*.pem
+keystore.properties
+# Local configuration and install output.
+.env
+.env.*
+!/.env.example
+node_modules/
+*.hprof
 .DS_Store
 __pycache__/
 *.pyc

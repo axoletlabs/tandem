@@ -28,6 +28,13 @@ val releaseProperties = Properties().apply {
 val releaseVersionCode = releaseProperties.getProperty("versionCode").trim().toInt()
 val releaseVersionName = releaseProperties.getProperty("versionName").trim()
 
+/**
+ * The release key is not in this repository: CI restores it from its secrets and a local
+ * release build points TANDEM_KEYSTORE_PATH at a private copy (see signing/README.md). It is
+ * optional on purpose: without it a fresh clone can still be built, linted and tested.
+ */
+val releaseKeystorePath: String? = System.getenv("TANDEM_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.axolet.tandem"
     compileSdk = 36
@@ -55,25 +62,24 @@ android {
         }
     }
     signingConfigs {
-        // One committed release key signs every build (debug, local release, CI) so an APK
-        // downloaded from the updater can always replace the installed app. The password is not
-        // a secret: it only keeps the key from being mistaken for an unencrypted blob.
-        create("release") {
-            storeFile = rootProject.file(
-                // Provided by the environment: the keystore is not committed (see signing/README.md).
-                System.getenv("TANDEM_KEYSTORE_PATH") ?: throw IllegalArgumentException("Set TANDEM_KEYSTORE_PATH to your local copy of the release keystore"),
-            )
-            storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "tandem"
-            keyPassword = System.getenv("TANDEM_KEY_PASSWORD")
-                ?: System.getenv("TANDEM_KEYSTORE_PASSWORD")
-                ?: ""
+        if (releaseKeystorePath != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystorePath)
+                storePassword = System.getenv("TANDEM_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("TANDEM_KEY_ALIAS") ?: "tandem"
+                keyPassword = System.getenv("TANDEM_KEY_PASSWORD")
+                    ?: System.getenv("TANDEM_KEYSTORE_PASSWORD")
+                    ?: ""
+            }
         }
     }
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("release") }
+        // With the key present, debug and release both sign with it, so an APK from the updater
+        // can always replace the installed app. Without it, debug keeps Android's own debug key
+        // and a release build comes out unsigned; CI's signature check refuses to publish that.
+        debug { if (releaseKeystorePath != null) signingConfig = signingConfigs.getByName("release") }
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (releaseKeystorePath != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

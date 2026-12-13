@@ -83,12 +83,15 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
      * 127.0.0.1 and learns the port from the media URL, so the number is an implementation
      * detail. On the phone a play died with "port 11472: EADDRINUSE" after an engine switch left
      * the previous socket listening; a film must not fail because of a port collision.
+     *
+     * The listener is loopback only. Only this app's own player ever needs it, and on the
+     * wildcard address it handed the file being watched to anyone on the same Wi-Fi.
      */
     private fun bind(): ServerSocket {
         val socket = ServerSocket()
         try {
             socket.reuseAddress = true
-            socket.bind(InetSocketAddress("0.0.0.0", requestedPort), BACKLOG)
+            socket.bind(InetSocketAddress("127.0.0.1", requestedPort), BACKLOG)
             return socket
         } catch (e: IOException) {
             runCatching { socket.close() }
@@ -96,7 +99,7 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
             val fallback = ServerSocket()
             try {
                 fallback.reuseAddress = true
-                fallback.bind(InetSocketAddress("0.0.0.0", 0), BACKLOG)
+                fallback.bind(InetSocketAddress("127.0.0.1", 0), BACKLOG)
             } catch (e2: IOException) {
                 runCatching { fallback.close() }
                 throw EngineException(LOCAL_PORT_MESSAGE + e.message, e)
@@ -130,6 +133,10 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
             } catch (e: IOException) {
                 break
             }
+            if (!client.inetAddress.isLoopbackAddress) {
+                closeQuietly(client)
+                continue
+            }
             if (!limiter.tryAcquire()) {
                 runCatching {
                     client.getOutputStream().use { out ->
@@ -160,8 +167,9 @@ internal class HttpRangeServer(private val requestedPort: Int = DEFAULT_PORT) {
                 executor.execute {
                     try {
                         serve(client, handler)
-                    } catch (e: IOException) {
-                        // Client went away; the next request will reconnect.
+                    } catch (e: Exception) {
+                        // Client went away, or the handler failed for this one request. Either
+                        // way the socket closes below; a throw out of here would kill the process.
                     } finally {
                         sockets.remove(client)
                         limiter.release()

@@ -1,6 +1,7 @@
 package com.axolet.tandem.update
 
 import java.io.File
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,6 +21,24 @@ class UpdatePolicyTest {
         assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(versionCode = 0)) }
         assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(sha256 = "not-a-digest")) }
         assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(changelog = "x".repeat(32_001))) }
+    }
+
+    @Test fun checksTheThirtyTwoBitChecksumLikeTheMainOne() {
+        val split = "https://tandem.axolet.com/apk/tandem-2-armv7.apk"
+        val sound = valid.copy(urlArmv7 = split, sha256Armv7 = "B".repeat(64))
+        assertEquals("b".repeat(64), UpdatePolicy.validate(sound).sha256Armv7)
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(urlArmv7 = split)) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(urlArmv7 = split, sha256Armv7 = "")) }
+        assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(urlArmv7 = split, sha256Armv7 = "truncated")) }
+    }
+
+    @Test fun onlyTheManifestsOwnHostOverHttpsMayAnswer() {
+        val asked = "https://tandem.axolet.com/apk/latest.json".toHttpUrl()
+        assertTrue(UpdatePolicy.trustedManifestUrl(asked, "https://tandem.axolet.com/apk/latest.json?v=2".toHttpUrl()))
+        // A redirect down to plain HTTP, to another host, or to a host that merely starts alike.
+        assertFalse(UpdatePolicy.trustedManifestUrl(asked, "http://tandem.axolet.com/apk/latest.json".toHttpUrl()))
+        assertFalse(UpdatePolicy.trustedManifestUrl(asked, "https://evil.example/apk/latest.json".toHttpUrl()))
+        assertFalse(UpdatePolicy.trustedManifestUrl(asked, "https://tandem.axolet.com.evil.example/apk/latest.json".toHttpUrl()))
     }
 
     @Test fun computesKnownSha256AcrossFileBytes() {

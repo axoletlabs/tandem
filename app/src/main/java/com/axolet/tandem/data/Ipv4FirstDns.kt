@@ -30,7 +30,9 @@ internal class Ipv4FirstDns(
         // Stable sort: addresses keep the system's order within each family.
         val ordered = resolved.sortedBy { if (it is Inet4Address) 0 else 1 }
         if (logHosts) {
-            val first = logged.putIfAbsent(hostname, true) == null
+            // Hostnames come from addon catalogs, so stop recording new hosts once full rather
+            // than letting the map grow unbounded or wiping what was already seen.
+            val first = logged.size < MAX_LOGGED && logged.putIfAbsent(hostname, true) == null
             if (first || elapsed >= SLOW_LOOKUP_MS) {
                 val summary = ordered.joinToString(",") { address ->
                     val family = if (address is Inet4Address) "v4" else "v6"
@@ -44,6 +46,7 @@ internal class Ipv4FirstDns(
 
     private companion object {
         const val SLOW_LOOKUP_MS = 400L
+        const val MAX_LOGGED = 256
         val logged = ConcurrentHashMap<String, Boolean>()
     }
 }

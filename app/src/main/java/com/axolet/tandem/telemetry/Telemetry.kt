@@ -110,10 +110,12 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
     }
 
     /** A title started playing. [type] is movie or series, never which one. */
-    fun play(type: String?) = record(TelemetryQueue.Event(KIND_PLAY, 0, System.currentTimeMillis(), type = type))
+    fun play(type: String?) =
+        record(TelemetryQueue.Event(KIND_PLAY, 0, System.currentTimeMillis(), type = mediaKind(type)))
 
     /** A title was watched to the end. */
-    fun watched(type: String?) = record(TelemetryQueue.Event(KIND_WATCHED, 0, System.currentTimeMillis(), type = type))
+    fun watched(type: String?) =
+        record(TelemetryQueue.Event(KIND_WATCHED, 0, System.currentTimeMillis(), type = mediaKind(type)))
 
     /**
      * The watch-together room changed phase. A session counts from the room going live until it
@@ -254,6 +256,17 @@ internal class TelemetryQueue(private val maxEvents: Int = 200) {
         role?.let { put("r", it) }
         type?.let { put("t", it) }
     }
+}
+
+/**
+ * The kind of a title for the usage report: "movie", "series", or nothing. The value arrives from
+ * addon catalogs, so anything other than the two kinds the usage page counts is left out rather
+ * than passed on. An addon must not be able to put its own text, of any length, into the report.
+ */
+internal fun mediaKind(type: String?): String? = when (type) {
+    "movie" -> "movie"
+    "series" -> "series"
+    else -> null
 }
 
 /**

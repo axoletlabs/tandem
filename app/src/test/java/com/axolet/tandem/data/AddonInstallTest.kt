@@ -39,6 +39,18 @@ class AddonInstallTest {
     }
 
     @Test
+    fun plainHttpIsForAnAddonOnThisPhoneOrTheUsersOwnNetwork() {
+        for (own in listOf("http://192.168.1.5:7000", "http://nas:7000/manifest.json", "http://media.local",
+                "http://localhost:11470", "http://127.0.0.1:7000/manifest.json", "http://[::1]:7000")) {
+            assertEquals(own, normalizeAddonUrl(own)?.let { it + if (own.endsWith("manifest.json")) "/manifest.json" else "" })
+        }
+        // On the public internet the same link would carry every request, keys included, in clear.
+        for (away in listOf("http://addon.example/manifest.json", "http://8.8.8.8/manifest.json", "http://example.com")) {
+            assertNull(normalizeAddonUrl(away))
+        }
+    }
+
+    @Test
     fun rejectsLinksThatCannotBeAnAddon() {
         assertNull(normalizeAddonUrl(""))
         assertNull(normalizeAddonUrl("not a link"))

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -60,6 +61,9 @@ class WatchRoom(
     private val requestSeq = AtomicInteger(0)
     private val runtimeLock = Any()
 
+    /** Bumped every time the current room is torn down, so work started for it can tell. */
+    private val attemptSeq = AtomicInteger(0)
+
     @Volatile
     private var closed = false
 
@@ -76,8 +80,12 @@ class WatchRoom(
     suspend fun hostLocal(name: String, port: Int = DEFAULT_PORT, preferredCode: String? = null) {
         if (closed) return
         stopCurrentRoom(resetSession = false)
+        // Binding yields to other work. If the user leaves, joins or hosts again before it
+        // returns, this attempt is stale and must not publish a room or keep the port.
+        val attempt = attemptSeq.get()
         // Interface enumeration can be slow on Android; keep it off the caller's thread.
         val hostAddress = withContext(Dispatchers.IO) { LanAddress.find() }
+        if (superseded(attempt)) return
         _session.value = RoomSession(
             role = HOST,
             phase = CONNECTING,
@@ -86,41 +94,44 @@ class WatchRoom(
             port = port,
         )
 
-        var bindError: IOException? = null
-        val server = withContext(Dispatchers.IO) {
-            try {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(port))
-                }
-            } catch (e: IOException) {
-                bindError = e
-                null
-            }
-        }
-        if (server == null) {
-            val busy = bindError is BindException ||
-                bindError?.message?.contains("in use", ignoreCase = true) == true
-            val message = when {
-                port == 0 -> "Could not start the room."
-                busy -> "Port $port is already in use on this phone. Close the other room and try again."
-                else -> "Could not start the room on port $port."
-            }
-            _session.update { it.copy(phase = ERROR, message = message) }
-            return
-        }
-        if (closed) {
-            runCatching { server.close() }
-            return
-        }
-
-        val rt = newRuntime(HOST, local = true, initialName = name.trim().take(24))
-        rt.server = server
-        _session.update {
-            it.copy(port = server.localPort, hostAddress = hostAddress ?: it.hostAddress)
-        }
-
+        var server: ServerSocket? = null
+        var bindError: Exception? = null
         try {
+            // The bind itself is not interruptible on purpose: a socket that comes back after
+            // cancellation must still reach the check below, or the port would stay taken.
+            val opened = withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(port))
+                    }.also { server = it }
+                } catch (e: Exception) {
+                    bindError = e
+                    null
+                }
+            }
+            val bound = opened ?: run {
+                val failure = bindError
+                val busy = failure is BindException ||
+                    failure?.message?.contains("in use", ignoreCase = true) == true
+                val message = when {
+                    port == 0 -> "Could not start the room."
+                    busy -> "Port $port is already in use on this phone. Close the other room and try again."
+                    else -> "Could not start the room on port $port."
+                }
+                if (!superseded(attempt)) _session.update { it.copy(phase = ERROR, message = message) }
+                return
+            }
+            if (superseded(attempt)) {
+                runCatching { bound.close() }
+                return
+            }
+            val rt = newRuntime(HOST, local = true, initialName = name.trim().take(24))
+            rt.server = bound
+            _session.update {
+                it.copy(port = bound.localPort, hostAddress = hostAddress ?: it.hostAddress)
+            }
+
             val coordinator = RoomCoordinator(
                 scheduler = CoroutineRoomScheduler(rt.scope),
                 preferredCode = preferredCode?.trim()?.uppercase()?.takeIf { it.length == 6 },
@@ -138,28 +149,40 @@ class WatchRoom(
                     handleFrame(rt, frame)
                 }
             }
-            rt.scope.launch { acceptGuests(rt, coordinator, server) }
+            rt.scope.launch { acceptGuests(rt, coordinator, bound) }
 
             rt.hostConnection?.receive(RoomWire.encode(RoomWire.create(rt.initialName.ifBlank { null })))
         } catch (t: Throwable) {
-            if (t is CancellationException) {
-                stopCurrentRoom(resetSession = false)
-                throw t
+            // Whatever went wrong, this attempt's own socket must not stay bound. A newer room
+            // that replaced this attempt owns the runtime now and is left alone.
+            runCatching { server?.close() }
+            if (superseded(attempt)) {
+                if (t is CancellationException) throw t
+                return
             }
             stopCurrentRoom(resetSession = false)
+            if (t is CancellationException) throw t
             _session.update {
-                it.copy(phase = ERROR, message = "Could not start the room on port ${server.localPort}.")
+                it.copy(phase = ERROR, message = "Could not start the room on port ${server?.localPort ?: port}.")
             }
         }
     }
 
+    private fun superseded(attempt: Int): Boolean = closed || attemptSeq.get() != attempt
+
     /** Host through a relay WebSocket. The server is authoritative for the code it hands out. */
-    fun hostRelay(name: String, relayUrl: String, preferredCode: String? = null) {
+    fun hostRelay(
+        name: String,
+        relayUrl: String,
+        preferredCode: String? = null,
+        hostKey: String? = null,
+    ) {
         if (closed) return
         stopCurrentRoom(resetSession = false)
         val reuse = preferredCode?.trim()?.uppercase()?.takeIf { RoomCode.isValid(it) }.orEmpty()
         _session.value = RoomSession(role = HOST, phase = CONNECTING, local = false, port = DEFAULT_PORT, code = reuse)
         val rt = newRuntime(HOST, local = false, initialName = name.trim().take(24))
+        rt.hostKey = hostKey?.takeIf { it.length in 1..256 }
         val url = normalizeRelayUrl(relayUrl)
         if (url.isBlank()) {
             patch(rt) { it.copy(phase = ERROR, message = RELAY_EXPLAINER) }
@@ -167,6 +190,9 @@ class WatchRoom(
         }
         rt.scope.launch { hostRelayLoop(rt, url) }
     }
+
+    /** Reclaim secret issued by the relay for the active hosted room, or null. */
+    fun currentHostKey(): String? = runtime?.takeIf { it.role == HOST && !it.local && !it.leaving }?.hostKey
 
     // ------------------------------------------------------------------ join
 
@@ -285,6 +311,7 @@ class WatchRoom(
     }
 
     private fun stopCurrentRoom(resetSession: Boolean) {
+        attemptSeq.incrementAndGet()
         val rt = synchronized(runtimeLock) {
             runtime.also { runtime = null }
         }
@@ -337,6 +364,12 @@ class WatchRoom(
                 }
                 break
             }
+            // Eight guests at most, so this leaves wide room for peers still saying hello and
+            // for sockets on their way out, while a flood of connections cannot pile up here.
+            if (rt.sockets.size >= MAX_SOCKETS) {
+                runCatching { socket.close() }
+                continue
+            }
             rt.sockets.add(socket)
             runCatching {
                 socket.tcpNoDelay = true
@@ -368,9 +401,10 @@ class WatchRoom(
             fatal = null
             val end = relayAttempt(rt, relayUrl) {
                 // Reuse the code this host already published: guests keep the link they were
-                // given through a tunnel drop, a cell handoff or an app restart.
+                // given through a tunnel drop, a cell handoff or an app restart. The key the
+                // relay issued for it proves this is the same host coming back.
                 val reuse = _session.value.code.takeIf { it.isNotBlank() }
-                RoomWire.create(rt.initialName.ifBlank { null }, reuse)
+                RoomWire.create(rt.initialName.ifBlank { null }, reuse, rt.hostKey)
             }
             if (rt.leaving || rt.finite || end.finite || !currentCoroutineContext().isActive) return
             if (end.fatal != null) fatal = end.fatal
@@ -601,6 +635,9 @@ class WatchRoom(
         val code = frame.string("code")?.uppercase().orEmpty()
         val selfName = frame.string("selfName")
         if (rt.role == GUEST && !selfName.isNullOrBlank()) rt.settledName.set(selfName)
+        // Only the relay issues a key, and only to the host. A different code means a new room
+        // with a new key, so the stored one is simply replaced.
+        if (rt.role == HOST) rt.hostKey = frame.string("hostKey")?.takeIf { it.length in 1..256 }
 
         patch(rt) {
             it.copy(
@@ -798,6 +835,9 @@ class WatchRoom(
         @Volatile var retryStartedAt = 0L
         @Volatile var lastPongAt = 0L
 
+        /** The relay's secret for this host's room; null for a LAN room or before the first room frame. */
+        @Volatile var hostKey: String? = null
+
         var coordinator: RoomCoordinator? = null
         var hostConnection: RoomConnection? = null
         var hostLoop: LoopbackPeer? = null
@@ -836,6 +876,9 @@ class WatchRoom(
         private const val RETRY_WINDOW_MS = 120_000L
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val MAX_TRAY = 12
+
+        /** Sockets a LAN host keeps open at once; a room holds at most eight guests. */
+        private const val MAX_SOCKETS = 24
 
         /** An identical ask from the same guest inside this window is the same ask. */
         private const val DUPLICATE_WINDOW_MS = 30_000L

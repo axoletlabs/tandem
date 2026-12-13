@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +24,10 @@ import okhttp3.WebSocketListener
  *
  * Closing drains already-queued frames before the socket goes away. That is what lets the
  * host's end-of-room frame leave the phone before the TCP connection drops.
+ *
+ * A peer has to say something within seconds of connecting and then keep talking: the
+ * heartbeat gives every live peer a frame every ten seconds in each direction. Without the
+ * timeouts a socket that connects and falls silent is held, with its coroutines, forever.
  */
 internal class TcpPeer(
     private val socket: Socket,
@@ -39,6 +44,7 @@ internal class TcpPeer(
     private var reader: Job? = null
 
     fun start() {
+        runCatching { socket.soTimeout = HELLO_TIMEOUT_MS }
         writer = scope.launch(Dispatchers.IO) {
             try {
                 val output = socket.getOutputStream()
@@ -63,10 +69,17 @@ internal class TcpPeer(
                     if (open.get()) onLine(line)
                 }
                 val buffer = CharArray(4096)
+                var spoke = false
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
-                    if (read > 0) framer.feed(String(buffer, 0, read))
+                    if (read > 0) {
+                        if (!spoke) {
+                            spoke = true
+                            socket.soTimeout = IDLE_TIMEOUT_MS
+                        }
+                        framer.feed(String(buffer, 0, read))
+                    }
                 }
             } catch (_: IOException) {
                 // Treated as a normal disconnect; the retry loop owns recovery.
@@ -85,7 +98,15 @@ internal class TcpPeer(
     }
 
     override fun close() {
-        if (open.compareAndSet(true, false)) outbound.close()
+        if (!open.compareAndSet(true, false)) return
+        outbound.close()
+        // The writer closes the socket once the queued frames are out. A peer that has stopped
+        // reading would leave it parked in write forever, so the socket also goes away on its
+        // own shortly after.
+        scope.launch {
+            delay(CLOSE_DEADLINE_MS)
+            runCatching { socket.close() }
+        }
     }
 
     override fun isOpen(): Boolean = open.get()
@@ -96,6 +117,17 @@ internal class TcpPeer(
             outbound.close()
             onClosed()
         }
+    }
+
+    private companion object {
+        /** A peer that connects must present its first frame within this time. */
+        const val HELLO_TIMEOUT_MS = 10_000
+
+        /** Then at least one read must arrive this often; the heartbeat runs every ten seconds. */
+        const val IDLE_TIMEOUT_MS = 60_000
+
+        /** How long a closing socket may take to drain what is queued for it. */
+        const val CLOSE_DEADLINE_MS = 2_000L
     }
 }
 

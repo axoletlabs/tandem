@@ -101,6 +101,11 @@ class UpdateManager(
             try {
                 val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
                 return client.newCall(request).awaitResponse().use { response ->
+                    // The client follows redirects, so the address that answered is not
+                    // necessarily the one that was asked for.
+                    if (!UpdatePolicy.trustedManifestUrl(request.url, response.request.url)) {
+                        throw IOException("Invalid update manifest.")
+                    }
                     if (!response.isSuccessful) throw IOException("Update check unavailable (${response.code}).")
                     val body = response.body ?: throw IOException("Empty update response.")
                     if (body.contentLength() > 64 * 1024) throw IOException("Invalid update manifest.")

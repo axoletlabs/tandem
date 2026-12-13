@@ -123,7 +123,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        intent?.dataString?.let(model::handleJoinLink)
+        intent?.dataString?.let { raw ->
+            model.handleJoinLink(raw)
+            // Consume once so activity recreation does not replay the launch link.
+            intent?.data = null
+        }
     }
 
     /**

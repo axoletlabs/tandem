@@ -22,7 +22,9 @@ object JoinLinks {
     val WEB_HOSTS = listOf("tandem.axolet.com")
 
     private val HTTPS_URI = Regex(
-        "^https?://(?:www\\.)?tandem\\.axolet\\.com/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
+        // HTTPS only: the verified App Link is what makes this link trustworthy. A plain-HTTP
+        // address is not verified by Android and must not be treated as the same thing.
+        "^https://(?:www\\.)?tandem\\.axolet\\.com/j/([A-Za-z0-9]{6})/?(?:\\?([^#\\s]*))?$",
         RegexOption.IGNORE_CASE,
     )
     private val LOCAL_URI = Regex(
@@ -40,6 +42,40 @@ object JoinLinks {
     private val CODE = Regex("^[A-Z0-9]{6}$")
     private val HOST = Regex("^[a-z0-9.-]+$", RegexOption.IGNORE_CASE)
     private val HOST_PORT = Regex("^([^:\\s]+):(\\d{1,5})$")
+    private val IPV4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val HOME_NAMES = listOf(".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")
+    private val SINGLE_LABEL = Regex("[a-z0-9-]+")
+
+    /**
+     * Whether a link may send this phone to [host] for a room. The host part comes from links,
+     * and anyone can write a link, so it may only name a neighbour: a private or shared-address
+     * IPv4 (what a phone has on Wi-Fi, a hotspot or a VPN), or a name from a home name space
+     * such as `.local` or `.home.arpa`. Loopback, link-local and public addresses are not
+     * neighbours, and the relay path still works for anything left out.
+     */
+    internal fun isLanHost(host: String): Boolean {
+        val lower = host.lowercase().removeSuffix(".")
+        val suffix = HOME_NAMES.firstOrNull { lower.endsWith(it) }
+        if (suffix != null) return lower.length > suffix.length && !lower.startsWith(".")
+        // A name with no dot ("livingroom", "nas") only resolves on a home network. The one
+        // such name that means this phone itself is left out.
+        if (SINGLE_LABEL.matches(lower)) return lower != "localhost"
+        val match = IPV4.matchEntire(host) ?: return false
+        val parts = match.groupValues.drop(1)
+        // The socket layer reads a leading zero as octal, so "010" is not 10.
+        if (parts.any { it.length > 1 && it.startsWith('0') }) return false
+        val octets = parts.map { it.toInt() }
+        if (octets.any { it > 255 }) return false
+        val (a, b) = octets
+        return when (a) {
+            10 -> true
+            172 -> b in 16..31
+            192 -> b == 168
+            // 100.64.0.0/10 is the shared space carriers and VPNs hand out.
+            100 -> b in 64..127
+            else -> false
+        }
+    }
 
     fun parse(raw: String?): JoinTarget? {
         val value = raw?.trim().orEmpty()
@@ -100,7 +136,7 @@ object JoinLinks {
                 ?: JoinTarget(code = code)
         }
         val host = hint.substringBefore(':')
-        if (host.isNotEmpty() && HOST.matches(host)) {
+        if (host.isNotEmpty() && HOST.matches(host) && isLanHost(host)) {
             val port = hint.substringAfter(':', "").toIntOrNull()
             return JoinTarget(code = code, host = host, port = port?.takeIf { it in 1..65535 } ?: 8987)
         }
@@ -112,7 +148,7 @@ object JoinLinks {
         if (portNumber !in 1..65535) return null
         val cleanCode = code.uppercase()
         if (!CODE.matches(cleanCode)) return null
-        if (hasHost && !HOST.matches(host)) return null
+        if (hasHost && (!HOST.matches(host) || !isLanHost(host))) return null
         return JoinTarget(
             code = cleanCode,
             host = if (hasHost) host else null,

@@ -99,10 +99,19 @@ internal object WatchedBitfield {
         val anchorId = parts.dropLast(2).joinToString(":")
         val anchorIndex = videoIds.indexOf(anchorId)
         if (anchorIndex < 0) return emptySet()
-        val bytes = runCatching { inflate(Base64.getDecoder().decode(packed)) }.getOrNull()
-            ?: return emptySet()
         val offset = anchorLength - anchorIndex - 1
         val bitLength = anchorLength
+        // The record comes from the account, and a few kilobytes of compressed data can unfold
+        // into hundreds of megabytes. Only the bytes the lookups below can reach are needed, so
+        // inflation stops at the last of them.
+        val highest = minOf(bitLength - 1L, offset.toLong() + videoIds.size - 1)
+        if (highest < 0) return emptySet()
+        val neededBytes = highest / 8 + 1
+        // Hard ceiling so a forged anchorLength (up to Int.MAX_VALUE) cannot force a 256 MB
+        // allocation; 1 MiB covers over eight million episodes.
+        if (neededBytes > MAX_INFLATE_BYTES) return emptySet()
+        val bytes = runCatching { inflate(Base64.getDecoder().decode(packed), neededBytes) }.getOrNull()
+            ?: return emptySet()
         val watched = LinkedHashSet<String>()
         for (index in videoIds.indices) {
             val previous = index + offset
@@ -131,13 +140,13 @@ internal object WatchedBitfield {
         }
     }
 
-    private fun inflate(bytes: ByteArray): ByteArray {
+    private fun inflate(bytes: ByteArray, limit: Long): ByteArray {
         val inflater = Inflater()
         return try {
             inflater.setInput(bytes)
             val out = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(256)
-            while (!inflater.finished()) {
+            while (!inflater.finished() && out.size().toLong() < limit) {
                 val written = inflater.inflate(buffer)
                 if (written <= 0) break
                 out.write(buffer, 0, written)
@@ -147,6 +156,8 @@ internal object WatchedBitfield {
             inflater.end()
         }
     }
+
+    private const val MAX_INFLATE_BYTES = 1024L * 1024L
 }
 
 /** `tt123:1:2` -> `tt123|S1E2`; a film id stays `tt123|movie`. */

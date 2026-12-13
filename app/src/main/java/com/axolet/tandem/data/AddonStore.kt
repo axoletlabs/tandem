@@ -1,7 +1,9 @@
 package com.axolet.tandem.data
 
 import android.content.Context
+import com.axolet.tandem.sync.JoinLinks
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * One installed addon.
@@ -185,9 +188,13 @@ internal class AddonStore(
         val current = addons()
         val existing = current.firstOrNull { it.transportUrl == transportUrl } ?: return@withLock
         val body = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 transport.execute("GET", "${existing.transportUrl}/manifest.json", timeoutMs = INSTALL_TIMEOUT_MS).body
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
         } ?: return@withLock
         val parsed = runCatching { AddonProtocol.parseManifest(existing.transportUrl, body) }.getOrNull()
             ?: return@withLock
@@ -424,8 +431,13 @@ internal fun normalizeAddonUrl(raw: String): String? {
     val withScheme = when {
         trimmed.startsWith("stremio://", ignoreCase = true) ->
             "https://" + trimmed.substringAfter("://")
-        trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.startsWith("http://", ignoreCase = true) -> {
+            // Plain HTTP is only for an addon on this phone or on a network of the user's own.
+            // Reached on the public internet it would carry the manifest, the catalogs and any
+            // key in its address in clear, so the link is refused like any other unusable one.
+            if (isPrivateAddonHost(trimmed.substringAfter("://"))) trimmed else return null
+        }
         // A host users copy from an addon site ("torrentio.strem.fun") is a link too.
         trimmed.contains('.') && !trimmed.contains(' ') && !trimmed.contains("://") ->
             "https://$trimmed"
@@ -438,7 +450,29 @@ internal fun normalizeAddonUrl(raw: String): String? {
         }
     }
     if (base.length <= "https://".length) return null
+    val parsed = base.toHttpUrlOrNull() ?: return null
+    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
     return base
+}
+
+/**
+ * Whether a plain-HTTP addon address names this phone or a network of the user's own, which is
+ * the only kind of addon that may be reached without encryption.
+ */
+internal fun isPrivateAddonHost(address: String): Boolean {
+    val authority = address.substringBefore('/').substringBefore('?').substringBefore('#')
+    val host = (if (authority.startsWith("[")) authority.substringBefore("]") + "]" else authority.substringBefore(':'))
+        .lowercase()
+    return host == "localhost" || host == "[::1]" || isLoopbackIpv4(host) || JoinLinks.isLanHost(host)
+}
+
+private val LOOPBACK_IPV4 = Regex("^127\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
+private fun isLoopbackIpv4(host: String): Boolean {
+    val match = LOOPBACK_IPV4.matchEntire(host) ?: return false
+    val parts = match.groupValues.drop(1)
+    if (parts.any { it.length > 1 && it.startsWith('0') }) return false
+    return parts.all { it.toInt() <= 255 }
 }
 
 /** The two addons the app ships with: Cinemeta for catalogs and Torrentio for sources. */

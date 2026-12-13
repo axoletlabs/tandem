@@ -19,6 +19,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
@@ -81,9 +82,15 @@ object PosterImageLoader {
 
                 override fun onError(request: ImageRequest, result: ErrorResult) {
                     val error = result.throwable
-                    // coil3's HttpException carries the status code in its message.
-                    ImageDiagnostics.failed(request.data.toString(), error.message ?: error.javaClass.simpleName)
-                    Log.w(TAG, "Artwork could not load (${error.javaClass.simpleName}) ${request.data}", error)
+                    // Host and path only: an addon can put a key in an artwork URL's query, and
+                    // an HTTP exception's message can carry that full URL too.
+                    val where = request.data.toString().toHttpUrlOrNull()?.let { it.host + it.encodedPath } ?: "artwork"
+                    ImageDiagnostics.failed(where, error.javaClass.simpleName)
+                    if (BuildConfig.DEBUG) {
+                        Log.w(TAG, "Artwork could not load (${error.javaClass.simpleName}) $where", error)
+                    } else {
+                        Log.w(TAG, "Artwork could not load (${error.javaClass.simpleName}) $where")
+                    }
                 }
             })
             .build()

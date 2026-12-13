@@ -57,12 +57,15 @@ internal object RoomWire {
     /**
      * Open a room. [code] asks the relay to reuse a code the host already published, which keeps
      * shared links working across a socket drop or a process restart. The server answers with the
-     * code it actually assigned, so a taken code simply becomes a new room.
+     * code it actually assigned, so a taken code simply becomes a new room. [hostKey] is the
+     * secret the relay issued for that code: it is what lets this host, and nobody else, take
+     * the room back inside the reconnect window.
      */
-    fun create(name: String?, code: String? = null): JsonObject = buildJsonObject {
+    fun create(name: String?, code: String? = null, hostKey: String? = null): JsonObject = buildJsonObject {
         put("t", "create")
         if (!name.isNullOrBlank()) put("name", name)
         if (!code.isNullOrBlank()) put("code", code.uppercase())
+        if (!hostKey.isNullOrBlank()) put("hostKey", hostKey)
     }
 
     fun join(code: String, name: String?): JsonObject = buildJsonObject {
@@ -180,8 +183,10 @@ internal fun JsonObject.array(key: String): JsonArray? = this[key] as? JsonArray
 /**
  * Newline framing for the LAN socket, ported from `transport.ts`.
  *
- * A line longer than [maxBuffer] keeps only its tail; the buffer can never grow past the
- * bound, and a malformed truncated line is simply dropped by the JSON parser.
+ * A line longer than [maxBuffer] keeps only its tail; the unfinished line is never held for
+ * longer than [maxBuffer] characters, and a malformed truncated line is simply dropped by the
+ * JSON parser. Scanning resumes where it stopped: a peer that streams without ever sending a
+ * newline used to cost a cut and a full scan of the bound on every chunk that was read.
  */
 internal class LineFramer(
     private val maxBuffer: Int = RoomWire.MAX_FRAME_CHARS,
@@ -189,21 +194,29 @@ internal class LineFramer(
 ) {
     private val buffer = StringBuilder()
 
+    /** Characters of [buffer] already scanned and known to hold no newline. */
+    private var scanned = 0
+
     fun feed(chunk: CharSequence) {
         if (chunk.isEmpty()) return
         buffer.append(chunk)
-        if (buffer.length > maxBuffer) buffer.delete(0, buffer.length - maxBuffer)
-        var index = buffer.indexOf("\n")
+        var index = buffer.indexOf("\n", scanned)
         while (index >= 0) {
-            val line = buffer.substring(0, index).trim()
+            val start = (index - (maxBuffer - 1)).coerceAtLeast(0)
+            val line = buffer.substring(start, index).trim()
             buffer.delete(0, index + 1)
             if (line.isNotEmpty()) onFrame(line)
             index = buffer.indexOf("\n")
         }
+        // What is left is an unfinished line. It is trimmed now and then rather than on every
+        // chunk; a line that ends up over the bound is cut to the same tail either way.
+        if (buffer.length >= 2 * maxBuffer) buffer.delete(0, buffer.length - maxBuffer)
+        scanned = buffer.length
     }
 
     fun reset() {
         buffer.setLength(0)
+        scanned = 0
     }
 }
 
@@ -228,8 +241,14 @@ internal fun textValue(element: JsonElement?, max: Int): String {
 }
 
 /** JS `cleanName`: names are 24 characters, no control characters, trimmed. */
+private val INVISIBLE = Regex("[\\u0000-\\u001f\\u007f\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\ufeff]")
+
+/**
+ * Names are shown to everyone in the room, so nothing that reorders or hides text may survive:
+ * a guest must not be able to render as the host or as another guest.
+ */
 internal fun cleanName(element: JsonElement?, fallback: String): String {
     val raw = textValue(element, 24)
-    val stripped = raw.filterNot { it.code in 0..0x1f }
+    val stripped = raw.replace(INVISIBLE, "")
     return stripped.trim().ifEmpty { fallback }
 }

@@ -32,10 +32,19 @@ brings the library, watched state and resume points back after the manual instal
 
     git clone https://github.com/axoletlabs/tandem.git
     cd tandem
-    ./gradlew assembleRelease
+    ./gradlew assembleDebug
 
-You need JDK 17 and an Android SDK with platform 36. Release builds are signed with a keystore
-that is not committed to this repository - see `signing/README.md` for how signing works.
+You need JDK 17 and an Android SDK with platform 36. A plain clone builds, lints and tests
+without any further setup (`./gradlew lintRelease testReleaseUnitTest`). Release builds are
+signed with a keystore that is not in this repository: without it `assembleRelease` produces
+unsigned APKs - see `signing/README.md` for how signing works.
+
+The watch-together relay is in `backend/` (Node 18 or newer, no dependencies beyond `ws`):
+
+    cd backend
+    npm ci
+    npm start      # listens on 127.0.0.1:8830 behind your own TLS proxy
+    npm test       # starts its own copy and checks the protocol and the limits
 
 ## Links
 
@@ -45,8 +54,7 @@ that is not committed to this repository - see `signing/README.md` for how signi
 
 ## Licence
 
-Tandem is MIT licensed, see [LICENSE](LICENSE). It is not open source yet: the source will be
-published at https://github.com/axoletlabs/tandem when it opens. The libraries it is built on
+Tandem is MIT licensed, see [LICENSE](LICENSE). The libraries it is built on
 keep their own licences; `assets/licenses` carries the Inter font text.
 
 ## Not affiliated with Stremio
