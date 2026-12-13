@@ -1,3 +1,9 @@
+Tandem 0.1.51
+- What's new opens as a compact popup, and every earlier release reads in a scrollable archive with cleaner typography.
+- The software update screen is rebuilt: status, download progress and the release notes for the new version, with earlier releases below.
+- The long-press menu on a poster opens cleanly: the caption no longer jumps, the title is not clipped, and the first open no longer stalls.
+- A release note image that fails to load no longer shifts the banner pager out of place.
+
 Tandem 0.1.50
 
 - Audio tracks have their own button and sheet, so the language you hear is no longer picked from the subtitle list.
