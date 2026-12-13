@@ -117,7 +117,7 @@ private fun AboutBody(onOpenLicences: () -> Unit) {
     Spacer(Modifier.height(22.dp))
     InsetGroup(
         header = "Licence",
-        footer = "Tandem is MIT licensed and will be open sourced. © 2026 Axolet.",
+        footer = "Tandem is MIT licensed and open source. © 2026 Axolet.",
     ) {
         GroupRow(onClick = onOpenLicences) {
             WpText("Open-source licences", WpType.Body, Wp.Label, Modifier.weight(1f))

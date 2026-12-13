@@ -28,6 +28,19 @@ treats it as a different app. Tandem checks the identity in the update manifest 
 anything and, in that case, says so and opens the download page instead. The Stremio account
 brings the library, watched state and resume points back after the manual install.
 
+## Telemetry
+
+Tandem sends anonymous usage counts to `https://tandem.axolet.com/telemetry/events`. There is no
+toggle: the app is free and this is how its use is measured.
+
+Every batch carries a random install UUID (generated on first launch, reset when the app is
+reinstalled), the app version, and the device class: manufacturer, model, OS release, SDK level,
+ABI, screen size, density, language, and whether the device is an emulator.
+
+The events are app opens, plays, watch seconds, and watch-together room phases. A play event says
+only whether the title is a movie or a series, never which title. Nothing sent identifies a person:
+no name, no Stremio account, no hardware identifier, and no viewing history.
+
 ## Building from source
 
     git clone https://github.com/axoletlabs/tandem.git
@@ -49,12 +62,12 @@ The watch-together relay is in `backend/` (Node 18 or newer, no dependencies bey
 ## Links
 
 - Source: https://github.com/axoletlabs/tandem
-- Releases: https://github.com/axoletlabs/tandem/releases/tag/android-latest
 - Download: https://tandem.axolet.com
+- Update feed: https://tandem.axolet.com/apk/latest.json
 
 ## Licence
 
-Tandem is MIT licensed, see [LICENSE](LICENSE). The libraries it is built on
+Tandem is MIT licensed and open source, see [LICENSE](LICENSE). The libraries it is built on
 keep their own licences; `assets/licenses` carries the Inter font text.
 
 ## Not affiliated with Stremio
