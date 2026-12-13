@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -280,10 +281,10 @@ private fun DiscoverPoster(
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val pressScale by pressScaleState(pressed, minScale = 0.97f)
     Column(
         Modifier
             .width(posterWidth)
-            .pressScale(pressed, minScale = 0.97f)
             .onGloballyPositioned { anchor.coordinates = it }
             .combinedClickable(
                 interactionSource = interaction,
@@ -297,7 +298,10 @@ private fun DiscoverPoster(
                         val bounds = coordinates.boundsInRoot()
                         if (!bounds.isEmpty) {
                             haptics.confirm()
-                            menu.active = DiscoverPosterSelection(item.name, anchor, coordinates.positionInRoot(), bounds, menuActions())
+                            menu.active = DiscoverPosterSelection(
+                                item.name, anchor, coordinates.positionInRoot(), bounds,
+                                coordinates.size, pressScale, menuActions(),
+                            )
                         }
                     }
                 },
@@ -312,10 +316,12 @@ private fun DiscoverPoster(
                 if (resume != null) stateDescription = "${(resume.fraction * 100).toInt()} percent watched"
             }
             .drawWithContent {
+                // Keep the anchor in layout coordinates. The overlay takes over the
+                // exact pressed transform and is the only place that draws this layer.
                 if (menu.active?.anchor === anchor) {
                     menu.layer.record { this@drawWithContent.drawContent() }
                 } else {
-                    drawContent()
+                    scale(pressScale) { this@drawWithContent.drawContent() }
                 }
             },
     ) {

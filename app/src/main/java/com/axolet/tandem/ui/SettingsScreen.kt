@@ -70,18 +70,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.data.StorageAudit
 import com.axolet.tandem.data.StorageBucket
 import com.axolet.tandem.images.ImageDiagnostics
 import com.axolet.tandem.update.UpdatePhase
-import com.axolet.tandem.update.UpdateState
 
-private enum class SettingsPage(val title: String, val icon: ImageVector) {
+internal enum class SettingsPage(val title: String, val icon: ImageVector) {
     PLAYBACK("Playback engine", WpIcons.Play),
     ROOMS("Watch together", WpIcons.Together),
     APPEARANCE("Layout", WpIcons.Aspect),
-    SOFTWARE_UPDATE("Software update", WpIcons.Download),
 }
 
 @Composable
@@ -89,7 +86,6 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var storageOpen by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
-    var changelogOpen by rememberSaveable { mutableStateOf(false) }
     val indexScroll = rememberLazyListState()
     val pageScroll = SettingsPage.entries.associateWith { key(it) { rememberLazyListState() } }
     val layout = LocalTandemLayout.current
@@ -147,7 +143,6 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
                             state = state,
                             onBack = if (split) null else onBack,
                             scrollState = pageScroll.getValue(currentPage),
-                            onOpenChangelog = { changelogOpen = true },
                         )
                     }
                 }
@@ -156,7 +151,6 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     }
     if (storageOpen) StorageSheet(model, state, onDismiss = { storageOpen = false })
     if (aboutOpen) AboutSheet(onDismiss = { aboutOpen = false })
-    if (changelogOpen) ChangelogSheet(onDismiss = { changelogOpen = false })
 }
 
 @Composable
@@ -306,11 +300,10 @@ private fun SettingsIndex(
                 )
                 GroupDivider(indent = 58.dp)
                 SettingsLink(
-                    SettingsPage.SOFTWARE_UPDATE.title,
-                    SettingsPage.SOFTWARE_UPDATE.icon,
+                    "Software update",
+                    WpIcons.Download,
                     value = if (state.update.phase == UpdatePhase.AVAILABLE) "Available" else null,
-                    active = selected == SettingsPage.SOFTWARE_UPDATE,
-                    onClick = { onOpen(SettingsPage.SOFTWARE_UPDATE) },
+                    onClick = { model.showUpdateSheet(true) },
                 )
                 GroupDivider(indent = 58.dp)
                 SettingsLink("About Tandem", WpIcons.Info, onClick = onAbout)
@@ -394,7 +387,6 @@ private fun SettingsPageContent(
     state: UiState,
     onBack: (() -> Unit)?,
     scrollState: LazyListState,
-    onOpenChangelog: () -> Unit,
 ) {
     val compact = LocalTandemLayout.current.short
     Column(Modifier.fillMaxSize()) {
@@ -424,21 +416,6 @@ private fun SettingsPageContent(
                 }
                 SettingsPage.PLAYBACK -> item(key = "engine") { PlaybackEngineSettings(model, state) }
                 SettingsPage.ROOMS -> item(key = "connection") { RoomSettings(model, state.settings) }
-                SettingsPage.SOFTWARE_UPDATE -> item(key = "update") {
-                    InsetGroup {
-                        GroupRow {
-                            WpText("Version", WpType.Body, Wp.Label, Modifier.weight(1f))
-                            WpText(BuildConfig.VERSION_NAME, WpType.Body, Wp.SecondaryLabel)
-                        }
-                        GroupDivider()
-                        UpdateRows(model, state)
-                        GroupDivider()
-                        GroupRow(onClick = onOpenChangelog) {
-                            WpText("Release notes", WpType.Body, modifier = Modifier.weight(1f))
-                            Icon(WpIcons.ChevronRight, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
             }
         }
     }
@@ -475,108 +452,6 @@ private fun RoomSettings(model: TandemModel, settings: AppSettings) {
             }
         }
     }
-}
-
-/**
- * Update controls. Checking happens by opening this screen, so the row states the answer rather
- * than asking for a tap. When a build is actually available the row opens the update popup,
- * which carries the notes, progress and install step; checking, up-to-date and failure stay
- * inline so the list itself still tells you what happened.
- */
-@Composable
-private fun UpdateRows(model: TandemModel, state: UiState) {
-    val update = state.update
-    val updateReady = update.available != null && update.phase in setOf(
-        UpdatePhase.AVAILABLE, UpdatePhase.READY, UpdatePhase.DOWNLOADING,
-        UpdatePhase.VERIFYING, UpdatePhase.INSTALLING, UpdatePhase.MIGRATION,
-    )
-    val onRowTap: () -> Unit = if (updateReady) {
-        { model.showUpdateSheet(true) }
-    } else {
-        { model.checkForUpdates() }
-    }
-    GroupRow(onClick = onRowTap) {
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            WpText(
-                when (update.phase) {
-                    UpdatePhase.AVAILABLE -> "Update available"
-                    UpdatePhase.READY -> "Ready to install"
-                    UpdatePhase.DOWNLOADING -> "Downloading"
-                    UpdatePhase.VERIFYING -> "Verifying"
-                    UpdatePhase.INSTALLING -> "Installing"
-                    UpdatePhase.MIGRATION -> "New app version"
-                    UpdatePhase.UP_TO_DATE -> "Up to date"
-                    UpdatePhase.ERROR -> "Couldn't check"
-                    else -> "Check for updates"
-                },
-                WpType.Body,
-                Wp.Accent,
-            )
-            WpText(
-                updateStatus(update),
-                WpType.Micro,
-                Wp.SecondaryLabel,
-                Modifier.padding(top = 1.dp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        when (update.phase) {
-            UpdatePhase.CHECKING, UpdatePhase.VERIFYING -> Spinner(size = 18.dp)
-            UpdatePhase.DOWNLOADING -> WpText(
-                "${(update.progress * 100).toInt()}%",
-                WpType.Sub,
-                Wp.SecondaryLabel,
-            )
-            UpdatePhase.INSTALLING -> WpText("Installing…", WpType.Sub, Wp.SecondaryLabel)
-            else -> Unit
-        }
-    }
-    if (update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.VERIFYING) {
-        GroupDivider()
-        GroupRow(onClick = null) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                UpdateProgressLine(update.progress)
-                WpText(
-                    if (update.phase == UpdatePhase.VERIFYING) "Checking the download…" else "${(update.progress * 100).toInt()}% downloaded",
-                    WpType.Micro,
-                    Wp.SecondaryLabel,
-                    Modifier.padding(top = 6.dp),
-                )
-            }
-        }
-    }
-    update.error?.let { error ->
-        GroupDivider()
-        GroupRow(onClick = when (update.phase) {
-            UpdatePhase.MIGRATION -> model::openUpdatePage
-            else -> if (update.available != null) model::downloadUpdate else model::checkForUpdates
-        }) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                WpText(error, WpType.Sub, Wp.Red, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                WpText(
-                    if (update.phase == UpdatePhase.MIGRATION) "Open the download page" else "Try again",
-                    WpType.SubMedium,
-                    Wp.Accent,
-                    Modifier.padding(top = 4.dp),
-                )
-            }
-        }
-    }
-}
-
-/** One line under the update row: where the check stands, in plain words. */
-private fun updateStatus(update: UpdateState): String = when (update.phase) {
-    UpdatePhase.IDLE -> "Tandem checks when this screen opens."
-    UpdatePhase.CHECKING -> "Contacting tandem.axolet.com…"
-    UpdatePhase.UP_TO_DATE -> "Tandem ${BuildConfig.VERSION_NAME} is the newest build."
-    UpdatePhase.AVAILABLE -> "Tandem ${update.available?.versionName.orEmpty()} is ready to download."
-    UpdatePhase.READY -> "Tandem ${update.available?.versionName.orEmpty()} is downloaded."
-    UpdatePhase.DOWNLOADING -> "Tandem ${update.available?.versionName.orEmpty()} is downloading."
-    UpdatePhase.VERIFYING -> "Checking the download…"
-    UpdatePhase.INSTALLING -> "Finish in the Android installer."
-    UpdatePhase.MIGRATION -> "Android can't upgrade this one in place. Open for the download page."
-    UpdatePhase.ERROR -> "Tap to try again."
 }
 
 @Composable
@@ -910,24 +785,5 @@ private fun PlaybackEngineSettings(model: TandemModel, state: UiState) {
                 Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(16.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun UpdateProgressLine(progress: Float) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(3.dp)
-            .clip(WpGroupShape)
-            .background(Wp.Tertiary),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                .height(3.dp)
-                .clip(WpGroupShape)
-                .background(Wp.Accent),
-        )
     }
 }

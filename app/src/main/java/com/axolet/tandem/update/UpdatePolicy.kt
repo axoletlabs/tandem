@@ -53,6 +53,11 @@ object UpdatePolicy {
             sha256 = manifest.sha256.lowercase(),
             sha256Armv7 = manifest.sha256Armv7?.lowercase(),
             signerSha256 = manifest.signerSha256?.lowercase(),
+            banner = null,
+            banners = manifest.banners.ifEmpty { listOfNotNull(manifest.banner) }.take(6).filter { raw ->
+                val image = raw.toHttpUrlOrNull()
+                image?.isHttps == true && image.username.isEmpty() && image.password.isEmpty()
+            },
         )
     }
 

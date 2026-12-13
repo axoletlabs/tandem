@@ -194,7 +194,16 @@ fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = composed {
  */
 @Composable
 fun Modifier.pressScale(pressed: Boolean, minScale: Float = 0.965f): Modifier {
-    val scale by animateFloatAsState(
+    val scale by pressScaleState(pressed, minScale)
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+@Composable
+internal fun pressScaleState(pressed: Boolean, minScale: Float) =
+    animateFloatAsState(
         targetValue = if (pressed) minScale else 1f,
         animationSpec = if (pressed) {
             tween(durationMillis = 80, easing = LinearOutSlowInEasing)
@@ -203,11 +212,6 @@ fun Modifier.pressScale(pressed: Boolean, minScale: Float = 0.965f): Modifier {
         },
         label = "press-scale",
     )
-    return graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
 
 /** Light tick on tap, heavier one for actions that change state (join, play, install). */
 @Composable

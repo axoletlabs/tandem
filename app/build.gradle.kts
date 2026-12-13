@@ -12,12 +12,34 @@ abstract class BundleChangelog : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val changelog: RegularFileProperty
 
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val banners: DirectoryProperty
+
     @get:OutputDirectory
     abstract val assets: DirectoryProperty
 
     @TaskAction
     fun bundle() {
         changelog.get().asFile.copyTo(assets.file("CHANGELOG.md").get().asFile, overwrite = true)
+        val bannerAssets = assets.dir("changelog/banners").get().asFile
+        bannerAssets.deleteRecursively()
+        val root = banners.get().asFile
+        for (folder in root.listFiles().orEmpty().filterNot { it.name.startsWith(".") }) {
+            require(folder.isDirectory) { "Put release images in changelog/banners/<version>/1.png, not ${folder.name}" }
+            val files = folder.listFiles().orEmpty().filterNot { it.name.startsWith(".") }.sortedBy { it.name }
+            require(files.size <= 6) { "At most 6 banners are allowed for ${folder.name}" }
+            files.forEachIndexed { index, file ->
+                require(file.isFile && file.nameWithoutExtension == (index + 1).toString() &&
+                    file.extension in setOf("png", "webp", "jpg")) {
+                    "Expected ${folder.name}/${index + 1}.png, .webp or .jpg. Number images consecutively from 1."
+                }
+                require(file.length() in 1L..4L * 1024 * 1024) {
+                    "${folder.name}/${file.name} must be between 1 byte and 4 MiB"
+                }
+                file.copyTo(bannerAssets.resolve(folder.name).resolve(file.name))
+            }
+        }
     }
 }
 
@@ -99,6 +121,7 @@ android {
 androidComponents.onVariants { variant ->
     val bundleChangelog = tasks.register<BundleChangelog>("bundle${variant.name.replaceFirstChar { it.uppercaseChar() }}Changelog") {
         changelog.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
+        banners.set(rootProject.layout.projectDirectory.dir("changelog/banners"))
         assets.set(layout.buildDirectory.dir("generated/changelog/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(bundleChangelog, BundleChangelog::assets)

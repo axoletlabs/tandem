@@ -9,12 +9,15 @@ import hashlib
 import json
 import re
 from pathlib import Path
+import shutil
 from urllib.parse import urlparse
 
 BASE_URL = "https://tandem.axolet.com/apk"
 # An ASCII JSON string also bounds the decoded UTF-16 length on older clients.
 # Leave room for manifest metadata under the receiver's 64 KiB upload limit.
 MAX_ENCODED_NOTES = 24 * 1024
+MAX_BANNER_BYTES = 4 * 1024 * 1024
+BANNER_EXTENSIONS = ("png", "webp", "jpg")
 RELEASE_HEADING = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]+)?(Tandem|Cinepair)[ \t]+v?([0-9]+(?:\.[0-9]+)*)(?:[ \t]+#+)?[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
@@ -102,4 +105,28 @@ if args.alt_apk is not None:
     manifest["sha256Armv7"] = hashlib.file_digest(args.alt_apk.open("rb"), "sha256").hexdigest()
 
 args.output.parent.mkdir(parents=True, exist_ok=True)
+root = args.changelog.parent / "changelog" / "banners"
+if Path(args.version_name).name != args.version_name or args.version_name in ("", ".", ".."):
+    parser.error("Expected a version name without path components")
+folder = root / args.version_name
+if any((root / f"{args.version_name}.{ext}").is_file() for ext in BANNER_EXTENSIONS):
+    parser.error("Use a numbered image folder under changelog/banners/<version>/")
+images = sorted(p for p in folder.iterdir() if not p.name.startswith(".")) if folder.is_dir() else []
+if len(images) > 6:
+    parser.error("At most 6 banners are allowed per release")
+for index, image in enumerate(images, 1):
+    if not image.is_file() or image.name not in {f"{index}.{ext}" for ext in BANNER_EXTENSIONS}:
+        parser.error(f"Expected {index}.png, .webp or .jpg in {folder}. Number images consecutively from 1.")
+    if not 0 < image.stat().st_size <= MAX_BANNER_BYTES:
+        parser.error("Release banner must be between 1 byte and 4 MiB")
+
+# Reusing an output directory must not include images from an earlier build.
+for ext in BANNER_EXTENSIONS:
+    for old in args.output.parent.glob(f"banner-[1-6].{ext}"):
+        old.unlink()
+if images:
+    manifest["banners"] = []
+    for index, image in enumerate(images, 1):
+        shutil.copyfile(image, args.output.with_name(f"banner-{index}{image.suffix}"))
+        manifest["banners"].append(f"{base}/banners/{args.version_code}-{index}{image.suffix}")
 args.output.write_text(json.dumps(manifest, indent=2) + "\n")

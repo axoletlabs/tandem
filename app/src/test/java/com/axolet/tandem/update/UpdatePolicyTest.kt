@@ -12,6 +12,15 @@ class UpdatePolicyTest {
         assertEquals("a".repeat(64), UpdatePolicy.validate(valid).sha256)
     }
 
+    @Test fun acceptsOrderedBannersAndFallsBackToLegacyBanner() {
+        val urls = (1..7).map { "https://example.com/$it.png" }
+        assertEquals(urls.take(6), UpdatePolicy.validate(valid.copy(banners = urls, banner = urls.last())).banners)
+        assertEquals(listOf(urls.first()), UpdatePolicy.validate(valid.copy(banner = urls.first())).banners)
+        val mixed = listOf("http://example.com/a.png", urls[1], "https://user@example.com/b.jpg", urls[0])
+        assertEquals(listOf(urls[1], urls[0]), UpdatePolicy.validate(valid.copy(banners = mixed)).banners)
+        assertTrue(UpdatePolicy.validate(valid.copy(banner = "file:///bad")).banners.isEmpty())
+    }
+
     @Test fun rejectsInsecureOrCredentialBearingDownloads() {
         for (url in listOf("http://example.com/update.apk", "file:///tmp/update.apk", "https://user:password@example.com/update.apk", "javascript:alert(1)"))
             assertThrows(IllegalArgumentException::class.java) { UpdatePolicy.validate(valid.copy(url = url)) }

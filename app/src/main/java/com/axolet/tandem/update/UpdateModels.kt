@@ -29,6 +29,8 @@ data class UpdateManifest(
     val signerSha256: String? = null,
     /** Where to send a person when this release cannot be installed as an update. */
     val pageUrl: String? = null,
+    val banner: String? = null,
+    val banners: List<String> = emptyList(),
 )
 
 /**
