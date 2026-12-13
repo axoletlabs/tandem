@@ -62,6 +62,7 @@ import com.axolet.tandem.data.progressKey
 @Immutable
 internal data class DiscoverFeedState(
     val rails: List<CatalogRail>,
+    val postersEnabled: Boolean,
     val loadingHome: Boolean,
     val homeError: String?,
     val library: List<MediaItem>,
@@ -126,7 +127,7 @@ internal fun DiscoverScreen(
 ) {
     val layout = LocalTandemLayout.current
     Column(Modifier.fillMaxSize().statusBarsPadding().semantics {
-        if (menu.active != null) hideFromAccessibility()
+        if (!state.postersEnabled || menu.active != null) hideFromAccessibility()
     }) {
         if (!layout.wide) {
             WpText(
@@ -200,19 +201,19 @@ private fun DiscoverFeed(
     ) {
         if (state.continueWatching.isNotEmpty()) {
             item(key = "continue-watching") {
-                ContinueRail(state.continueWatching, state.continueDetailsOnTap, model, titleActions, menu, shelves)
+                ContinueRail(state.continueWatching, state.continueDetailsOnTap, model, titleActions, menu, shelves, state.postersEnabled)
             }
         }
         if (state.library.isNotEmpty()) {
             item(key = "library") {
-                LibraryRail(state.library, model, titleActions, menu, shelves)
+                LibraryRail(state.library, model, titleActions, menu, shelves, state.postersEnabled)
             }
         }
         if (state.rails.isEmpty() && state.loadingHome) {
             items(3, key = { "loading-rail-$it" }) { LoadingRail(shelves) }
         } else {
             items(state.rails, key = { it.key }) { rail ->
-                RailSection(rail, model, titleActions, menu, shelves)
+                RailSection(rail, model, titleActions, menu, shelves, state.postersEnabled)
             }
         }
         if (state.rails.isEmpty() && !state.loadingHome) {
@@ -237,12 +238,14 @@ private fun ContinueRail(
     titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
+    postersEnabled: Boolean,
 ) {
     DiscoverShelf("Continue watching", shelves) {
         ShelfPosters(shelves) {
             items(entries, key = { it.item.id }) { entry ->
                 DiscoverPoster(
                     item = entry.item,
+                    enabled = postersEnabled,
                     posterWidth = shelves.posterWidth,
                     resume = entry,
                     menu = menu,
@@ -267,6 +270,7 @@ private fun ContinueRail(
 @Composable
 private fun DiscoverPoster(
     item: MediaItem,
+    enabled: Boolean,
     onOpen: () -> Unit,
     menu: DiscoverPosterMenuState,
     posterWidth: Dp,
@@ -286,7 +290,9 @@ private fun DiscoverPoster(
         Modifier
             .width(posterWidth)
             .onGloballyPositioned { anchor.coordinates = it }
+            .then(if (enabled) Modifier else Modifier.clearAndSetSemantics { })
             .combinedClickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
@@ -294,7 +300,7 @@ private fun DiscoverPoster(
                 onLongClickLabel = "Show actions",
                 onLongClick = {
                     val coordinates = anchor.coordinates
-                    if (menu.active == null && coordinates != null && coordinates.isAttached) {
+                    if (enabled && menu.active == null && coordinates != null && coordinates.isAttached) {
                         val bounds = coordinates.boundsInRoot()
                         if (!bounds.isEmpty) {
                             haptics.confirm()
@@ -306,7 +312,7 @@ private fun DiscoverPoster(
                     }
                 },
                 onClick = {
-                    if (menu.active == null) {
+                    if (enabled && menu.active == null) {
                         haptics.tap()
                         onOpen()
                     }
@@ -358,6 +364,7 @@ private fun LibraryRail(
     titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
+    postersEnabled: Boolean,
 ) {
     DiscoverShelf("Your library", shelves, action = {
         val interaction = remember { MutableInteractionSource() }
@@ -375,7 +382,7 @@ private fun LibraryRail(
             WpText("See all", WpType.SubMedium, Wp.Accent)
         }
     }) {
-        BrowsePosters(items, model, titleActions, menu, shelves)
+        BrowsePosters(items, model, titleActions, menu, shelves, postersEnabled)
     }
 }
 
@@ -386,11 +393,12 @@ private fun RailSection(
     titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
+    postersEnabled: Boolean,
 ) {
     DiscoverShelf(rail.title, shelves) {
         when {
             rail.loading -> LoadingPosters(shelves)
-            rail.items.isNotEmpty() -> BrowsePosters(rail.items, model, titleActions, menu, shelves)
+            rail.items.isNotEmpty() -> BrowsePosters(rail.items, model, titleActions, menu, shelves, postersEnabled)
             else -> Column(Modifier.fillMaxWidth().padding(horizontal = shelves.gutter)) {
                 WpText(rail.error ?: "No items right now.", WpType.Sub, Wp.SecondaryLabel)
                 Box(
@@ -435,11 +443,18 @@ private fun BrowsePosters(
     titleActions: (MediaItem) -> List<DiscoverMenuAction>,
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
+    postersEnabled: Boolean,
 ) {
     ShelfPosters(shelves) {
         items(titles, key = { it.id }) { item ->
             val onOpen = { model.openMedia(item) }
-            DiscoverPoster(item = item, posterWidth = shelves.posterWidth, onOpen = onOpen, menu = menu) {
+            DiscoverPoster(
+                item = item,
+                enabled = postersEnabled,
+                posterWidth = shelves.posterWidth,
+                onOpen = onOpen,
+                menu = menu,
+            ) {
                 listOf(DiscoverMenuAction("View details", WpIcons.Info, run = onOpen)) + titleActions(item)
             }
         }

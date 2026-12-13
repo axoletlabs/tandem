@@ -101,6 +101,8 @@ fun TandemApp(model: TandemModel) {
     }
 }
 
+internal val UiState.detailOpen: Boolean get() = detail != null || loadingDetail
+
 @Composable
 private fun TandemContent(model: TandemModel, state: UiState) {
     val layout = LocalTandemLayout.current
@@ -115,8 +117,10 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     val discoverMenuLayer = rememberGraphicsLayer()
     val discoverMenu = remember(discoverMenuLayer) { DiscoverPosterMenuState(discoverMenuLayer) }
     LaunchedEffect(layout) { discoverMenu.active = null }
-    LaunchedEffect(state.tab, state.detail, state.playback.visible, inPip) {
-        if (state.tab != AppTab.DISCOVER || state.detail != null || state.playback.visible || inPip) {
+    val playerFullscreen = state.playback.visible
+    val detailVisible = state.detailOpen && !playerFullscreen
+    LaunchedEffect(state.tab, detailVisible, playerFullscreen, inPip) {
+        if (state.tab != AppTab.DISCOVER || detailVisible || playerFullscreen || inPip) {
             discoverMenu.active = null
         }
     }
@@ -129,6 +133,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                             model,
                             DiscoverFeedState(
                                 rails = state.rails,
+                                postersEnabled = !state.detailOpen,
                                 loadingHome = state.loadingHome,
                                 homeError = state.homeError,
                                 library = state.library,
@@ -153,9 +158,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
             }
         }
 
-        val playerFullscreen = state.playback.visible
         var playerSheet by rememberSaveable(playerFullscreen) { mutableStateOf<PlayerSheet?>(null) }
-        val detailVisible = (state.detail != null || state.loadingDetail) && !playerFullscreen
         var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
         state.detail?.let { lastDetail = it }
         // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
@@ -220,7 +223,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        discoverMenu.active?.let { selection ->
+        if (!state.detailOpen) discoverMenu.active?.let { selection ->
             DiscoverPosterMenu(selection, discoverMenu.layer, onDismiss = { discoverMenu.active = null })
         }
     }
