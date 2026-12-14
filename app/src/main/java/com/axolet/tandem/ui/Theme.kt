@@ -111,6 +111,25 @@ object WpType {
     val Caption = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 14.sp)
 }
 
+/**
+ * Ten-foot typography mapping for TV mode: keeps the exact Inter weights and Night/Mist hierarchy
+ * while ensuring no label drops below 16sp and body/rail headings read cleanly from a couch.
+ */
+internal fun tvTextStyle(style: TextStyle): TextStyle {
+    val size = style.fontSize
+    if (size == androidx.compose.ui.unit.TextUnit.Unspecified) return style
+    val spValue = size.value
+    return when {
+        spValue <= 12.5f -> style.copy(fontSize = 16.sp, lineHeight = 20.sp)
+        spValue <= 13.5f -> style.copy(fontSize = 16.sp, lineHeight = 21.sp)
+        spValue <= 15.5f -> style.copy(fontSize = 18.sp, lineHeight = 24.sp)
+        spValue <= 17.5f -> style.copy(fontSize = 20.sp, lineHeight = 26.sp)
+        spValue <= 23.0f -> style.copy(fontSize = 26.sp, lineHeight = 32.sp)
+        spValue <= 35.0f -> style.copy(fontSize = 38.sp, lineHeight = 44.sp)
+        else -> style
+    }
+}
+
 /** Screen margins and row rhythm. */
 object WpMetrics {
     val ScreenMargin = 20.dp
@@ -217,16 +236,19 @@ internal fun pressScaleState(pressed: Boolean, minScale: Float) =
 @Composable
 fun rememberHaptics(): WpHaptics {
     val view = LocalView.current
-    return remember(view) { WpHaptics(view) }
+    val enabled = !LocalTandemLayout.current.tv
+    return remember(view, enabled) { WpHaptics(view, enabled) }
 }
 
-class WpHaptics(private val view: View) {
+class WpHaptics(private val view: View, private val enabled: Boolean = true) {
     fun tap() {
+        if (!enabled) return
         // No FLAG_IGNORE_GLOBAL_SETTING: if the phone has touch feedback switched off, stay quiet.
         view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     fun confirm() {
+        if (!enabled) return
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
     }
 }

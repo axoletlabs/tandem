@@ -80,6 +80,9 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("tandemIncludeX86_64").orNull == "true") {
+                include("x86_64")
+            }
             isUniversalApk = false
         }
     }

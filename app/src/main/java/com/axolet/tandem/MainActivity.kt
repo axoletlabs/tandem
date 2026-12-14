@@ -48,11 +48,15 @@ class MainActivity : ComponentActivity() {
     /** Set by the draw listener so its posted removal runs exactly once. */
     private var firstFrameHandled = false
 
+    /** TV devices disable auto-enter PiP and portrait rotation locks per TV quality rules. */
+    private val tvDevice: Boolean by lazy { isTvDevice(this) }
+
     /**
      * PiP exists for one situation only: a film is playing on the Player screen. Browsing,
      * the detail page, a paused player and a closed player must never put the app in PiP.
      */
     private fun pipEligible(): Boolean {
+        if (tvDevice) return false
         val playback = model.state.value.playback
         return playback.visible && playback.expanded && !playback.ended && playback.error == null &&
             model.player.isPlaying && !isFinishing
@@ -216,7 +220,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun playbackOrientation(visible: Boolean, configuration: Configuration = resources.configuration): Int =
-        if (visible && configuration.smallestScreenWidthDp < 600 && !isInMultiWindowMode) {
+        if (!tvDevice && visible && configuration.smallestScreenWidthDp < 600 && !isInMultiWindowMode) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_USER
@@ -244,6 +248,7 @@ class MainActivity : ComponentActivity() {
      * auto-enters PiP; this is what makes the entry points above the only ones.
      */
     private fun updatePipParams() {
+        if (tvDevice) return
         runCatching { setPictureInPictureParams(buildPipParams()) }
     }
 

@@ -71,7 +71,8 @@ sealed interface LinkSignIn {
 enum class LayoutMode(val label: String) {
     AUTO("Automatic"),
     PHONE("Phone"),
-    TABLET("Tablet");
+    TABLET("Tablet"),
+    TV("TV");
 
     companion object {
         fun fromStoredValue(value: String?): LayoutMode = entries.firstOrNull { it.name == value } ?: AUTO

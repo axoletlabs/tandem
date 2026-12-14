@@ -406,6 +406,7 @@ private fun SettingsPageContent(
                                     LayoutMode.AUTO -> "Adapts to the available space."
                                     LayoutMode.PHONE -> "Bottom tabs and a single column."
                                     LayoutMode.TABLET -> "Sidebar navigation and wider shelves."
+                                    LayoutMode.TV -> "Ten-foot layout with D-pad focus."
                                 }
                                 RadioRow(mode.label, description, state.settings.layoutMode == mode) {
                                     model.setLayoutMode(mode)

@@ -1,6 +1,9 @@
 package com.axolet.tandem.ui
 
+import android.content.res.Configuration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.axolet.tandem.isTvDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +77,51 @@ class TandemLayoutTest {
         assertEquals(LayoutMode.AUTO, LayoutMode.fromStoredValue("unknown"))
         assertEquals(LayoutMode.PHONE, LayoutMode.fromStoredValue("PHONE"))
         assertEquals(LayoutMode.TABLET, LayoutMode.fromStoredValue("TABLET"))
+        assertEquals(LayoutMode.TV, LayoutMode.fromStoredValue("TV"))
+    }
+
+    @Test
+    fun tvDeviceAutomaticallyOpensInTvModeWithTenFootTokens() {
+        val layout = TandemLayout(960.dp, 540.dp, LayoutMode.AUTO, isTvDevice = true)
+
+        assertTrue(layout.tv)
+        assertTrue(layout.wide)
+        assertTrue(layout.expanded)
+        assertTrue(layout.supportsTwoPanes)
+        assertFalse(layout.short)
+        assertEquals(168.dp, layout.railWidth)
+        assertEquals(48.dp, layout.screenGutter)
+        assertEquals(27.dp, layout.overscanVertical)
+        assertEquals(68.dp, layout.minRowHeight)
+        assertEquals(SheetPlacement.Center, layout.sheetPlacement(modal = true))
+        assertEquals(SheetPlacement.Center, layout.sheetPlacement(modal = false))
+    }
+
+    @Test
+    fun forcedTvLayoutEnablesTvModeOnNonTvHardware() {
+        val layout = TandemLayout(960.dp, 540.dp, LayoutMode.TV, isTvDevice = false)
+
+        assertTrue(layout.tv)
+        assertTrue(layout.wide)
+        assertEquals(168.dp, layout.railWidth)
+        assertEquals(SheetPlacement.Center, layout.sheetPlacement(modal = true))
+    }
+
+    @Test
+    fun tvDetectionChecksLeanbackFeatureAndTelevisionUiMode() {
+        assertTrue(isTvDevice(hasLeanback = true, uiMode = Configuration.UI_MODE_TYPE_NORMAL))
+        assertTrue(isTvDevice(hasLeanback = false, uiMode = Configuration.UI_MODE_TYPE_TELEVISION))
+        assertFalse(isTvDevice(hasLeanback = false, uiMode = Configuration.UI_MODE_TYPE_NORMAL))
+    }
+
+    @Test
+    fun tvTypographyEnforcesSixteenSpFloor() {
+        assertTrue(tvTextStyle(WpType.Caption).fontSize >= 16.sp)
+        assertTrue(tvTextStyle(WpType.Micro).fontSize >= 16.sp)
+        assertEquals(18.sp, tvTextStyle(WpType.Sub).fontSize)
+        assertEquals(20.sp, tvTextStyle(WpType.Body).fontSize)
+        assertEquals(26.sp, tvTextStyle(WpType.RailTitle).fontSize)
+        assertEquals(38.sp, tvTextStyle(WpType.LargeTitle).fontSize)
     }
 
     @Test

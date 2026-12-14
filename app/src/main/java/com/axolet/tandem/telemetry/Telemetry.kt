@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import com.axolet.tandem.BuildConfig
+import com.axolet.tandem.isTvDevice
 import com.axolet.tandem.sync.RoomPhase
 import com.axolet.tandem.sync.RoomRole
+import com.axolet.tandem.telemetryPlatform
 import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.Json
@@ -45,6 +47,8 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
     private val meter = WatchMeter()
     private val rooms = RoomMeter()
     private val version = BuildConfig.VERSION_NAME
+    private val tvDevice: Boolean by lazy { isTvDevice(appContext) }
+    private val platform: String by lazy { telemetryPlatform(tvDevice) }
     private var lastOpenAt = 0L
     private var retryAt = 0L
     private var failures = 0
@@ -142,11 +146,11 @@ class Telemetry(context: Context, private val client: OkHttpClient) {
             val held = queue.batch(BATCH)
             if (held.isEmpty()) return
             sending = true
-            held to queue.payload(installId, version, held, device)
+            held to queue.payload(installId, version, held, device, platform)
         }
         val request = Request.Builder()
             .url(ENDPOINT)
-            .header("User-Agent", "Tandem/$version (Android)")
+            .header("User-Agent", if (tvDevice) "Tandem/$version (Android TV)" else "Tandem/$version (Android)")
             .post(payload.toRequestBody(JSON))
             .build()
         client.newCall(request).enqueue(object : Callback {
@@ -241,10 +245,17 @@ internal class TelemetryQueue(private val maxEvents: Int = 200) {
         }
     }
 
-    /** Exactly what the server accepts: the install, the version, the device type and the events. */
-    fun payload(install: String, version: String, batch: List<Event>, device: String? = null): String = buildJsonObject {
+    /** Exactly what the server accepts: the install, the version, the platform, the device type and the events. */
+    fun payload(
+        install: String,
+        version: String,
+        batch: List<Event>,
+        device: String? = null,
+        platform: String? = null,
+    ): String = buildJsonObject {
         put("install", install)
         put("v", version)
+        platform?.let { put("platform", it) }
         device?.let { put("device", Json.Default.parseToJsonElement(it)) }
         put("events", buildJsonArray { for (event in batch) add(event.toJson()) })
     }.toString()

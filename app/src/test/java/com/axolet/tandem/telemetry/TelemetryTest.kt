@@ -2,6 +2,7 @@ package com.axolet.tandem.telemetry
 
 import com.axolet.tandem.sync.RoomPhase
 import com.axolet.tandem.sync.RoomRole
+import com.axolet.tandem.telemetryPlatform
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -128,6 +129,25 @@ class TelemetryTest {
         assertEquals("en", d["l"]!!.jsonPrimitive.content)
         assertEquals("false", d["em"]!!.jsonPrimitive.content)
         assertEquals("360", d["w"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun thePayloadReportsTvAsItsOwnPlatform() {
+        assertEquals("tv", telemetryPlatform(isTv = true))
+        assertEquals("android", telemetryPlatform(isTv = false))
+
+        val queue = TelemetryQueue()
+        queue.add(event("open", at = 5))
+        val device = deviceJson("Google", "Chromecast HD", "12", 32, "armeabi-v7a", 960, 540, 320, "en", false)
+        val tvBody = Json.Default.parseToJsonElement(
+            queue.payload("11111111-aaaa-4bbb-8ccc-dddddddddddd", "0.1.51", queue.batch(10), device, telemetryPlatform(true)),
+        ).jsonObject
+        assertEquals("tv", tvBody["platform"]!!.jsonPrimitive.content)
+
+        val phoneBody = Json.Default.parseToJsonElement(
+            queue.payload("11111111-aaaa-4bbb-8ccc-dddddddddddd", "0.1.51", queue.batch(10), device, telemetryPlatform(false)),
+        ).jsonObject
+        assertEquals("android", phoneBody["platform"]!!.jsonPrimitive.content)
     }
 
     @Test
