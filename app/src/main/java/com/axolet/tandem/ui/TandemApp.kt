@@ -49,10 +49,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,10 +67,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -111,8 +118,15 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
     val tvBridge = remember { TvFocusBridge() }
+    // Focus safety net: if a screen change ever leaves nothing focused, the next D-pad press
+    // puts the ring back on the current screen instead of moving blind.
+    var rootHasFocus by remember { mutableStateOf(false) }
+    var railFocusCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible, layout.tv) {
         if (!layout.tv) focusManager.clearFocus()
+    }
+    val restoreTvFocus: () -> Boolean = {
+        tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus()
     }
 
     // Hoisted so switching tabs does not throw the feed's scroll position away with the subtree.
@@ -134,13 +148,26 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     LaunchedEffect(layout.tv, state.tab, state.libraryOpen, detailVisible, playerFullscreen, anyModalOpen) {
         if (layout.tv && !detailVisible && !playerFullscreen && !anyModalOpen) {
             delay(80)
-            if (!tvBridge.contentFocus.safeRequestFocus()) {
-                tvBridge.railFocus.safeRequestFocus()
-            }
+            restoreTvFocus()
         }
     }
     CompositionLocalProvider(LocalTvFocusBridge provides tvBridge.takeIf { layout.tv }) {
-        Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onFocusChanged { rootHasFocus = it.hasFocus }
+                .onKeyEvent { event ->
+                    val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
+                        event.key in TvDirectionKeys
+                    if (tvDpad) {
+                        restoreTvFocus()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .background(Wp.Canvas),
+        ) {
             if (!layout.tv || (!detailVisible && !playerFullscreen)) {
                 Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = layout.phoneContentLimit).fillMaxSize()) {
@@ -174,7 +201,13 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                         }
                         if (!inPip) {
                             val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
-                            TabBar(model, state.tab, state.libraryOpen, Modifier.align(alignment))
+                            TabBar(
+                                model,
+                                state.tab,
+                                state.libraryOpen,
+                                Modifier.align(alignment),
+                                onRailFocus = { focused -> railFocusCount += if (focused) 1 else -1 },
+                            )
                         }
                     }
                 }
@@ -184,6 +217,12 @@ private fun TandemContent(model: TandemModel, state: UiState) {
             var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
             state.detail?.let { lastDetail = it }
             // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
+            BackHandler(
+                enabled = layout.tv && !inPip && !detailVisible && !playerFullscreen && !anyModalOpen &&
+                    !state.libraryOpen && state.tab == AppTab.DISCOVER && railFocusCount == 0,
+            ) {
+                tvBridge.railFocus.safeRequestFocus()
+            }
             BackHandler(
                 enabled = !inPip && !state.sourceSheet && !state.roomSheet &&
                     (detailVisible || (playerFullscreen && !layout.tv && playerSheet == null)),
@@ -274,7 +313,13 @@ private fun TandemContent(model: TandemModel, state: UiState) {
 
 /** The four destinations share their actions and semantics across both placements; TV adds Library. */
 @Composable
-private fun TabBar(model: TandemModel, selected: AppTab, libraryOpen: Boolean, modifier: Modifier) {
+private fun TabBar(
+    model: TandemModel,
+    selected: AppTab,
+    libraryOpen: Boolean,
+    modifier: Modifier,
+    onRailFocus: (Boolean) -> Unit = {},
+) {
     val layout = LocalTandemLayout.current
     val short = layout.short
     val bridge = LocalTvFocusBridge.current
@@ -340,6 +385,7 @@ private fun TabBar(model: TandemModel, selected: AppTab, libraryOpen: Boolean, m
                             else Modifier,
                         )
                         .tvRightToContent(),
+                    onRailFocus = onRailFocus,
                     onClick = onClick,
                 )
             }
@@ -391,10 +437,15 @@ private fun TvRailItem(
     icon: ImageVector,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
+    onRailFocus: (Boolean) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
+    DisposableEffect(focused) {
+        if (focused) onRailFocus(true)
+        onDispose { if (focused) onRailFocus(false) }
+    }
     val iconColor = if (isSelected || focused) Wp.Accent else Wp.SecondaryLabel
     val textColor = if (isSelected || focused) Wp.Label else Wp.SecondaryLabel
     Row(

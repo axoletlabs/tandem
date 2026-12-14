@@ -1035,7 +1035,7 @@ fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifi
                             scaleX = focusScale
                             scaleY = focusScale
                         }
-                        .onFocusEvent { focused = it.isFocused }
+                        .onFocusEvent { focused = it.hasFocus }
                 } else {
                     Modifier.pressScale(pressed, minScale = 0.96f)
                 },
@@ -1107,7 +1107,7 @@ fun StateMessage(
                         indication = null,
                         onClick = onAction,
                     )
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = if (LocalTandemLayout.current.tv) 16.dp else 0.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 WpText(actionLabel, WpType.Title, Wp.Accent)

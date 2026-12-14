@@ -38,6 +38,12 @@ internal val TvFocusHaloColor = Color(0xE60B0B0C)
 internal val TvFocusRingWidth = 2.5.dp
 internal val TvFocusHaloWidth = 4.5.dp
 
+/** D-pad and Select keys, which on a TV should always land on a visible focus ring. */
+internal val TvDirectionKeys = setOf(
+    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
+    Key.DirectionCenter, Key.Enter, Key.NumPadEnter,
+)
+
 /** Shared focus requesters bridging the TV left navigation rail and the active content pane. */
 @Immutable
 internal class TvFocusBridge(
