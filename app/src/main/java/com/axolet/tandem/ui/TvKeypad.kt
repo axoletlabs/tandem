@@ -240,6 +240,7 @@ private fun TvKeyboardEntry(
 ) {
     var raw by rememberSaveable { mutableStateOf(initial) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val requestTvFocus = rememberTvFocusRequester()
     val canJoin = JoinLinks.parse(raw) != null
     LaunchedEffect(Unit) {
         requestTvFocus(entryFocus)
