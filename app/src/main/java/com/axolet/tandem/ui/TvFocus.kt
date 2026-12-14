@@ -92,13 +92,15 @@ internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
                 delay(16)
                 waitedMs += 16
             }
-            withFrameNanos { }
-            withFrameNanos { }
-            if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "request ${target.hashCode()}: immediate=$attached wait=${waitedMs}ms ticks=${input.intValue - startTick}")
-            // A key pressed meanwhile is the user's own navigation: leave their focus alone.
-            if (input.intValue == startTick) attached = target.safeRequestFocus() || attached
-            delay(120)
-            if (input.intValue == startTick) attached = target.safeRequestFocus() || attached
+            // A window's own first focus search can land a few frames after it reports focus.
+            // Ask again over the next half second, but stop the moment the viewer presses a key:
+            // their own move always wins.
+            for (wait in longArrayOf(33, 120, 200, 250)) {
+                delay(wait)
+                if (input.intValue != startTick) break
+                attached = target.safeRequestFocus() || attached
+            }
+            if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "request ${target.hashCode()}: attached=$attached windowWait=${waitedMs}ms ticks=${input.intValue - startTick}")
             attached
         }
     }

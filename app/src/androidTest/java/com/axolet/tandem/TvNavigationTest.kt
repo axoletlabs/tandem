@@ -194,6 +194,8 @@ class TvNavigationTest {
         // Down again reaches the poster grid; Select opens the focused title.
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
+        logFocus("search: right after the second Down")
+        screenshot("tv-search-grid-focus")
         waitShort()
         assertOneOfFocused(
             "search: filter to grid",

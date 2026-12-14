@@ -169,6 +169,9 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     false
                 }
                 .onKeyEvent { event ->
+                    if (TV_FOCUS_LOG && layout.tv && event.key in TvDirectionKeys) {
+                        android.util.Log.d(TV_FOCUS_TAG, "root sees unconsumed ${event.key} ${event.type} rootHasFocus=$rootHasFocus")
+                    }
                     val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
                         event.key in TvDirectionKeys
                     if (tvDpad) {
