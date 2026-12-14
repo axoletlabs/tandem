@@ -34,8 +34,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,13 +51,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import com.axolet.tandem.data.MediaItem
 
 /** How the shelf is narrowed. Watched is a filter, not a separate list. */
@@ -208,12 +211,17 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
         }
     }
     // Whatever had the ring while the screen opened, the first poster takes it with the title
-    // row in view: landing on the first cell always shows the whole header again.
+    // row in view: landing on the first cell always shows the whole header again. The grid's
+    // own scroll for the newly focused cell lands a few frames later, so this waits it out on
+    // the main thread's clock rather than the composition's.
+    val scope = rememberCoroutineScope()
     var firstCellFocusTick by remember { mutableIntStateOf(0) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     LaunchedEffect(firstCellFocusTick) {
-        if (firstCellFocusTick > 0 && gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset > 0) {
-            gridState.scrollToItem(0)
-        }
+        if (firstCellFocusTick == 0) return@LaunchedEffect
+        mainHandler.postDelayed({
+            if (firstCellFocusTick > 0) scope.launch { gridState.scrollToItem(0) }
+        }, 200)
     }
 
     LazyVerticalGrid(
