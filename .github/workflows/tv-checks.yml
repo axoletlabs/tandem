@@ -103,7 +103,17 @@ jobs:
           "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'platform-tools' "$TV_IMAGE"
           echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE" --device tv_1080p || \
             echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE"
-          CONFIG="$HOME/.android/avd/tv_1080p.avd/config.ini"
+          AVD_DIR="$(find "${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}" -maxdepth 1 -type d -name 'tv_1080p.avd' 2>/dev/null | head -1)"
+          if [ -z "$AVD_DIR" ]; then
+            AVD_DIR="$(find / -type d -name 'tv_1080p.avd' 2>/dev/null | head -1)"
+          fi
+          if [ -z "$AVD_DIR" ] || [ ! -f "$AVD_DIR/config.ini" ]; then
+            echo "Could not locate the tv_1080p AVD" >&2
+            "$AVDMANAGER" list avd || true
+            exit 1
+          fi
+          echo "AVD dir: $AVD_DIR"
+          CONFIG="$AVD_DIR/config.ini"
           cat >> "$CONFIG" <<'EOF'
           hw.lcd.width=1920
           hw.lcd.height=1080
@@ -112,6 +122,7 @@ jobs:
           hw.keyboard=yes
           hw.ramSize=2048
           EOF
+          echo "ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}" >> "$GITHUB_ENV"
 
       - name: Boot Android TV 1080p emulator and run D-pad UI tests
         run: |
