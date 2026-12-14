@@ -206,8 +206,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
     steps:
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -233,3 +239,30 @@ jobs:
           for image in out/banner-[1-6].{png,webp,jpg}; do FILES+=("${image#out/}"); done
           tar -C out -cf out/publish.tar "${FILES[@]}"
           ssh -i ~/.ssh/tandem_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" publish < out/publish.tar
+
+      # GitHub Releases are the permanent, public archive: one release per version, kept
+      # forever, served from GitHub's CDN. A republish under the same version replaces the
+      # assets of that release. The updater endpoint above stays what installed apps read.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAME=$(python3 -c "import json; print(json.load(open('out/latest.json'))['versionName'])")
+          CODE=$(python3 -c "import json; print(json.load(open('out/latest.json'))['versionCode'])")
+          python3 - "$NAME" <<'EOF'
+          import pathlib, sys
+          name = sys.argv[1]
+          blocks = pathlib.Path("CHANGELOG.md").read_text().split("\n\n")
+          notes = next((b.split("\n", 1)[1].strip() for b in blocks
+                        if b.strip() == f"Tandem {name}" or b.startswith(f"Tandem {name}\n")), "")
+          pathlib.Path("out/notes.md").write_text(notes or f"Tandem {name}")
+          EOF
+          cp out/tandem.apk "out/tandem-$CODE.apk"
+          cp out/tandem-armv7.apk "out/tandem-$CODE-armv7.apk"
+          TAG="v$NAME"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Tandem $NAME" --notes-file out/notes.md --latest
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            "out/tandem-$CODE.apk#Arm64 APK" "out/tandem-$CODE-armv7.apk#Arm32 APK" \
+            out/latest.json --clobber
