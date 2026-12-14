@@ -456,11 +456,12 @@ private fun TvRailItem(
 ) {
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
+    // Counts rail items holding focus at the shell; the value is captured per effect so losing
+    // focus removes exactly the count that gaining it added.
     DisposableEffect(focused) {
-        if (focused) {
-            onRailFocus(true)
-            onDispose { onRailFocus(false) }
-        }
+        if (focused) onRailFocus(true)
+        val heldFocus = focused
+        onDispose { if (heldFocus) onRailFocus(false) }
     }
     val iconColor = if (isSelected || focused) Wp.Accent else Wp.SecondaryLabel
     val textColor = if (isSelected || focused) Wp.Label else Wp.SecondaryLabel
