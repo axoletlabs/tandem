@@ -188,11 +188,13 @@ class TvNavigationTest {
         screenshot("tv-search-results")
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
+        waitShort()
         assertOneOfFocused("search: field to filter", "All", "Movies", "Series")
 
         // Down again reaches the poster grid; Select opens the focused title.
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
+        waitShort()
         assertOneOfFocused(
             "search: filter to grid",
             "Dune: Part Two", "Interstellar", "Oppenheimer", "Blade Runner", "Arrival", "Inception", "Spider-Verse",
@@ -229,6 +231,8 @@ class TvNavigationTest {
         compose.waitForIdle()
         waitShort()
 
+        logFocus("sources: open")
+        screenshot("tv-sources")
         compose.onNodeWithTag("source-row-0").assertIsDisplayed()
         compose.onNodeWithTag("source-row-0").assertIsFocused()
         screenshot("tv-sources")
@@ -271,10 +275,7 @@ class TvNavigationTest {
         compose.onAllNodesWithText("Settings").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Sign in to Stremio").assertIsFocused()
         // Move down the index to "Layout" and open it.
-        repeat(6) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            compose.waitForIdle()
-        }
+        moveDownUntil("settings: index", "Layout")
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitForIdle()
         waitShort()
@@ -534,7 +535,7 @@ class TvNavigationTest {
         node.config.getOrNull(SemanticsProperties.TestTag)
             ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString("|") { it.text }
             ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("|")
-            ?: "#${node.id}"
+            ?: "#${node.id}${node.config.current.keys.joinToString(prefix = "[", postfix = "]") { it.name }}"
 
     private fun logFocus(step: String) {
         android.util.Log.d("TandemTvFocus", "[$step] focused=${focusedLabels()}")
@@ -544,6 +545,17 @@ class TvNavigationTest {
         logFocus(step)
         val focused = focusedLabels()
         assertTrue("$step: expected focus on one of $labels, found $focused", focused.any { held -> labels.any { held.contains(it) } })
+    }
+
+    /** Steps Down until one of [labels] holds the ring; lazy lists may need a step to compose the next row. */
+    private fun moveDownUntil(step: String, vararg labels: String) {
+        repeat(12) {
+            val focused = focusedLabels()
+            if (focused.any { held -> labels.any { held.contains(it) } }) return
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.waitForIdle()
+        }
+        assertOneOfFocused(step, *labels)
     }
 
     private fun sendKey(keyCode: Int) {

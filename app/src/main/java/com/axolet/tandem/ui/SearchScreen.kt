@@ -65,6 +65,7 @@ fun SearchScreen(model: TandemModel, state: UiState) {
 
     // A second tap on the Search tab asks for the field and the keyboard.
     LaunchedEffect(state.searchFocus) {
+        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "search focus effect: searchFocus=${state.searchFocus} handled=$handledFocus")
         if (state.searchFocus > 0 && state.searchFocus != handledFocus) {
             handledFocus = state.searchFocus
             delay(120)

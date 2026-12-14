@@ -94,6 +94,7 @@ internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
             }
             withFrameNanos { }
             withFrameNanos { }
+            if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "request ${target.hashCode()}: immediate=$attached wait=${waitedMs}ms ticks=${input.intValue - startTick}")
             // A key pressed meanwhile is the user's own navigation: leave their focus alone.
             if (input.intValue == startTick) attached = target.safeRequestFocus() || attached
             delay(120)
@@ -103,7 +104,7 @@ internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
     }
 }
 
-internal const val TV_FOCUS_LOG = false
+internal const val TV_FOCUS_LOG = true
 internal const val TV_FOCUS_TAG = "TandemTvFocus"
 
 /** Counts every key press on this TV surface, so a late focus request never undoes the user's own move. */
@@ -236,6 +237,7 @@ internal fun Modifier.tvLeaveFieldOnDown(): Modifier = composed {
     val focusManager = LocalFocusManager.current
     this.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "leave field on ${event.key}")
         when (event.key) {
             Key.DirectionDown -> {
                 focusManager.moveFocus(FocusDirection.Down)

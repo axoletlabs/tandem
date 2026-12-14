@@ -174,6 +174,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     if (tvDpad) {
                         // Key presses only reach this handler once the window has focus and its
                         // first focus pass is history, so a direct request is safe here.
+                        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "safety net fired on ${event.key}")
                         restoreTvFocus()
                         true
                     } else {
