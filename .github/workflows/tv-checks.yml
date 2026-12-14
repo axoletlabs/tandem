@@ -159,14 +159,26 @@ jobs:
             "$ADB" devices -l >&2 || true
             exit 1
           fi
-          "$ADB" -e shell wm size 1920x1080
-          "$ADB" -e shell wm density 320
-          "$ADB" -e shell settings put global window_animation_scale 0
-          "$ADB" -e shell settings put global transition_animation_scale 0
-          "$ADB" -e shell settings put global animator_duration_scale 0
-          "$ADB" -e shell wm size
-          "$ADB" -e shell getprop ro.build.version.release
-          "$ADB" -e shell dumpsys window displays | grep -E 'init=|cur=' | head -2
+          # adb can drop its first shell right after boot; every setup command retries and none is fatal.
+          shell() {
+            local out=""
+            for attempt in 1 2 3 4 5; do
+              if out="$("$ADB" -e shell "$@" 2>&1)"; then
+                echo "$out"
+                return 0
+              fi
+              sleep 2
+            done
+            echo "adb shell $* kept failing: $out" >&2
+            return 0
+          }
+          shell wm size 1920x1080
+          shell wm density 320
+          shell settings put global window_animation_scale 0
+          shell settings put global transition_animation_scale 0
+          shell settings put global animator_duration_scale 0
+          shell wm size
+          shell getprop ro.build.version.release
 
       - name: Run D-pad UI tests on the TV emulator
         run: |

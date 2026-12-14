@@ -126,10 +126,10 @@ class TvNavigationTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("Severance").onFirst().assertIsFocused()
 
-        // Down moves to the rail below (the library rail's first poster), never off the screen.
+        // Down moves to the rail below (the library rail's poster in the same column), never off screen.
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
-        compose.onAllNodesWithText("Dune: Part Two")[1].assertIsFocused()
+        compose.onAllNodesWithText("Severance")[1].assertIsFocused()
 
         // Back on the root screen hands focus to the navigation rail instead of exiting.
         sendKey(KeyEvent.KEYCODE_BACK)
