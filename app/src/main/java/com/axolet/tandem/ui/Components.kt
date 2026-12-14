@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -80,6 +81,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -113,6 +119,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -133,12 +140,14 @@ fun WpText(
     textAlign: TextAlign? = null,
     letterSpacing: TextUnit = style.letterSpacing,
     minLines: Int = 1,
+    scaleForTv: Boolean = true,
 ) {
+    val resolvedStyle = if (scaleForTv && LocalTandemLayout.current.tv) tvTextStyle(style) else style
     Text(
         text = text,
         modifier = modifier,
         color = color,
-        style = style,
+        style = resolvedStyle,
         maxLines = maxLines,
         minLines = minLines,
         overflow = overflow,
@@ -200,11 +209,18 @@ fun GroupRow(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val layout = LocalTandemLayout.current
     val background = if (pressed && onClick != null) pressedColor else Color.Transparent
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = WpMetrics.MinRowHeight)
+            .heightIn(min = layout.minRowHeight)
+            .tvFocus(
+                enabled = onClick != null,
+                shape = RoundedCornerShape(14.dp),
+                insetRing = true,
+                focusedBackground = pressedColor,
+            )
             .background(background)
             .then(
                 if (onClick != null) {
@@ -240,6 +256,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     val color = when {
         !enabled -> Wp.Tertiary
         pressed -> Wp.AccentPressed
@@ -248,7 +265,8 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     Box(
         modifier = modifier
             .pressScale(pressed && enabled)
-            .heightIn(min = 50.dp)
+            .heightIn(min = if (tv) 56.dp else 50.dp)
+            .tvFocus(enabled = enabled, shape = WpButtonShape, scale = 1.04f)
             .clip(WpButtonShape)
             .background(color)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
@@ -268,10 +286,12 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     Box(
         modifier = modifier
             .pressScale(pressed)
-            .heightIn(min = 50.dp)
+            .heightIn(min = if (tv) 56.dp else 50.dp)
+            .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
             .clip(WpButtonShape)
             .background(if (pressed) Wp.Pressed else Wp.Group)
             .clickable(interactionSource = interaction, indication = null) {
@@ -299,11 +319,14 @@ fun CircleIconButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
+    val buttonSize = if (tv) maxOf(size, 52.dp) else size
     var tipTick by remember { mutableIntStateOf(0) }
     Box(
         modifier = modifier
             .pressScale(pressed, minScale = 0.9f)
-            .size(size)
+            .size(buttonSize)
+            .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
             .clip(CircleShape)
             .background(if (pressed) Wp.Tertiary else Wp.Scrim)
             .combinedClickable(
@@ -313,7 +336,7 @@ fun CircleIconButton(
                     haptics.tap()
                     onClick()
                 },
-                onLongClick = if (tooltip != null) {
+                onLongClick = if (!tv && tooltip != null) {
                     {
                         haptics.tap()
                         tipTick++
@@ -324,8 +347,8 @@ fun CircleIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(size * 0.52f))
-        if (tooltip != null) HoldTooltip(tipTick, tooltip)
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(buttonSize * 0.52f))
+        if (!tv && tooltip != null) HoldTooltip(tipTick, tooltip)
     }
 }
 
@@ -334,15 +357,18 @@ fun CircleIconButton(
 @Composable
 fun IconButtonPlain(icon: ImageVector, contentDescription: String, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 44.dp, glyph: Dp = 22.dp, tooltip: String? = null) {
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
+    val buttonSize = if (tv) maxOf(size, 52.dp) else size
     var tipTick by remember { mutableIntStateOf(0) }
     Box(
         modifier = modifier
-            .size(size)
+            .size(buttonSize)
+            .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-                onLongClick = if (tooltip != null) {
+                onLongClick = if (!tv && tooltip != null) {
                     {
                         haptics.tap()
                         tipTick++
@@ -354,7 +380,7 @@ fun IconButtonPlain(icon: ImageVector, contentDescription: String, tint: Color, 
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(glyph))
-        if (tooltip != null) HoldTooltip(tipTick, tooltip)
+        if (!tv && tooltip != null) HoldTooltip(tipTick, tooltip)
     }
 }
 
@@ -442,7 +468,12 @@ fun Spinner(size: Dp = 20.dp, color: Color = Wp.SecondaryLabel, strokeWidth: Dp 
 
 /** iOS-style switch, drawn by hand. Tap target is a 48dp-wide strip. */
 @Composable
-fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun CupertinoSwitch(
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    focusable: Boolean = true,
+) {
     val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "knob")
     val trackColor = if (checked) Wp.Accent else Wp.Tertiary
     val haptics = rememberHaptics()
@@ -452,15 +483,23 @@ fun CupertinoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Mod
         modifier = modifier
             .width(WpMetrics.MinTouch)
             .height(WpMetrics.MinTouch)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                interactionSource = interaction,
-                indication = null,
-            ) {
-                haptics.tap()
-                onChange(it)
-            },
+            .then(
+                if (focusable) {
+                    Modifier
+                        .tvFocus(shape = RoundedCornerShape(18.dp), scale = 1.05f)
+                        .toggleable(
+                            value = checked,
+                            role = Role.Switch,
+                            interactionSource = interaction,
+                            indication = null,
+                        ) {
+                            haptics.tap()
+                            onChange(it)
+                        }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -497,10 +536,11 @@ fun Segmented(
     accent: Boolean = false,
 ) {
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     BoxWithConstraints(
         modifier = modifier
-            .height(if (accent) 36.dp else 34.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .height(if (tv) 48.dp else if (accent) 36.dp else 34.dp)
+            .clip(RoundedCornerShape(if (tv) 12.dp else 9.dp))
             .background(trackColor),
     ) {
         val itemWidth = maxWidth / options.size
@@ -512,7 +552,7 @@ fun Segmented(
                     .width(itemWidth)
                     .fillMaxHeight()
                     .padding(2.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(RoundedCornerShape(if (tv) 10.dp else 7.dp))
                     .background(if (accent) Wp.Accent else Color(0xFF636366)),
             )
         }
@@ -524,6 +564,7 @@ fun Segmented(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .tvFocus(shape = RoundedCornerShape(if (tv) 10.dp else 7.dp), insetRing = true)
                         .selectable(
                             selected = index == selected,
                             role = Role.RadioButton,
@@ -613,11 +654,36 @@ fun CupertinoSlider(
         emitAt(dragX)
     }
 
+    val tv = LocalTandemLayout.current.tv
+    val stepDelta = if (step > 0f) step else span / 20f
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(if (tv) 48.dp else 36.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .then(
+                if (tv) {
+                    Modifier
+                        .tvFocus(shape = RoundedCornerShape(12.dp), insetRing = true)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    if (emitValue(lastEmitted - stepDelta)) latestFinished.value()
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (emitValue(lastEmitted + stepDelta)) latestFinished.value()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            )
             .semantics {
                 val steps = if (step > 0f) ((span / step).roundToInt() - 1).coerceAtLeast(0) else 0
                 progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange, steps)
@@ -758,6 +824,7 @@ fun CommitTextField(
     var focused by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val tv = LocalTandemLayout.current.tv
     val latestDraft = rememberUpdatedState(draft)
     val latestValue = rememberUpdatedState(value)
     val latestCommit = rememberUpdatedState(onCommit)
@@ -808,7 +875,7 @@ fun CommitTextField(
             imeAction = imeAction,
             keyboardActions = KeyboardActions(onDone = {
                 commit()
-                focusManager.clearFocus()
+                if (!tv) focusManager.clearFocus()
             }),
             alignment = alignment,
         )
@@ -845,22 +912,25 @@ fun SearchField(
     focusRequester: FocusRequester? = null,
     onSubmit: (() -> Unit)? = null,
 ) {
+    val tv = LocalTandemLayout.current.tv
+    val shape = RoundedCornerShape(if (tv) 14.dp else 11.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .height(if (tv) 54.dp else 38.dp)
+            .tvFocus(shape = shape, includeChildren = true, focusedBackground = Wp.Raised)
+            .clip(shape)
             .background(Wp.Group)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = if (tv) 14.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(WpIcons.Search, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(7.dp))
+        Icon(WpIcons.Search, contentDescription = null, tint = Wp.SecondaryLabel, modifier = Modifier.size(if (tv) 22.dp else 17.dp))
+        Spacer(Modifier.width(if (tv) 10.dp else 7.dp))
         PlainTextField(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            style = WpType.Body,
+            style = if (tv) tvTextStyle(WpType.Body) else WpType.Body,
             imeAction = ImeAction.Search,
             autoCorrectEnabled = false,
             keyboardActions = onSubmit?.let { submit -> KeyboardActions(onSearch = { submit() }) }
@@ -878,11 +948,13 @@ fun SearchField(
         if (value.isNotEmpty()) {
             Box(
                 Modifier
-                    .size(width = 30.dp, height = 38.dp)
+                    .size(width = if (tv) 42.dp else 30.dp, height = if (tv) 42.dp else 38.dp)
+                    .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.PressedRaised)
+                    .clip(CircleShape)
                     .clickableNoRipple { onValueChange("") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(WpIcons.Xmark, contentDescription = "Clear search", tint = Wp.SecondaryLabel, modifier = Modifier.size(15.dp))
+                Icon(WpIcons.Xmark, contentDescription = "Clear search", tint = Wp.SecondaryLabel, modifier = Modifier.size(if (tv) 18.dp else 15.dp))
             }
         }
     }
@@ -946,24 +1018,64 @@ fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifi
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
+    var focused by remember { mutableStateOf(false) }
+    val focusScale by animateFloatAsState(
+        targetValue = if (tv && focused) 1.07f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "poster-cell-focus",
+    )
     Column(
         modifier = modifier
-            .pressScale(pressed, minScale = 0.96f)
+            .then(
+                if (tv) {
+                    Modifier
+                        .zIndex(if (focused) 1f else 0f)
+                        .graphicsLayer {
+                            scaleX = focusScale
+                            scaleY = focusScale
+                        }
+                        .onFocusEvent { focused = it.isFocused }
+                } else {
+                    Modifier.pressScale(pressed, minScale = 0.96f)
+                },
+            )
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
             },
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .then(
+                    if (tv && focused) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawTvFocusRing(WpPosterShape)
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             Poster(item.poster, Modifier.fillMaxSize(), contentDescription = item.name)
             // iOS dims art on touch; the poster itself is opaque, so dim it from above.
-            if (pressed) {
+            if (pressed && !tv) {
                 Box(Modifier.matchParentSize().clip(WpPosterShape).background(Wp.Scrim))
             }
         }
         if (showName) {
-            Spacer(Modifier.height(7.dp))
-            WpText(item.name, WpType.Micro, Wp.Label, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(if (tv) 9.dp else 7.dp))
+            WpText(
+                item.name,
+                WpType.Micro,
+                if (tv && !focused) Wp.SecondaryLabel else Wp.Label,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -987,12 +1099,15 @@ fun StateMessage(
             Spacer(Modifier.height(14.dp))
             Box(
                 Modifier
-                    .heightIn(min = WpMetrics.MinTouch)
+                    .heightIn(min = LocalTandemLayout.current.minFocusTarget)
+                    .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
+                    .clip(WpButtonShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onAction,
-                    ),
+                    )
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 WpText(actionLabel, WpType.Title, Wp.Accent)
@@ -1023,6 +1138,7 @@ fun SheetTitleRow(
     val haptics = rememberHaptics()
     val doneInteraction = remember { MutableInteractionSource() }
     val pressed by doneInteraction.collectIsPressedAsState()
+    val tv = LocalTandemLayout.current.tv
     Row(
         modifier.fillMaxWidth().padding(start = if (onBack == null) WpMetrics.ScreenMargin else 4.dp, end = WpMetrics.ScreenMargin),
         verticalAlignment = Alignment.CenterVertically,
@@ -1040,15 +1156,17 @@ fun SheetTitleRow(
         )
         Box(
             Modifier
-                .heightIn(min = WpMetrics.MinTouch)
-                .widthIn(min = WpMetrics.MinTouch)
+                .heightIn(min = if (tv) 52.dp else WpMetrics.MinTouch)
+                .widthIn(min = if (tv) 76.dp else WpMetrics.MinTouch)
                 .pressScale(pressed)
+                .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+                .clip(WpButtonShape)
                 .clickable(interactionSource = doneInteraction, indication = null) {
                     haptics.tap()
                     onDismiss()
                 }
-                .padding(start = 4.dp),
-            contentAlignment = Alignment.CenterEnd,
+                .padding(horizontal = if (tv) 12.dp else 4.dp),
+            contentAlignment = if (tv) Alignment.Center else Alignment.CenterEnd,
         ) {
             WpText("Done", WpType.SubMedium, Wp.Accent)
         }
@@ -1077,8 +1195,9 @@ fun RadioRow(title: String, subline: String?, selected: Boolean, onClick: () -> 
 /** Group row with a trailing hand-drawn switch. */
 @Composable
 fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val tv = LocalTandemLayout.current.tv
     GroupRow(onClick = { onChange(!checked) }) {
         WpText(title, WpType.Body, Wp.Label, Modifier.weight(1f))
-        CupertinoSwitch(checked = checked, onChange = onChange)
+        CupertinoSwitch(checked = checked, onChange = onChange, focusable = !tv)
     }
 }

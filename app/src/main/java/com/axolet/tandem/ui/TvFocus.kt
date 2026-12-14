@@ -1,0 +1,172 @@
+package com.axolet.tandem.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+
+/** Dark outer halo behind the accent ring so focus stays >= 3:1 contrast over bright poster art. */
+internal val TvFocusHaloColor = Color(0xE60B0B0C)
+internal val TvFocusRingWidth = 2.5.dp
+internal val TvFocusHaloWidth = 4.5.dp
+
+/** Shared focus requesters bridging the TV left navigation rail and the active content pane. */
+@Immutable
+internal class TvFocusBridge(
+    val railFocus: FocusRequester = FocusRequester(),
+    val contentFocus: FocusRequester = FocusRequester(),
+)
+
+internal val LocalTvFocusBridge = staticCompositionLocalOf<TvFocusBridge?> { null }
+
+/**
+ * Safely requests focus without crashing if the target composable has not mounted yet (for example
+ * while a rail is still loading or transitioning).
+ */
+internal fun FocusRequester.safeRequestFocus(): Boolean =
+    runCatching {
+        requestFocus()
+        true
+    }.getOrDefault(false)
+
+/**
+ * Consistent ten-foot focus treatment for TV mode: an animated scale and a high-contrast accent
+ * ring with a dark outer halo. Completely inert on phones and tablets so touch layouts never shift.
+ *
+ * Place before `clip(...)`, `background(...)` and `clickable(...)`/`selectable(...)` in the
+ * modifier chain so the ring is never clipped and `onFocusChanged` observes the focus target.
+ */
+fun Modifier.tvFocus(
+    enabled: Boolean = true,
+    shape: Shape = WpButtonShape,
+    scale: Float = 1.0f,
+    ringWidth: Dp = TvFocusRingWidth,
+    insetRing: Boolean = false,
+    focusedBackground: Color? = null,
+    includeChildren: Boolean = false,
+    onFocusChange: ((Boolean) -> Unit)? = null,
+): Modifier = composed {
+    if (!enabled || !LocalTandemLayout.current.tv) return@composed this
+    var focused by remember { mutableStateOf(false) }
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) scale else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "tv-focus-scale",
+    )
+    this
+        .zIndex(if (focused) 1f else 0f)
+        .graphicsLayer {
+            scaleX = animScale
+            scaleY = animScale
+        }
+        .then(if (focused && focusedBackground != null) Modifier.background(focusedBackground, shape) else Modifier)
+        .drawWithContent {
+            drawContent()
+            if (focused) {
+                drawTvFocusRing(shape = shape, ringWidth = ringWidth, insetRing = insetRing)
+            }
+        }
+        .onFocusChanged { state ->
+            val active = if (includeChildren) state.hasFocus else state.isFocused
+            if (focused != active) {
+                focused = active
+                onFocusChange?.invoke(active)
+            }
+        }
+}
+
+internal fun DrawScope.drawTvFocusRing(
+    shape: Shape,
+    ringWidth: Dp = TvFocusRingWidth,
+    insetRing: Boolean = false,
+) {
+    val strokePx = ringWidth.toPx()
+    val haloPx = (ringWidth + 2.dp).toPx()
+    val insetAmount = if (insetRing) strokePx / 2f + 1.dp.toPx() else -1.dp.toPx()
+    inset(insetAmount) {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        drawOutline(
+            outline = outline,
+            color = TvFocusHaloColor,
+            style = Stroke(width = haloPx),
+        )
+        drawOutline(
+            outline = outline,
+            color = Wp.Accent,
+            style = Stroke(width = strokePx),
+        )
+    }
+}
+
+/** Moves D-pad Left from the leftmost item of a TV screen cleanly back to the active rail tab. */
+internal fun Modifier.tvLeftToRail(enabled: Boolean = true): Modifier = composed {
+    val bridge = LocalTvFocusBridge.current
+    if (!enabled || !LocalTandemLayout.current.tv || bridge == null) return@composed this
+    this.onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+            bridge.railFocus.safeRequestFocus()
+        } else {
+            false
+        }
+    }
+}
+
+/** Moves D-pad Right from the TV navigation rail cleanly into the active content pane. */
+internal fun Modifier.tvRightToContent(enabled: Boolean = true): Modifier = composed {
+    val bridge = LocalTvFocusBridge.current
+    if (!enabled || !LocalTandemLayout.current.tv || bridge == null) return@composed this
+    this.onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+            bridge.contentFocus.safeRequestFocus()
+        } else {
+            false
+        }
+    }
+}
+
+/** Focusable scroll target fallback for TV reading sheets that only contain non-clickable copy. */
+@Composable
+internal fun TvFocusableCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = WpGroupShape,
+    content: @Composable () -> Unit,
+) {
+    val tv = LocalTandemLayout.current.tv
+    Box(
+        modifier = if (tv) {
+            modifier.tvFocus(shape = shape, insetRing = true).focusable()
+        } else {
+            modifier
+        },
+    ) {
+        content()
+    }
+}

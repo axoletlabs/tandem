@@ -39,11 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 
 /** Closes the panel before changing its owner or starting a follow-up action. */
 internal class SheetDismiss(
@@ -83,11 +87,12 @@ internal fun WpSheet(
     onBackToParent: (() -> Unit)? = null,
     content: @Composable ColumnScope.(SheetDismiss) -> Unit,
 ) {
-    val placement = LocalTandemLayout.current.sheetPlacement(modal)
+    val layout = LocalTandemLayout.current
+    val placement = layout.sheetPlacement(modal)
     val panel: @Composable () -> Unit = {
         SheetPanel(placement, modal, dismissible, modifier, onDismiss, onBackToParent, content)
     }
-    if (modal) {
+    if (modal || layout.tv) {
         Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(
@@ -157,8 +162,21 @@ private fun SheetPanel(
         },
     )
 
+    val tv = LocalTandemLayout.current.tv
+    var sheetHasFocus by remember { mutableStateOf(false) }
+    val sheetFocusManager = LocalFocusManager.current
+    if (tv) {
+        LaunchedEffect(Unit) {
+            delay(80)
+            if (!sheetHasFocus) {
+                runCatching { sheetFocusManager.moveFocus(FocusDirection.Next) }
+            }
+        }
+    }
+
     val bottom = placement == SheetPlacement.Bottom
     val scrimAlpha = when {
+        tv -> 0.72f
         trailing && !modal -> 0.24f
         trailing -> 0.42f
         else -> 0.58f
@@ -169,7 +187,7 @@ private fun SheetPanel(
     val handleDrag = Modifier.draggable(
         state = dragState,
         orientation = Orientation.Vertical,
-        enabled = dismissible && pendingClose == null,
+        enabled = !tv && dismissible && pendingClose == null,
         onDragStopped = { velocity ->
             if (drag >= dragThreshold || (drag > 0f && velocity > dragThreshold * 12f)) {
                 sheet.close()
@@ -191,13 +209,19 @@ private fun SheetPanel(
         } else {
             safeInsets
         }
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(outerInsets).imePadding()) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(outerInsets)
+                .then(if (tv) Modifier.padding(horizontal = 48.dp, vertical = 27.dp) else Modifier)
+                .imePadding(),
+        ) {
             // A trailing panel is a real side panel: it fills the window height and runs to the
             // safe edge instead of hugging short content and floating in the middle. Only its
             // leading corners are rounded, so it reads as a panel rather than a centered card.
             val maxPanelWidth = when (placement) {
                 SheetPlacement.Trailing -> trailingSheetWidth(maxWidth, modal)
-                SheetPlacement.Center -> 590.dp
+                SheetPlacement.Center -> if (tv) minOf(maxWidth, 680.dp) else 590.dp
                 SheetPlacement.Bottom -> 640.dp
             }
             val alignment = when (placement) {
@@ -209,13 +233,14 @@ private fun SheetPanel(
                 modifier.align(alignment)
                     .widthIn(max = maxPanelWidth)
                     .fillMaxWidth()
+                    .onFocusChanged { sheetHasFocus = it.hasFocus }
                     .then(
                         if (trailing) {
                             Modifier.fillMaxHeight()
                         } else {
                             // Centred dialogs keep breathing room on every edge; bottom sheets
                             // only need to clear the gesture bar.
-                            Modifier.heightIn(max = (maxHeight - if (bottom) 8.dp else 24.dp).coerceAtLeast(0.dp))
+                            Modifier.heightIn(max = (maxHeight - if (bottom) 8.dp else if (tv) 0.dp else 24.dp).coerceAtLeast(0.dp))
                         },
                     )
                     .graphicsLayer {
