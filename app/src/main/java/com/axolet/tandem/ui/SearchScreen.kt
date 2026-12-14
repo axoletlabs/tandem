@@ -105,6 +105,7 @@ fun SearchScreen(model: TandemModel, state: UiState) {
                 modifier = Modifier
                     .widthIn(max = if (tv) 620.dp else 540.dp)
                     .fillMaxWidth()
+                    .tvLeaveFieldOnDown()
                     .tvLeftToRail(enabled = state.query.isEmpty()),
                 focusRequester = focusRequester,
                 onSubmit = {

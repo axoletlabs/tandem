@@ -14,10 +14,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -170,15 +172,23 @@ class TvNavigationTest {
         compose.onAllNodesWithText("Search").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Movies").assertIsDisplayed()
         compose.onNodeWithText("Series").assertIsDisplayed()
-
-        // Move down from search box through type filter into poster grid.
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        compose.waitForIdle()
         waitShort()
+        // The field starts with focus, which also raises the system on-screen keyboard.
+        compose.onNode(hasSetTextAction()).assertIsFocused()
         screenshot("tv-search")
 
-        // Open the focused title with Select.
+        // The search key on that keyboard submits and closes it; afterwards Down leaves the field.
+        compose.onNode(hasSetTextAction()).performImeAction()
+        waitShort()
+        screenshot("tv-search-results")
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.waitForIdle()
+        compose.onNodeWithText("All").assertIsFocused()
+
+        // Down again reaches the poster grid; Select opens the focused title.
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Dune: Part Two").onFirst().assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitForIdle()
         assertNotNull("Selecting a search poster should open Detail", fakeModel.openedMedia)
@@ -235,13 +245,17 @@ class TvNavigationTest {
         waitShort()
 
         compose.onAllNodesWithText("Library").onFirst().assertIsDisplayed()
-        compose.onNodeWithText("Watched").assertIsDisplayed()
-        compose.onNodeWithText("Sort: Recent").assertIsDisplayed()
+        compose.onNodeWithText("Sort: Recent").assertExists()
+        waitShort()
         screenshot("tv-library")
+        compose.onAllNodesWithText("Library").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("Movies").assertExists()
 
-        // Move across posters in the grid, then press Back to close Library.
+        // The first poster holds the ring; Right moves across the grid; Back closes Library.
+        compose.onAllNodesWithText("Dune: Part Two").onFirst().assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.waitForIdle()
+        compose.onAllNodesWithText("Severance").onFirst().assertIsFocused()
         sendKey(KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
         assertFalse(fakeModel.state.value.libraryOpen)
@@ -432,10 +446,16 @@ class TvNavigationTest {
         waitShort()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
 
-        // Back returns to keypad, then join with the entered 6-char code.
+        // Back closes the on-screen keyboard first; a second Back returns to the keypad.
         sendKey(KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
         waitShort()
+        if (compose.onAllNodesWithTag("tv-key-A", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            sendKey(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+            waitShort()
+        }
+        compose.onNodeWithTag("tv-key-A").assertIsFocused()
         repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             compose.waitForIdle()

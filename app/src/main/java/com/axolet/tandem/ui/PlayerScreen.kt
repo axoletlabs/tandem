@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.LocalInPictureInPicture
 import com.axolet.tandem.data.SubtitleOption
 import com.axolet.tandem.engine.EngineMode
@@ -116,6 +117,10 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
 
 /** The player sheets that sit over the film, opened from the transport bar. */
 internal enum class PlayerSheet { SUBTITLES, AUDIO }
+
+/** Set while the TV key map is being brought up on an emulator; quiet in normal builds. */
+private val tvLog = BuildConfig.DEBUG
+private const val TV_LOG_TAG = "TandemTv"
 
 /**
  * Media3 video surface with hand-drawn Cupertino controls. The activity owns player setup and
@@ -159,7 +164,16 @@ internal fun PlayerScreen(
     var seekPuffTick by remember { mutableIntStateOf(0) }
     var volumeHud by remember { mutableStateOf<TvVolumeState?>(null) }
     var volumeHudTick by remember { mutableIntStateOf(0) }
-    var consumedBackDown by remember { mutableStateOf(false) }
+    var lastKeyBackAt by remember { mutableLongStateOf(0L) }
+
+    fun tvBack() {
+        if (tvLog) android.util.Log.d(TV_LOG_TAG, "tvBack: controlsVisible=$controlsVisible error=${playback.error} noSources=${playback.noSources}")
+        if (controlsVisible && playback.error == null && !playback.noSources) {
+            controlsVisible = false
+        } else {
+            model.minimizePlayer()
+        }
+    }
 
     LaunchedEffect(seekPuffTick) {
         if (seekPuffTick == 0) return@LaunchedEffect
@@ -182,11 +196,11 @@ internal fun PlayerScreen(
         }
     }
     BackHandler(enabled = tv && !inPip && !sheetOpen) {
-        if (controlsVisible && playback.error == null && !playback.noSources) {
-            controlsVisible = false
-        } else {
-            model.minimizePlayer()
-        }
+        // A remote's Back reaches the key handler below first. This path is only for a back that
+        // arrives without a key event, and must not repeat a back the handler already consumed.
+        val sinceKey = android.os.SystemClock.uptimeMillis() - lastKeyBackAt
+        if (tvLog) android.util.Log.d(TV_LOG_TAG, "BackHandler: sinceKey=$sinceKey controlsVisible=$controlsVisible")
+        if (sinceKey > 500) tvBack()
     }
 
     val performSeekBy: (Long) -> Unit = { deltaMs ->
@@ -203,12 +217,12 @@ internal fun PlayerScreen(
             .focusRequester(surfaceFocus)
             .onPreviewKeyEvent { keyEvent ->
                 val code = keyEvent.nativeKeyEvent.keyCode
+                val back = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
+                if (tvLog) android.util.Log.d(TV_LOG_TAG, "key ${keyEvent.type} code=$code controlsVisible=$controlsVisible sheetOpen=$sheetOpen")
                 if (keyEvent.type == KeyEventType.KeyUp) {
-                    if ((code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE) && consumedBackDown) {
-                        consumedBackDown = false
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent false
+                    // Swallow the release of a Back the down stroke already answered.
+                    return@onPreviewKeyEvent back && controlsVisible.not() && lastKeyBackAt != 0L &&
+                        android.os.SystemClock.uptimeMillis() - lastKeyBackAt < 500
                 }
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (controlsVisible) interactionTick++
@@ -243,7 +257,7 @@ internal fun PlayerScreen(
                         true
                     }
                     TvPlayerAction.HideScrim -> {
-                        consumedBackDown = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
+                        lastKeyBackAt = android.os.SystemClock.uptimeMillis()
                         controlsVisible = false
                         true
                     }
@@ -253,7 +267,7 @@ internal fun PlayerScreen(
                         true
                     }
                     TvPlayerAction.ExitPlayer -> {
-                        consumedBackDown = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
+                        lastKeyBackAt = android.os.SystemClock.uptimeMillis()
                         model.minimizePlayer()
                         true
                     }

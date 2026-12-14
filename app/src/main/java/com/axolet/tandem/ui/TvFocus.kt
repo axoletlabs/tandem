@@ -16,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -30,10 +31,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 
 /** Dark outer halo behind the accent ring so focus stays >= 3:1 contrast over bright poster art. */
 internal val TvFocusHaloColor = Color(0xE60B0B0C)
@@ -69,21 +72,25 @@ internal fun FocusRequester.safeRequestFocus(): Boolean =
  * Requests focus for a TV screen in a way that survives the window's own first focus pass.
  *
  * When a window opens, the View system hands Compose focus and Compose answers with a search from
- * the top-left corner; that pass lands after the first composition and would override a request
- * made too early. This waits until the window has focus and that pass has settled, requests the
- * target, then confirms it a few frames later. Returns false when the target is not composed.
+ * the top-left corner; that pass lands shortly after the window gains focus and overrides anything
+ * requested too early. This waits until the window has focus (a dialog only reports it a little
+ * after it is shown), lets that pass land, requests the target, then confirms it a moment later.
+ * Returns false when the target is not composed.
  */
 @Composable
 internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
     val view = LocalView.current
     return remember(view) {
         { target ->
-            var waited = 0
-            while (!view.hasWindowFocus() && waited++ < 90) withFrameNanos { }
+            var waitedMs = 0
+            while (!view.hasWindowFocus() && waitedMs < 1_500) {
+                delay(16)
+                waitedMs += 16
+            }
             withFrameNanos { }
             withFrameNanos { }
             val attached = target.safeRequestFocus()
-            repeat(8) { withFrameNanos { } }
+            delay(120)
             target.safeRequestFocus()
             attached
         }
@@ -201,5 +208,29 @@ internal fun TvFocusableCard(
         },
     ) {
         content()
+    }
+}
+
+/**
+ * A single-line field on a TV keeps the D-pad moving: while the system keyboard is open it owns the
+ * arrows, and once it is closed Down leaves the field for the control below instead of being
+ * swallowed by the text editor.
+ */
+internal fun Modifier.tvLeaveFieldOnDown(): Modifier = composed {
+    if (!LocalTandemLayout.current.tv) return@composed this
+    val focusManager = LocalFocusManager.current
+    this.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.DirectionDown -> {
+                focusManager.moveFocus(FocusDirection.Down)
+                true
+            }
+            Key.DirectionUp -> {
+                focusManager.moveFocus(FocusDirection.Up)
+                true
+            }
+            else -> false
+        }
     }
 }
