@@ -53,6 +53,11 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
+    env:
+      # avdmanager and the emulator must agree on where the AVD lives; without this the tools
+      # follow XDG_CONFIG_HOME while the emulator only searches $HOME/.android/avd.
+      ANDROID_USER_HOME: /home/runner/.android
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -67,6 +72,7 @@ jobs:
 
       - name: Enable KVM
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
           if [ -e /dev/kvm ]; then
             sudo chmod 666 /dev/kvm || true
             ls -la /dev/kvm
