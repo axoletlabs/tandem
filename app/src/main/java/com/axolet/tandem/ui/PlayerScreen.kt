@@ -3,6 +3,7 @@
 
 package com.axolet.tandem.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,21 +37,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -59,6 +68,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
@@ -124,6 +138,8 @@ internal fun PlayerScreen(
     val inPip = LocalInPictureInPicture.current
     val sheetOpen = sheet != null || state.sourceSheet || state.roomSheet || state.updateSheet
     val layout = LocalTandemLayout.current
+    val tv = layout.tv
+    val context = LocalContext.current
     val sidePanelOpen = !inPip && sheetOpen && layout.sheetPlacement(modal = false) == SheetPlacement.Trailing
     val cues by model.cues.collectAsState()
     val isGuest = state.room.role == RoomRole.GUEST && state.room.phase in listOf(RoomPhase.LIVE, RoomPhase.RECONNECTING)
@@ -134,7 +150,119 @@ internal fun PlayerScreen(
     val fit = fitOverride ?: defaultFit
     var timelineHeight by remember { mutableStateOf(88.dp) }
 
-    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds()) {
+    val surfaceFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var seekPuffDelta by remember { mutableStateOf<Long?>(null) }
+    var seekPuffTarget by remember { mutableLongStateOf(0L) }
+    var seekPuffTick by remember { mutableIntStateOf(0) }
+    var volumeHud by remember { mutableStateOf<TvVolumeState?>(null) }
+    var volumeHudTick by remember { mutableIntStateOf(0) }
+    var consumedBackDown by remember { mutableStateOf(false) }
+
+    LaunchedEffect(seekPuffTick) {
+        if (seekPuffTick == 0) return@LaunchedEffect
+        delay(1300)
+        seekPuffDelta = null
+    }
+    LaunchedEffect(volumeHudTick) {
+        if (volumeHudTick == 0) return@LaunchedEffect
+        delay(1600)
+        volumeHud = null
+    }
+    LaunchedEffect(tv, controlsVisible, sheetOpen, playback.error, playback.noSources, inPip) {
+        if (!tv || inPip || sheetOpen) return@LaunchedEffect
+        delay(60)
+        if (controlsVisible && playback.error == null && !playback.noSources) {
+            if (!playFocus.safeRequestFocus()) surfaceFocus.safeRequestFocus()
+        } else if (!controlsVisible) {
+            surfaceFocus.safeRequestFocus()
+        }
+    }
+    BackHandler(enabled = tv && !inPip && !sheetOpen) {
+        if (controlsVisible && playback.error == null && !playback.noSources) {
+            controlsVisible = false
+        } else {
+            model.minimizePlayer()
+        }
+    }
+
+    val performSeekBy: (Long) -> Unit = { deltaMs ->
+        val maxDuration = if (durationMs > 0) durationMs else Long.MAX_VALUE
+        val target = (positionMs + deltaMs).coerceIn(0L, maxDuration)
+        model.seekTo(target)
+        seekPuffDelta = deltaMs
+        seekPuffTarget = target
+        seekPuffTick++
+    }
+
+    val tvKeyModifier = if (tv && !inPip) {
+        Modifier
+            .focusRequester(surfaceFocus)
+            .onPreviewKeyEvent { keyEvent ->
+                val code = keyEvent.nativeKeyEvent.keyCode
+                if (keyEvent.type == KeyEventType.KeyUp) {
+                    if ((code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE) && consumedBackDown) {
+                        consumedBackDown = false
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (controlsVisible) interactionTick++
+                when (val action = resolveTvPlayerKey(code, controlsVisible, sheetOpen, playback.error != null || playback.noSources)) {
+                    TvPlayerAction.PassThrough -> false
+                    is TvPlayerAction.SeekBy -> {
+                        performSeekBy(action.deltaMs)
+                        true
+                    }
+                    is TvPlayerAction.Volume -> {
+                        volumeHud = adjustTvVolume(context, action.direction)
+                        volumeHudTick++
+                        true
+                    }
+                    is TvPlayerAction.TogglePlayPause -> {
+                        model.togglePlayback()
+                        if (action.revealScrim) {
+                            controlsVisible = true
+                            interactionTick++
+                        }
+                        true
+                    }
+                    is TvPlayerAction.SetPlaying -> {
+                        if (action.play != playback.playing) model.togglePlayback()
+                        controlsVisible = true
+                        interactionTick++
+                        true
+                    }
+                    TvPlayerAction.ShowScrim -> {
+                        controlsVisible = true
+                        interactionTick++
+                        true
+                    }
+                    TvPlayerAction.HideScrim -> {
+                        consumedBackDown = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
+                        controlsVisible = false
+                        true
+                    }
+                    TvPlayerAction.OpenSubtitles -> {
+                        model.refreshTracks()
+                        onSheet(PlayerSheet.SUBTITLES)
+                        true
+                    }
+                    TvPlayerAction.ExitPlayer -> {
+                        consumedBackDown = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
+                        model.minimizePlayer()
+                        true
+                    }
+                }
+            }
+            .focusable()
+    } else {
+        Modifier
+    }
+
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clipToBounds().then(tvKeyModifier)) {
         AndroidView(
             factory = { context ->
                 PlayerView(context).apply {
@@ -179,9 +307,9 @@ internal fun PlayerScreen(
         }
 
         if (!inPip) {
-            LaunchedEffect(controlsVisible, playback.playing, playback.error) {
-                if (controlsVisible && playback.playing && playback.error == null) {
-                    delay(3500)
+            LaunchedEffect(controlsVisible, playback.playing, playback.error, sheetOpen, interactionTick, tv) {
+                if (controlsVisible && playback.playing && playback.error == null && !sheetOpen) {
+                    delay(if (tv) TV_SCRIM_TIMEOUT_MS else 3500L)
                     controlsVisible = false
                 }
             }
@@ -194,19 +322,46 @@ internal fun PlayerScreen(
             )
             AnimatedVisibility(
                 visible = (controlsVisible || playback.error != null) && !sidePanelOpen,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(220)),
+                enter = fadeIn(tween(if (tv) 120 else 180)),
+                exit = fadeOut(tween(if (tv) 140 else 220)),
             ) {
                 Controls(
                     model = model,
                     state = state,
                     fit = fit,
                     isGuest = isGuest,
+                    playFocus = playFocus,
                     onCycleFit = { fitOverride = fit.next() },
                     onTimelineHeight = { timelineHeight = with(density) { it.toDp() } },
                     onOpenSheet = { model.refreshTracks(); onSheet(it) },
                     onOpenRoom = { model.showRoom(true) },
                 )
+            }
+            if (tv) {
+                TvSeekPuff(
+                    deltaMs = seekPuffDelta,
+                    targetPositionMs = seekPuffTarget,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                TvVolumeHud(
+                    volume = volumeHud,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 27.dp, end = 48.dp),
+                )
+                if (!controlsVisible && playback.error == null) {
+                    val engine = if (!playback.buffering && state.engineStatus.phase == EnginePhase.BUFFERING) {
+                        state.engineStatus.copy(phase = EnginePhase.READY)
+                    } else {
+                        state.engineStatus
+                    }
+                    TvBufferingBadge(
+                        status = engineStatusLine(engine, playback.buffering),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 48.dp, bottom = 27.dp),
+                    )
+                }
             }
         }
         if (sheet != null && !inPip) {
@@ -224,6 +379,7 @@ private fun Controls(
     state: UiState,
     fit: PlayerFit,
     isGuest: Boolean,
+    playFocus: FocusRequester,
     onCycleFit: () -> Unit,
     onTimelineHeight: (Int) -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit,
@@ -299,6 +455,10 @@ private fun Controls(
                         Modifier
                             .pressScale(playPressed, minScale = 0.92f)
                             .size(PlayTargetSize)
+                            .focusRequester(playFocus)
+                            .tvFocus(shape = CircleShape, scale = 1.1f, focusedBackground = Wp.Raised)
+                            .clip(CircleShape)
+                            .testTag("tv-player-play")
                             .clickable(interactionSource = playInteraction, indication = null) {
                                 haptics.tap()
                                 model.togglePlayback()
@@ -344,7 +504,8 @@ private fun Controls(
                     onCycleFit = onCycleFit,
                     onOpenSubtitles = { onOpenSheet(PlayerSheet.SUBTITLES) },
                     onOpenAudio = { onOpenSheet(PlayerSheet.AUDIO) },
-                    modifier = Modifier.widthIn(max = 760.dp).onSizeChanged { onTimelineHeight(it.height) },
+                    modifier = Modifier.widthIn(max = if (LocalTandemLayout.current.tv) 960.dp else 760.dp)
+                        .onSizeChanged { onTimelineHeight(it.height) },
                 )
             }
         }
@@ -360,6 +521,8 @@ private fun TopBar(
     onOpenRoom: () -> Unit,
     error: Boolean,
 ) {
+    val layout = LocalTandemLayout.current
+    val tv = layout.tv
     // Chrome floats over the video: a soft top scrim instead of an opaque bar that would both
     // push the picture down and reintroduce the letterbox the full-bleed player just removed.
     Row(
@@ -373,16 +536,23 @@ private fun TopBar(
                 ),
             )
             .statusBarsPadding()
-            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = if (LocalTandemLayout.current.short) 6.dp else 16.dp),
+            .padding(
+                start = if (tv) 48.dp else 14.dp,
+                end = if (tv) 48.dp else 10.dp,
+                top = if (tv) 27.dp else 8.dp,
+                bottom = if (layout.short) 6.dp else 16.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircleIconButton(
-            icon = WpIcons.ChevronLeft,
-            contentDescription = "Minimize player",
-            onClick = model::minimizePlayer,
-            tooltip = "Minimize",
-        )
-        Spacer(Modifier.width(12.dp))
+        if (!tv) {
+            CircleIconButton(
+                icon = WpIcons.ChevronLeft,
+                contentDescription = "Minimize player",
+                onClick = model::minimizePlayer,
+                tooltip = "Minimize",
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             WpText(
                 playback.title,
@@ -403,25 +573,38 @@ private fun TopBar(
             // Watch Together lives here as one icon: mid-film is exactly when someone decides to
             // watch with a friend, and the room sheet opens over the video. Invites are the
             // room's job, so the QR stays in Together.
-            Icon(
-                WpIcons.Together,
-                contentDescription = "Watch Together",
-                tint = Wp.Label,
-                modifier = Modifier
-                    .size(WpMetrics.MinTouch)
-                    .clickableNoRipple(onOpenRoom)
-                    .padding(10.dp),
-            )
-            if (!isGuest) {
+            Box(
+                Modifier
+                    .size(if (tv) 52.dp else WpMetrics.MinTouch)
+                    .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
+                    .clip(CircleShape)
+                    .clickableNoRipple(onOpenRoom),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
-                    WpIcons.Layers,
-                    contentDescription = "Change source",
+                    WpIcons.Together,
+                    contentDescription = "Watch Together",
                     tint = Wp.Label,
-                    modifier = Modifier
-                        .size(WpMetrics.MinTouch)
-                        .clickableNoRipple(model::showSources)
-                        .padding(10.dp),
+                    modifier = Modifier.size(if (tv) 26.dp else 28.dp),
                 )
+            }
+            if (!isGuest) {
+                if (tv) Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier
+                        .size(if (tv) 52.dp else WpMetrics.MinTouch)
+                        .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
+                        .clip(CircleShape)
+                        .clickableNoRipple(model::showSources),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        WpIcons.Layers,
+                        contentDescription = "Change source",
+                        tint = Wp.Label,
+                        modifier = Modifier.size(if (tv) 26.dp else 28.dp),
+                    )
+                }
             }
         }
     }
@@ -434,22 +617,27 @@ private fun ControlPill(
     label: String?,
     description: String,
     accent: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
+    val height = if (tv) 46.dp else TransportPillHeight
+    val shape = RoundedCornerShape(height / 2f)
     Row(
-        Modifier
+        modifier
             .pressScale(pressed, minScale = 0.92f)
-            .height(TransportPillHeight)
-            .then(if (label == null) Modifier.width(TransportPillHeight) else Modifier)
-            .clip(RoundedCornerShape(TransportPillHeight / 2f))
+            .height(height)
+            .then(if (label == null) Modifier.width(height) else Modifier)
+            .tvFocus(shape = shape, scale = 1.06f, focusedBackground = Wp.Raised)
+            .clip(shape)
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = if (label == null) 0.dp else 10.dp),
+            .padding(horizontal = if (label == null) 0.dp else if (tv) 16.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -457,10 +645,10 @@ private fun ControlPill(
             icon,
             contentDescription = description,
             tint = if (accent) Wp.Accent else Wp.Label,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(if (tv) 20.dp else 16.dp),
         )
         if (label != null) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(if (tv) 8.dp else 6.dp))
             WpText(label, WpType.Caption, Wp.Label, maxLines = 1)
         }
     }
@@ -492,23 +680,29 @@ private fun ErrorPanel(
                 PrimaryButton("Change source", onClick = onChangeSource, modifier = Modifier.widthIn(max = 200.dp).fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
             }
-            WpText(
-                "Try again",
-                WpType.SubMedium,
-                Wp.Accent,
+            Box(
                 Modifier
                     .heightIn(min = WpMetrics.MinTouch)
-                    .clickableNoRipple(onRetry),
-            )
+                    .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+                    .clip(WpButtonShape)
+                    .clickableNoRipple(onRetry)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                WpText("Try again", WpType.SubMedium, Wp.Accent)
+            }
             if (engineName == EngineMode.STREMIO) {
-                WpText(
-                    "Use the built-in engine",
-                    WpType.SubMedium,
-                    Wp.Accent,
+                Box(
                     Modifier
                         .heightIn(min = WpMetrics.MinTouch)
-                        .clickableNoRipple(onUseBuiltIn),
-                )
+                        .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+                        .clip(WpButtonShape)
+                        .clickableNoRipple(onUseBuiltIn)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WpText("Use the built-in engine", WpType.SubMedium, Wp.Accent)
+                }
             }
         }
     }
@@ -532,7 +726,9 @@ private fun EpisodeStep(
     Box(
         Modifier
             .pressScale(pressed, minScale = 0.9f)
-            .size(48.dp)
+            .size(if (LocalTandemLayout.current.tv) 56.dp else 48.dp)
+            .tvFocus(enabled = enabled, shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
+            .clip(CircleShape)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                 haptics.tap()
                 onClick()
@@ -559,6 +755,8 @@ private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
         Modifier
             .pressScale(pressed, minScale = 0.9f)
             .size(PlayTargetSize)
+            .tvFocus(shape = CircleShape, scale = 1.08f, focusedBackground = Wp.Raised)
+            .clip(CircleShape)
             .clickable(interactionSource = interaction, indication = null) {
                 haptics.tap()
                 onClick()
@@ -579,6 +777,7 @@ private fun SeekStepButton(back: Boolean, onClick: () -> Unit) {
             WpType.Caption.copy(fontSize = 11.sp),
             Wp.Label,
             Modifier.offset(y = 3.dp),
+            scaleForTv = false,
         )
     }
 }
@@ -599,6 +798,8 @@ private fun Timeline(
     modifier: Modifier = Modifier,
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val tv = LocalTandemLayout.current.tv
+    var seekFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier
@@ -611,7 +812,12 @@ private fun Timeline(
                 ),
             )
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(
+                start = if (tv) 48.dp else 20.dp,
+                end = if (tv) 48.dp else 20.dp,
+                top = 8.dp,
+                bottom = if (tv) 27.dp else 8.dp,
+            ),
     ) {
         val fraction = dragFraction ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         val bufferedFraction = if (durationMs > 0) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -619,10 +825,36 @@ private fun Timeline(
         SeekTrack(
             fraction = fraction,
             bufferedFraction = bufferedFraction,
-            dragging = dragFraction != null,
+            dragging = dragFraction != null || (tv && seekFocused),
+            focused = tv && seekFocused,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
+                .then(
+                    if (tv) {
+                        Modifier
+                            .testTag("tv-player-seekbar")
+                            .tvFocus(shape = RoundedCornerShape(10.dp), insetRing = true, onFocusChange = { seekFocused = it })
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        model.seekTo((positionMs - SEEK_STEP_MS).coerceAtLeast(0L))
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        val limit = if (durationMs > 0) durationMs else Long.MAX_VALUE
+                                        model.seekTo((positionMs + SEEK_STEP_MS).coerceAtMost(limit))
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .focusable()
+                    } else {
+                        Modifier
+                    },
+                )
                 .pointerInput(durationMs) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -668,9 +900,10 @@ private fun Timeline(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ControlPill(
                         icon = WpIcons.Subtitles,
-                        label = if (compact) null else "Subtitles",
+                        label = if (compact && !tv) null else "Subtitles",
                         description = if (subtitlesOn) "Subtitles on, change track" else "Choose subtitles",
                         accent = subtitlesOn,
+                        modifier = Modifier.testTag("tv-player-subtitles"),
                         onClick = onOpenSubtitles,
                     )
                     // The stream has to report audio for the button to exist: an empty list used
@@ -679,12 +912,13 @@ private fun Timeline(
                         Spacer(Modifier.width(12.dp))
                         ControlPill(
                             icon = WpIcons.Audio,
-                            label = if (compact) null else "Audio",
+                            label = if (compact && !tv) null else "Audio",
                             description = if (audioTracks.size == 1) {
                                 "Choose audio track"
                             } else {
                                 "Choose audio track, ${audioTracks.size} available"
                             },
+                            modifier = Modifier.testTag("tv-player-audio"),
                             onClick = onOpenAudio,
                         )
                     }
@@ -693,8 +927,9 @@ private fun Timeline(
                     // and the spoken label names the mode.
                     ControlPill(
                         icon = WpIcons.Aspect,
-                        label = null,
+                        label = if (tv) fit.label else null,
                         description = "Video size: ${fit.label}",
+                        modifier = Modifier.testTag("tv-player-fit"),
                         onClick = onCycleFit,
                     )
                 }
@@ -711,10 +946,16 @@ private fun Timeline(
 }
 
 @Composable
-private fun SeekTrack(fraction: Float, bufferedFraction: Float, dragging: Boolean, modifier: Modifier = Modifier) {
+private fun SeekTrack(
+    fraction: Float,
+    bufferedFraction: Float,
+    dragging: Boolean,
+    focused: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     Canvas(modifier) {
         val centerY = size.height / 2f
-        val strokeWidth = 4.dp.toPx()
+        val strokeWidth = if (focused) 6.dp.toPx() else 4.dp.toPx()
         val end = size.width * fraction
         val bufferedEnd = size.width * bufferedFraction
         drawLine(Wp.Tertiary, Offset(0f, centerY), Offset(size.width, centerY), strokeWidth, cap = StrokeCap.Round)
@@ -728,6 +969,13 @@ private fun SeekTrack(fraction: Float, bufferedFraction: Float, dragging: Boolea
             )
         }
         drawLine(Wp.Accent, Offset(0f, centerY), Offset(end, centerY), strokeWidth, cap = StrokeCap.Round)
+        if (focused) {
+            drawCircle(
+                Wp.Accent.copy(alpha = 0.35f),
+                radius = 14.dp.toPx(),
+                center = Offset(end, centerY),
+            )
+        }
         drawCircle(
             Wp.Label,
             radius = if (dragging) 9.dp.toPx() else 6.5f.dp.toPx(),
