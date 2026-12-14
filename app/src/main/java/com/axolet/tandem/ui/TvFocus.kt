@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,29 +74,40 @@ internal fun FocusRequester.safeRequestFocus(): Boolean =
  *
  * When a window opens, the View system hands Compose focus and Compose answers with a search from
  * the top-left corner; that pass lands shortly after the window gains focus and overrides anything
- * requested too early. This waits until the window has focus (a dialog only reports it a little
- * after it is shown), lets that pass land, requests the target, then confirms it a moment later.
- * Returns false when the target is not composed.
+ * requested too early. This asks for the target at once (so no key ever lands on an unfocused
+ * tree), then waits until the window has focus, lets that pass land, asks again and confirms once
+ * more a moment later. Returns false when the target is not composed.
  */
 @Composable
 internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
     val view = LocalView.current
     return remember(view) {
         { target ->
+            val attached = target.safeRequestFocus()
             var waitedMs = 0
-            while (!view.hasWindowFocus() && waitedMs < 1_500) {
+            while (!view.hasWindowFocus() && waitedMs < 600) {
                 delay(16)
                 waitedMs += 16
             }
             withFrameNanos { }
             withFrameNanos { }
-            val attached = target.safeRequestFocus()
+            target.safeRequestFocus()
             delay(120)
             target.safeRequestFocus()
+            if (TV_FOCUS_LOG) android.util.Log.d(
+                TV_FOCUS_TAG,
+                "focus request: attached=$attached windowFocusWait=${waitedMs}ms viewFocused=${view.isFocused} hasWindowFocus=${view.hasWindowFocus()}",
+            )
             attached
         }
     }
 }
+
+internal const val TV_FOCUS_LOG = true
+internal const val TV_FOCUS_TAG = "TandemTvFocus"
+
+/** Lets the screen on top say where focus must go if it is ever lost; the player registers its key surface. */
+internal val LocalTvFocusFallback = staticCompositionLocalOf<MutableState<(() -> Boolean)?>?> { null }
 
 /**
  * Consistent ten-foot focus treatment for TV mode: an animated scale and a high-contrast accent

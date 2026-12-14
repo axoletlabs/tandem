@@ -123,6 +123,11 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     // puts the ring back on the current screen instead of moving blind.
     var rootHasFocus by remember { mutableStateOf(false) }
     var railFocusCount by remember { mutableIntStateOf(0) }
+    val tvFocusFallback = remember { mutableStateOf<(() -> Boolean)?>(null) }
+    val restoreTvFocus: () -> Boolean = {
+        tvFocusFallback.value?.invoke()?.takeIf { it }
+            ?: (tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus())
+    }
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible, layout.tv) {
         if (!layout.tv) focusManager.clearFocus()
     }
@@ -148,7 +153,10 @@ private fun TandemContent(model: TandemModel, state: UiState) {
             if (!requestTvFocus(tvBridge.contentFocus)) requestTvFocus(tvBridge.railFocus)
         }
     }
-    CompositionLocalProvider(LocalTvFocusBridge provides tvBridge.takeIf { layout.tv }) {
+    CompositionLocalProvider(
+        LocalTvFocusBridge provides tvBridge.takeIf { layout.tv },
+        LocalTvFocusFallback provides tvFocusFallback.takeIf { layout.tv },
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -159,7 +167,8 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     if (tvDpad) {
                         // Key presses only reach this handler once the window has focus and its
                         // first focus pass is history, so a direct request is safe here.
-                        tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus()
+                        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "safety net: restoring focus after ${event.key}")
+                        restoreTvFocus()
                         true
                     } else {
                         false

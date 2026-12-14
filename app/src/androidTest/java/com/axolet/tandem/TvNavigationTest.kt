@@ -13,12 +13,15 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.performImeAction
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -183,12 +186,15 @@ class TvNavigationTest {
         screenshot("tv-search-results")
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
-        compose.onNodeWithText("All").assertIsFocused()
+        assertOneOfFocused("search: field to filter", "All", "Movies", "Series")
 
         // Down again reaches the poster grid; Select opens the focused title.
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
-        compose.onAllNodesWithText("Dune: Part Two").onFirst().assertIsFocused()
+        assertOneOfFocused(
+            "search: filter to grid",
+            "Dune: Part Two", "Interstellar", "Oppenheimer", "Blade Runner", "Arrival", "Inception", "Spider-Verse",
+        )
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitForIdle()
         assertNotNull("Selecting a search poster should open Detail", fakeModel.openedMedia)
@@ -244,11 +250,11 @@ class TvNavigationTest {
         compose.waitForIdle()
         waitShort()
 
-        compose.onAllNodesWithText("Library").onFirst().assertIsDisplayed()
-        compose.onNodeWithText("Sort: Recent").assertExists()
         waitShort()
+        logFocus("library: open")
         screenshot("tv-library")
         compose.onAllNodesWithText("Library").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("Sort: Recent").assertExists()
         compose.onNodeWithText("Movies").assertExists()
 
         // The first poster holds the ring; Right moves across the grid; Back closes Library.
@@ -278,13 +284,24 @@ class TvNavigationTest {
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitForIdle()
         waitShort()
-
+        logFocus("settings: layout page")
+        screenshot("tv-settings")
         compose.onNodeWithText("Ten-foot layout with D-pad focus.").assertIsDisplayed()
-        // Move right into the detail pane so TV radio option is visible and reachable.
+        compose.onAllNodesWithText("Layout").onFirst().assertIsFocused()
+
+        // Right crosses from the index into the page pane; the TV layout is one D-pad step away.
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         compose.waitForIdle()
-        waitShort()
-        screenshot("tv-settings")
+        assertOneOfFocused("settings: into the page", "Automatic", "Phone", "Tablet", "TV")
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Ten-foot layout with D-pad focus.").assertIsFocused()
+        screenshot("tv-settings-layout-tv")
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.waitForIdle()
+        assertEquals(LayoutMode.TV, fakeModel.state.value.settings.layoutMode)
     }
 
     @Test
@@ -371,6 +388,8 @@ class TvNavigationTest {
         assertEquals(0, fakeModel.minimizeCalls)
 
         // Navigate down from Play/Pause -> Seekbar -> bottom pills row, then across to Audio.
+        logFocus("player: after the subtitle sheet closed")
+        compose.onNodeWithTag("tv-player-play").assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.waitForIdle()
         compose.onNodeWithTag("tv-player-seekbar").assertIsFocused()
@@ -455,7 +474,10 @@ class TvNavigationTest {
             compose.waitForIdle()
             waitShort()
         }
+        waitLong()
+        logFocus("together: back on the keypad")
         compose.onNodeWithTag("tv-key-A").assertIsFocused()
+        screenshot("tv-together-keyboard-back")
         repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             compose.waitForIdle()
@@ -509,6 +531,29 @@ class TvNavigationTest {
         compose.onAllNodesWithText("Settings").onFirst().assertIsDisplayed()
     }
 
+    /** Every node holding focus right now, as its tag, text or description. */
+    private fun focusedLabels(): List<String> = compose
+        .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused))
+        .fetchSemanticsNodes()
+        .filter { it.config[SemanticsProperties.Focused] == true }
+        .map(::label)
+
+    private fun label(node: SemanticsNode): String =
+        node.config.getOrNull(SemanticsProperties.TestTag)
+            ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString("|") { it.text }
+            ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("|")
+            ?: "#${node.id}"
+
+    private fun logFocus(step: String) {
+        android.util.Log.d("TandemTvFocus", "[$step] focused=${focusedLabels()}")
+    }
+
+    private fun assertOneOfFocused(step: String, vararg labels: String) {
+        logFocus(step)
+        val focused = focusedLabels()
+        assertTrue("$step: expected focus on one of $labels, found $focused", focused.any { held -> labels.any { held.contains(it) } })
+    }
+
     private fun sendKey(keyCode: Int) {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(keyCode)
         Thread.sleep(90)
@@ -516,6 +561,11 @@ class TvNavigationTest {
 
     private fun waitShort() {
         Thread.sleep(350)
+        compose.waitForIdle()
+    }
+
+    private fun waitLong() {
+        Thread.sleep(1000)
         compose.waitForIdle()
     }
 

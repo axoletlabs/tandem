@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -196,11 +197,21 @@ internal fun PlayerScreen(
         }
     }
     BackHandler(enabled = tv && !inPip && !sheetOpen) {
-        // A remote's Back reaches the key handler below first. This path is only for a back that
-        // arrives without a key event, and must not repeat a back the handler already consumed.
+        // A remote's Back reaches the key handler below first. With predictive back enabled the
+        // framework also runs this dispatcher for the same key press; never act on it twice.
         val sinceKey = android.os.SystemClock.uptimeMillis() - lastKeyBackAt
         if (tvLog) android.util.Log.d(TV_LOG_TAG, "BackHandler: sinceKey=$sinceKey controlsVisible=$controlsVisible")
         if (sinceKey > 500) tvBack()
+    }
+    // If anything ever leaves this screen with nothing focused, the shell's safety net brings the
+    // ring straight back here instead of to a screen that is not on the TV.
+    val tvFocusFallback = LocalTvFocusFallback.current
+    DisposableEffect(tvFocusFallback) {
+        val fallback = tvFocusFallback
+        if (tv && fallback != null) {
+            fallback.value = { playFocus.safeRequestFocus() || surfaceFocus.safeRequestFocus() }
+        }
+        onDispose { fallback?.value = null }
     }
 
     val performSeekBy: (Long) -> Unit = { deltaMs ->
