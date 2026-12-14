@@ -157,7 +157,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
                         event.key in TvDirectionKeys
                     if (tvDpad) {
-                        restoreTvFocus()
+                        if (!requestTvFocus(tvBridge.contentFocus)) requestTvFocus(tvBridge.railFocus)
                         true
                     } else {
                         false
