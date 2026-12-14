@@ -74,6 +74,7 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     val cancelSignOut = { confirmSignOut = false }
     WpSheet(onDismiss = onDismiss, onBackToParent = cancelSignOut.takeIf { confirmSignOut }) { sheet ->
         val focusManager = LocalFocusManager.current
+        val tv = LocalTandemLayout.current.tv
         LaunchedEffect(signInSubmitted, account) {
             if (signInSubmitted && account != null) sheet.close()
         }
@@ -101,7 +102,7 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                             state = state,
                             mode = mode,
                             onMode = {
-                                focusManager.clearFocus()
+                                if (!tv) focusManager.clearFocus()
                                 mode = it
                             },
                             email = email,
@@ -115,7 +116,7 @@ fun AccountSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                             passwordFocus = passwordFocus,
                             onNextField = { passwordFocus.requestFocus() },
                             onSubmit = {
-                                focusManager.clearFocus()
+                                if (!tv) focusManager.clearFocus()
                                 signInSubmitted = true
                             },
                         )
@@ -357,12 +358,19 @@ private fun SignInBody(
 private fun LinkSignInPanel(model: TandemModel, state: UiState) {
     val context = LocalContext.current
     val linkSignIn = state.linkSignIn
-    val link = (linkSignIn as? LinkSignIn.Waiting)?.link.orEmpty()
+    val waiting = linkSignIn as? LinkSignIn.Waiting
+    val link = waiting?.link.orEmpty()
+    val signInCode = waiting?.code.orEmpty()
     val failure = linkSignIn as? LinkSignIn.Failed
-    val qrSize = if (LocalTandemLayout.current.short) 120.dp else 176.dp
+    val layout = LocalTandemLayout.current
+    val qrSize = if (layout.short) 120.dp else 176.dp
     val instructions: @Composable () -> Unit = {
+        if (layout.tv && signInCode.isNotBlank()) {
+            RoomCode(signInCode)
+        }
         WpText(
-            "Scan with your camera, or open the link in a browser signed in to Stremio.",
+            if (layout.tv) "Scan the QR code with your phone, or enter this code at the link below."
+            else "Scan with your camera, or open the link in a browser signed in to Stremio.",
             WpType.Sub,
             Wp.SecondaryLabel,
         )

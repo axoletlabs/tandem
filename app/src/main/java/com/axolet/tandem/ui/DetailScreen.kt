@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
@@ -60,6 +64,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -71,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
@@ -92,9 +98,45 @@ fun DetailScreen(model: TandemModel, state: UiState, detail: MediaItem?) {
     val trailers = remember(detail?.id, detail?.trailer, detail?.alternateTrailers) {
         detail?.let { listOfNotNull(it.trailer) + it.alternateTrailers }.orEmpty()
     }
+    val tv = LocalTandemLayout.current.tv
     Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        BoxWithConstraints(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
-            val contentWidth = minOf(maxWidth, 1140.dp, LocalTandemLayout.current.phoneContentLimit)
+        if (tv && detail != null) {
+            val heroArt = detail.background ?: detail.poster
+            if (!heroArt.isNullOrBlank()) {
+                Poster(
+                    heroArt,
+                    Modifier.fillMaxSize(),
+                    shape = RectangleShape,
+                    fadeIn = false,
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            0f to Wp.Canvas.copy(alpha = 0.94f),
+                            0.45f to Wp.Canvas.copy(alpha = 0.80f),
+                            1f to Wp.Canvas.copy(alpha = 0.56f),
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Wp.Canvas.copy(alpha = 0.35f),
+                            0.55f to Wp.Canvas.copy(alpha = 0.65f),
+                            1f to Wp.Canvas,
+                        ),
+                    ),
+                )
+            }
+        }
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .safeHorizontalPadding()
+                .then(if (tv) Modifier.padding(horizontal = 48.dp, vertical = 27.dp) else Modifier),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val contentWidth = if (tv) maxWidth else minOf(maxWidth, 1140.dp, LocalTandemLayout.current.phoneContentLimit)
             Column(Modifier.width(contentWidth).fillMaxHeight()) {
                 if (detail == null && state.loadingDetail) {
                     DetailSkeleton(onBack = model::closeDetail)
@@ -195,11 +237,24 @@ private fun DetailContent(
         }
     }
     val layout = LocalTandemLayout.current
+    val tv = layout.tv
     val wide = layout.supportsTwoPanes
-    val artworkWidth = if (wide) (contentWidth * 0.37f).coerceIn(180.dp, 420.dp) else 0.dp
+    val artworkWidth = when {
+        tv -> (contentWidth * 0.28f).coerceIn(200.dp, 300.dp)
+        wide -> (contentWidth * 0.37f).coerceIn(180.dp, 420.dp)
+        else -> 0.dp
+    }
+    val primaryActionFocus = remember(detail.id) { FocusRequester() }
+    val overlayOpen = state.sourceSheet || state.roomSheet || panel != null || episodeMenu != null
+    LaunchedEffect(tv, detail.id, overlayOpen, state.playback.visible) {
+        if (tv && !overlayOpen && !state.playback.visible) {
+            delay(80)
+            primaryActionFocus.safeRequestFocus()
+        }
+    }
     // Keep the list and its item keys in place when the artwork moves out of the scroll.
     val listState = key(detail.id) { rememberLazyListState() }
-    if (wide) {
+    if (wide && !tv) {
         DetailControls(
             onBack = model::closeDetail,
             modifier = Modifier.statusBarsPadding(),
@@ -209,7 +264,12 @@ private fun DetailContent(
     Box(Modifier.fillMaxSize().navigationBarsPadding()) {
         if (wide) {
             BoxWithConstraints(
-                Modifier.width(artworkWidth).fillMaxHeight().padding(horizontal = 24.dp, vertical = 12.dp),
+                Modifier.width(artworkWidth).fillMaxHeight().padding(
+                    start = if (tv) 0.dp else 24.dp,
+                    end = if (tv) 28.dp else 24.dp,
+                    top = if (tv) 4.dp else 12.dp,
+                    bottom = 12.dp,
+                ),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 val posterWidth = minOf(maxWidth, maxHeight * (2f / 3f), 328.dp)
@@ -217,8 +277,9 @@ private fun DetailContent(
             }
         }
         LazyColumn(
-            Modifier.padding(start = artworkWidth).widthIn(max = 760.dp).fillMaxSize(),
+            Modifier.padding(start = artworkWidth).widthIn(max = if (tv) 820.dp else 760.dp).fillMaxSize(),
             state = listState,
+            contentPadding = if (tv) PaddingValues(bottom = 24.dp) else PaddingValues(0.dp),
         ) {
             if (!wide) {
                 item(key = "banner") {
@@ -230,21 +291,44 @@ private fun DetailContent(
                     WpText(
                         detail.name,
                         WpType.LargeTitle,
-                        modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 10.dp)
+                        modifier = Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = if (tv) 4.dp else 10.dp)
                             .semantics { heading() },
                     )
                 }
                 DetailFacts(detail, onImdb = { model.openImdb(detail.id) }, alignStart = wide)
-                DetailPlaybackActions(
-                    detail = detail,
-                    isGuest = isGuest,
-                    canContinue = continueEntry != null,
-                    selectedEpisode = selectedEpisode,
-                ) {
-                    when {
-                        isGuest -> model.requestMovie(detail)
-                        continueEntry != null -> model.resumeContinue(continueEntry)
-                        else -> model.showSources()
+                if (tv) {
+                    TvDetailActionRow(
+                        detail = detail,
+                        isGuest = isGuest,
+                        canContinue = continueEntry != null,
+                        selectedEpisode = selectedEpisode,
+                        inLibrary = inLibrary,
+                        isWatched = isWatched,
+                        primaryFocus = primaryActionFocus,
+                        onPlay = {
+                            when {
+                                isGuest -> model.requestMovie(detail)
+                                continueEntry != null -> model.resumeContinue(continueEntry)
+                                else -> model.showSources()
+                            }
+                        },
+                        onSources = if (!isGuest) model::showSources else null,
+                        onToggleLibrary = { model.toggleLibrary(detail) },
+                        onToggleWatched = { model.toggleWatched(titleWatchedKey, detail) },
+                        onOpenTrailer = onOpenTrailer,
+                    )
+                } else {
+                    DetailPlaybackActions(
+                        detail = detail,
+                        isGuest = isGuest,
+                        canContinue = continueEntry != null,
+                        selectedEpisode = selectedEpisode,
+                    ) {
+                        when {
+                            isGuest -> model.requestMovie(detail)
+                            continueEntry != null -> model.resumeContinue(continueEntry)
+                            else -> model.showSources()
+                        }
                     }
                 }
             }
@@ -338,9 +422,11 @@ private fun DetailContent(
         DetailPanel.Overview -> detail.description?.let { description ->
             DetailReadingSheet(title = "Overview", onDismiss = { panel = null }) {
                 item {
-                    InsetGroup {
-                        GroupRow {
-                            WpText(description, WpType.Body, modifier = Modifier.padding(vertical = 14.dp))
+                    TvFocusableCard {
+                        InsetGroup {
+                            GroupRow {
+                                WpText(description, WpType.Body, modifier = Modifier.padding(vertical = 14.dp))
+                            }
                         }
                     }
                 }
@@ -512,19 +598,23 @@ private fun ImdbLink(rating: String?, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     Row(
         Modifier
-            .heightIn(min = WpMetrics.MinTouch)
+            .heightIn(min = if (tv) 40.dp else WpMetrics.MinTouch)
             .pressScale(pressed, minScale = 0.94f)
+            .tvFocus(shape = RoundedCornerShape(8.dp), scale = 1.04f, focusedBackground = Wp.Raised)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
                 haptics.tap()
                 onClick()
-            },
+            }
+            .padding(horizontal = if (tv) 8.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WpText(listOfNotNull("IMDb", rating).joinToString(" "), WpType.Caption, Wp.Accent, maxLines = 1)
-        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(11.dp))
+        Icon(WpIcons.ArrowUpRight, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(if (tv) 14.dp else 11.dp))
     }
 }
 
@@ -544,21 +634,29 @@ private fun EpisodeCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
+            .heightIn(min = if (tv) 76.dp else 62.dp)
+            .tvFocus(shape = RoundedCornerShape(14.dp), insetRing = true, focusedBackground = Wp.Raised)
             .background(if (pressed) Wp.Pressed else Color.Transparent)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = {
-                    haptics.tap()
-                    onPlay()
-                },
-                onLongClick = {
-                    haptics.tap()
-                    onLongPress()
+            .then(
+                if (tv) {
+                    Modifier.clickable(interactionSource = interaction, indication = null) { onPlay() }
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = {
+                            haptics.tap()
+                            onPlay()
+                        },
+                        onLongClick = {
+                            haptics.tap()
+                            onLongPress()
+                        },
+                    )
                 },
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -725,6 +823,72 @@ private fun BannerTitle(detail: MediaItem, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvDetailActionRow(
+    detail: MediaItem,
+    isGuest: Boolean,
+    canContinue: Boolean,
+    selectedEpisode: Episode?,
+    inLibrary: Boolean,
+    isWatched: Boolean,
+    primaryFocus: FocusRequester,
+    onPlay: () -> Unit,
+    onSources: (() -> Unit)?,
+    onToggleLibrary: () -> Unit,
+    onToggleWatched: () -> Unit,
+    onOpenTrailer: (() -> Unit)?,
+) {
+    val playLabel = when {
+        isGuest -> "Ask host to play"
+        canContinue -> "Continue"
+        detail.videos.isEmpty() || selectedEpisode == null -> "Play"
+        else -> "Play S${selectedEpisode.season}E${selectedEpisode.episode}"
+    }
+    FlowRow(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = WpMetrics.ScreenMargin)
+            .padding(top = 14.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PrimaryButton(
+            text = playLabel,
+            onClick = onPlay,
+            modifier = Modifier
+                .widthIn(min = 160.dp)
+                .focusRequester(primaryFocus)
+                .testTag("tv-detail-play"),
+        )
+        if (onSources != null) {
+            QuietButton(
+                text = "Sources",
+                onClick = onSources,
+                modifier = Modifier.testTag("tv-detail-sources"),
+            )
+        }
+        QuietButton(
+            text = if (inLibrary) "In library" else "Library",
+            onClick = onToggleLibrary,
+            modifier = Modifier.testTag("tv-detail-library"),
+        )
+        QuietButton(
+            text = if (isWatched) "Watched" else "Mark watched",
+            onClick = onToggleWatched,
+            modifier = Modifier.testTag("tv-detail-watched"),
+        )
+        if (onOpenTrailer != null) {
+            CircleIconButton(
+                icon = WpIcons.Trailer,
+                contentDescription = "Watch trailer",
+                onClick = onOpenTrailer,
+                size = 56.dp,
+            )
+        }
+    }
+}
+
 @Composable
 private fun DetailPlaybackActions(
     detail: MediaItem,
@@ -835,21 +999,23 @@ private fun WatchedIcon(watched: Boolean) {
 private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = seasons.indexOf(selected).coerceAtLeast(0))
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     LazyRow(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         state = listState,
-        contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = WpMetrics.ScreenMargin, vertical = if (tv) 6.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp),
     ) {
         items(seasons, key = { it }) { season ->
             val isSelected = season == selected
-            val shape = RoundedCornerShape(9.dp)
+            val shape = RoundedCornerShape(if (tv) 11.dp else 9.dp)
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             Box(
                 Modifier
-                    .heightIn(min = WpMetrics.MinTouch)
+                    .heightIn(min = if (tv) 50.dp else WpMetrics.MinTouch)
                     .pressScale(pressed, minScale = 0.94f)
+                    .tvFocus(shape = shape, scale = 1.05f, focusedBackground = Wp.Raised)
                     .selectable(
                         selected = isSelected,
                         interactionSource = interaction,
@@ -870,7 +1036,7 @@ private fun SeasonPicker(seasons: List<Int>, selected: Int, onSelect: (Int) -> U
                         .clip(shape)
                         .background(if (isSelected) Wp.Raised else Wp.Group)
                         .then(if (isSelected) Modifier.border(1.dp, Wp.Accent, shape) else Modifier)
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        .padding(horizontal = if (tv) 16.dp else 13.dp, vertical = if (tv) 10.dp else 8.dp),
                 )
             }
         }

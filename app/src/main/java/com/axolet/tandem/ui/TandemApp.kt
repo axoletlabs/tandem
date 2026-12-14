@@ -64,12 +64,14 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -108,7 +110,10 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     val layout = LocalTandemLayout.current
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(state.detail?.id, state.tab, state.playback.visible) { focusManager.clearFocus() }
+    val tvBridge = remember { TvFocusBridge() }
+    LaunchedEffect(state.detail?.id, state.tab, state.playback.visible, layout.tv) {
+        if (!layout.tv) focusManager.clearFocus()
+    }
 
     // Hoisted so switching tabs does not throw the feed's scroll position away with the subtree.
     val discoverList = androidx.compose.runtime.saveable.rememberSaveable(
@@ -119,126 +124,165 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     LaunchedEffect(layout) { discoverMenu.active = null }
     val playerFullscreen = state.playback.visible
     val detailVisible = state.detailOpen && !playerFullscreen
+    val anyModalOpen = state.sourceSheet || state.roomSheet || state.accountSheet ||
+        state.addonSheet || state.subtitleSheet || state.updateSheet || (!layout.tv && state.libraryOpen)
     LaunchedEffect(state.tab, detailVisible, playerFullscreen, inPip) {
         if (state.tab != AppTab.DISCOVER || detailVisible || playerFullscreen || inPip) {
             discoverMenu.active = null
         }
     }
-    Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
-        Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = layout.phoneContentLimit).fillMaxSize()) {
-                Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
-                    when (state.tab) {
-                        AppTab.DISCOVER -> DiscoverScreen(
-                            model,
-                            DiscoverFeedState(
-                                rails = state.rails,
-                                postersEnabled = !state.detailOpen,
-                                loadingHome = state.loadingHome,
-                                homeError = state.homeError,
-                                library = state.library,
-                                continueWatching = state.continueWatching,
-                                continueDetailsOnTap = state.continueDetailsOnTap,
-                                watched = state.watched,
-                                inProgressIds = state.inProgressIds,
-                                settingsLoaded = state.settingsLoaded,
-                            ),
-                            discoverList,
-                            discoverMenu,
-                        )
-                        AppTab.SEARCH -> SearchScreen(model, state)
-                        AppTab.PARTY -> TogetherScreen(model, state)
-                        AppTab.SETTINGS -> SettingsScreen(model, state)
-                    }
-                }
-                if (!inPip) {
-                    val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
-                    TabBar(model, state.tab, Modifier.align(alignment))
-                }
+    LaunchedEffect(layout.tv, state.tab, state.libraryOpen, detailVisible, playerFullscreen, anyModalOpen) {
+        if (layout.tv && !detailVisible && !playerFullscreen && !anyModalOpen) {
+            delay(80)
+            if (!tvBridge.contentFocus.safeRequestFocus()) {
+                tvBridge.railFocus.safeRequestFocus()
             }
         }
+    }
+    CompositionLocalProvider(LocalTvFocusBridge provides tvBridge.takeIf { layout.tv }) {
+        Box(Modifier.fillMaxSize().background(Wp.Canvas)) {
+            if (!layout.tv || (!detailVisible && !playerFullscreen)) {
+                Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = layout.phoneContentLimit).fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().padding(start = if (inPip) 0.dp else layout.railWidth).clipToBounds()) {
+                            if (layout.tv && state.libraryOpen) {
+                                TvLibraryScreen(model, state)
+                            } else {
+                                when (state.tab) {
+                                    AppTab.DISCOVER -> DiscoverScreen(
+                                        model,
+                                        DiscoverFeedState(
+                                            rails = state.rails,
+                                            postersEnabled = !state.detailOpen,
+                                            loadingHome = state.loadingHome,
+                                            homeError = state.homeError,
+                                            library = state.library,
+                                            continueWatching = state.continueWatching,
+                                            continueDetailsOnTap = state.continueDetailsOnTap,
+                                            watched = state.watched,
+                                            inProgressIds = state.inProgressIds,
+                                            settingsLoaded = state.settingsLoaded,
+                                        ),
+                                        discoverList,
+                                        discoverMenu,
+                                    )
+                                    AppTab.SEARCH -> SearchScreen(model, state)
+                                    AppTab.PARTY -> TogetherScreen(model, state)
+                                    AppTab.SETTINGS -> SettingsScreen(model, state)
+                                }
+                            }
+                        }
+                        if (!inPip) {
+                            val alignment = if (layout.wide) Alignment.TopStart else Alignment.BottomCenter
+                            TabBar(model, state.tab, state.libraryOpen, Modifier.align(alignment))
+                        }
+                    }
+                }
+            }
 
-        var playerSheet by rememberSaveable(playerFullscreen) { mutableStateOf<PlayerSheet?>(null) }
-        var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
-        state.detail?.let { lastDetail = it }
-        // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
-        BackHandler(
-            enabled = !inPip && !state.sourceSheet && !state.roomSheet &&
-                (detailVisible || playerFullscreen && playerSheet == null),
-        ) {
-            if (playerFullscreen) model.minimizePlayer() else model.closeDetail()
-        }
+            var playerSheet by rememberSaveable(playerFullscreen) { mutableStateOf<PlayerSheet?>(null) }
+            var lastDetail by remember { mutableStateOf<MediaItem?>(null) }
+            state.detail?.let { lastDetail = it }
+            // Register screen Back before any in-window sheet or menu so an open overlay gets it first.
+            BackHandler(
+                enabled = !inPip && !state.sourceSheet && !state.roomSheet &&
+                    (detailVisible || (playerFullscreen && !layout.tv && playerSheet == null)),
+            ) {
+                if (playerFullscreen) model.minimizePlayer() else model.closeDetail()
+            }
+            BackHandler(
+                enabled = layout.tv && !inPip && !detailVisible && !playerFullscreen && !anyModalOpen &&
+                    (state.libraryOpen || state.tab != AppTab.DISCOVER),
+            ) {
+                if (state.libraryOpen) {
+                    model.closeLibrary()
+                } else {
+                    model.selectTab(AppTab.DISCOVER)
+                }
+            }
 
-        key(state.tab) { AnimatedVisibility(
-            visible = detailVisible,
-            modifier = if (layout.expanded) Modifier.safeHorizontalPadding().padding(start = layout.railWidth).clipToBounds() else Modifier,
-            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it },
-            exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it },
-        ) {
-            DetailScreen(model, state, state.detail ?: lastDetail)
-        } }
+            key(state.tab, state.libraryOpen) {
+                AnimatedVisibility(
+                    visible = detailVisible,
+                    modifier = if (layout.expanded && !layout.tv) {
+                        Modifier.safeHorizontalPadding().padding(start = layout.railWidth).clipToBounds()
+                    } else {
+                        Modifier
+                    },
+                    enter = if (layout.tv) fadeIn(tween(150)) else slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it },
+                    exit = if (layout.tv) fadeOut(tween(120)) else slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it },
+                ) {
+                    DetailScreen(model, state, state.detail ?: lastDetail)
+                }
+            }
 
-        AnimatedVisibility(
-            visible = playerFullscreen,
-            enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
-                fadeIn(tween(160)),
-            exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } +
-                fadeOut(tween(180)),
-        ) {
-            PlayerScreen(model, state, playerSheet, onSheet = { playerSheet = it })
-        }
+            AnimatedVisibility(
+                visible = playerFullscreen,
+                enter = if (layout.tv) fadeIn(tween(140)) else slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
+                    fadeIn(tween(160)),
+                exit = if (layout.tv) fadeOut(tween(140)) else slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } +
+                    fadeOut(tween(180)),
+            ) {
+                PlayerScreen(model, state, playerSheet, onSheet = { playerSheet = it })
+            }
 
-        // Screen-level sheets share the same chrome and scrim from any tab.
-        if (!inPip) {
-            SourceSheet(model, state)
-            RoomSheet(model, state)
-            if (state.libraryOpen) LibrarySheet(model, state, onDismiss = model::closeLibrary)
-            if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
-            if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
-            if (state.subtitleSheet && !playerFullscreen) SubtitleAppearanceSheet(
-                style = state.settings.subtitles,
-                onChange = model::updateSubtitleStyle,
-                onDismiss = { model.showSubtitleSettings(false) },
+            // Screen-level sheets share the same chrome and scrim from any tab.
+            if (!inPip) {
+                SourceSheet(model, state)
+                RoomSheet(model, state)
+                if (state.libraryOpen && !layout.tv) LibrarySheet(model, state, onDismiss = model::closeLibrary)
+                if (state.accountSheet) AccountSheet(model, state, onDismiss = { model.showAccount(false) })
+                if (state.addonSheet) AddonsSheet(model, state, onDismiss = { model.showAddons(false) })
+                if (state.subtitleSheet && !playerFullscreen) SubtitleAppearanceSheet(
+                    style = state.settings.subtitles,
+                    onChange = model::updateSubtitleStyle,
+                    onDismiss = { model.showSubtitleSettings(false) },
+                )
+                if (state.updateSheet) UpdateSheet(
+                    model = model,
+                    state = state,
+                    onDismiss = { model.showUpdateSheet(false) },
+                )
+            }
+
+            if (!inPip) ToastOverlay(
+                message = state.message,
+                onTimeout = model::clearMessage,
+                modifier = Modifier.align(Alignment.TopCenter),
             )
-            if (state.updateSheet) UpdateSheet(
-                model = model,
+
+            if (!inPip) RequestToast(
+                model,
+                state.requestToast,
+                Modifier.align(if (layout.tv) Alignment.TopEnd else Alignment.TopCenter),
+            )
+
+            // One quiet line on Home that a newer build exists. It never blocks, leaves on its own,
+            // and a tap opens the update popup directly, notes and all.
+            if (!inPip) UpdateNotice(
                 state = state,
-                onDismiss = { model.showUpdateSheet(false) },
+                onOpen = { model.showUpdateSheet(true) },
+                modifier = Modifier.align(Alignment.TopCenter),
             )
-        }
 
-        if (!inPip) ToastOverlay(
-            message = state.message,
-            onTimeout = model::clearMessage,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
-
-        if (!inPip) RequestToast(model, state.requestToast, Modifier.align(Alignment.TopCenter))
-
-        // One quiet line on Home that a newer build exists. It never blocks, leaves on its own,
-        // and a tap opens the update popup directly, notes and all.
-        if (!inPip) UpdateNotice(
-            state = state,
-            onOpen = { model.showUpdateSheet(true) },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
-
-        if (!state.detailOpen) discoverMenu.active?.let { selection ->
-            DiscoverPosterMenu(selection, discoverMenu.layer, onDismiss = { discoverMenu.active = null })
+            if (!state.detailOpen && !layout.tv) discoverMenu.active?.let { selection ->
+                DiscoverPosterMenu(selection, discoverMenu.layer, onDismiss = { discoverMenu.active = null })
+            }
         }
     }
 }
 
-/** The four destinations share their actions and semantics across both placements. */
+/** The four destinations share their actions and semantics across both placements; TV adds Library. */
 @Composable
-private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
+private fun TabBar(model: TandemModel, selected: AppTab, libraryOpen: Boolean, modifier: Modifier) {
     val layout = LocalTandemLayout.current
     val short = layout.short
+    val bridge = LocalTvFocusBridge.current
     var lastSearchTap by remember { mutableLongStateOf(0L) }
     val select: (AppTab) -> Unit = { tab ->
         if (tab == AppTab.SEARCH) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (selected == tab || now - lastSearchTap < 400L) model.focusSearch()
+            if (!layout.tv && (selected == tab || now - lastSearchTap < 400L)) model.focusSearch()
             else model.selectTab(tab)
             lastSearchTap = now
         } else {
@@ -251,7 +295,56 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
         Triple(AppTab.PARTY, "Together", WpIcons.Together),
         Triple(AppTab.SETTINGS, "Settings", WpIcons.Settings),
     )
-    if (layout.wide) {
+    if (layout.tv) {
+        Column(
+            modifier
+                .width(layout.railWidth)
+                .padding(start = 24.dp, end = 8.dp, top = layout.overscanVertical, bottom = layout.overscanVertical)
+                .verticalScroll(rememberScrollState())
+                .selectableGroup(),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier.padding(start = 10.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    Image(
+                        painterResource(R.drawable.tandem_foreground),
+                        contentDescription = null,
+                        modifier = Modifier.requiredSize(52.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                WpText("Tandem", WpType.Title, Wp.Label, maxLines = 1)
+            }
+            val tvDestinations = listOf(
+                Triple("Discover", WpIcons.Discover, !libraryOpen && selected == AppTab.DISCOVER) to { select(AppTab.DISCOVER) },
+                Triple("Search", WpIcons.Search, !libraryOpen && selected == AppTab.SEARCH) to { select(AppTab.SEARCH) },
+                Triple("Library", WpIcons.Bookmark, libraryOpen) to { model.openLibrary() },
+                Triple("Together", WpIcons.Together, !libraryOpen && selected == AppTab.PARTY) to { select(AppTab.PARTY) },
+                Triple("Settings", WpIcons.Settings, !libraryOpen && selected == AppTab.SETTINGS) to { select(AppTab.SETTINGS) },
+            )
+            tvDestinations.forEach { (item, onClick) ->
+                val (label, icon, isSelected) = item
+                TvRailItem(
+                    label = label,
+                    icon = icon,
+                    isSelected = isSelected,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tv-rail-${label.lowercase()}")
+                        .then(
+                            if (isSelected && bridge != null) Modifier.focusRequester(bridge.railFocus)
+                            else Modifier,
+                        )
+                        .tvRightToContent(),
+                    onClick = onClick,
+                )
+            }
+        }
+    } else if (layout.wide) {
         Column(
             modifier
                 .width(layout.railWidth)
@@ -289,6 +382,51 @@ private fun TabBar(model: TandemModel, selected: AppTab, modifier: Modifier) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvRailItem(
+    label: String,
+    icon: ImageVector,
+    isSelected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    val iconColor = if (isSelected || focused) Wp.Accent else Wp.SecondaryLabel
+    val textColor = if (isSelected || focused) Wp.Label else Wp.SecondaryLabel
+    Row(
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .tvFocus(
+                shape = WpButtonShape,
+                scale = 1.03f,
+                focusedBackground = Wp.Raised,
+                onFocusChange = { focused = it },
+            )
+            .clip(WpButtonShape)
+            .background(if (isSelected) Wp.Accent.copy(alpha = 0.16f) else Color.Transparent)
+            .selectable(
+                selected = isSelected,
+                role = Role.Tab,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        WpText(
+            label,
+            WpType.SubMedium,
+            textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -365,13 +503,18 @@ private fun RequestToast(model: TandemModel, request: GuestRequest?, modifier: M
         delay(remaining)
         model.dismissRequestToast()
     }
+    val tv = LocalTandemLayout.current.tv
     AnimatedContent(
         targetState = request,
         modifier = modifier
             .zIndex(4f)
             .statusBarsPadding()
             .safeHorizontalPadding()
-            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+            .padding(
+                top = if (tv) 27.dp else 8.dp,
+                start = 16.dp,
+                end = if (tv) 48.dp else 16.dp,
+            )
             .widthIn(max = 440.dp),
         contentAlignment = Alignment.TopCenter,
         contentKey = { it?.id },
@@ -415,6 +558,7 @@ private fun RequestToastCard(model: TandemModel, request: GuestRequest) {
         drain.snapTo(1f)
         drain.animateTo(0f, tween(remaining.toInt().coerceAtLeast(1), easing = LinearEasing))
     }
+    val tv = LocalTandemLayout.current.tv
     Column(
         Modifier
             .fillMaxWidth()
@@ -433,30 +577,32 @@ private fun RequestToastCard(model: TandemModel, request: GuestRequest) {
             .background(Wp.Raised)
             .border(0.5.dp, Wp.Label.copy(alpha = 0.10f), WpGroupShape)
             .semantics { liveRegion = LiveRegionMode.Polite }
-            .pointerInput(request.id) {
-                detectVerticalDragGestures(
-                    onDragStart = { dragging = true },
-                    onVerticalDrag = { change, amount ->
-                        change.consume()
-                        val proposed = if (dragY >= 0f && amount > 0f) dragY + amount * 0.35f else dragY + amount
-                        // Up leaves freely. Down resists, so a miss still feels attached to the top.
-                        dragY = proposed.coerceIn(-280f, 28f)
-                    },
-                    onDragEnd = {
-                        dragging = false
-                        if (dragY < -72f) {
-                            flung = true
-                            model.dismissRequestToast()
-                        } else {
-                            dragY = 0f
-                        }
-                    },
-                    onDragCancel = {
-                        dragging = false
-                        if (!flung) dragY = 0f
-                    },
-                )
-            },
+            .then(
+                if (tv) Modifier else Modifier.pointerInput(request.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragging = true },
+                        onVerticalDrag = { change, amount ->
+                            change.consume()
+                            val proposed = if (dragY >= 0f && amount > 0f) dragY + amount * 0.35f else dragY + amount
+                            // Up leaves freely. Down resists, so a miss still feels attached to the top.
+                            dragY = proposed.coerceIn(-280f, 28f)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            if (dragY < -72f) {
+                                flung = true
+                                model.dismissRequestToast()
+                            } else {
+                                dragY = 0f
+                            }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            if (!flung) dragY = 0f
+                        },
+                    )
+                },
+            ),
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -538,10 +684,12 @@ private fun ToastChoice(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     Box(
         modifier
             .pressScale(pressed)
-            .height(42.dp)
+            .height(if (tv) 48.dp else 42.dp)
+            .tvFocus(shape = WpButtonShape, scale = 1.03f)
             .clip(WpButtonShape)
             .background(if (pressed) pressedContainer else container)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button) {

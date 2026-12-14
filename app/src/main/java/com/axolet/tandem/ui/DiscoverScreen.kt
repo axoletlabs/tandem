@@ -2,6 +2,8 @@
 
 package com.axolet.tandem.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -29,16 +31,23 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -53,6 +62,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.axolet.tandem.data.CatalogRail
 import com.axolet.tandem.data.ContinueItem
 import com.axolet.tandem.data.MediaItem
@@ -84,6 +94,25 @@ internal data class DiscoverShelves(
 )
 
 internal fun discoverShelves(width: Dp, height: Dp, layout: TandemLayout): DiscoverShelves {
+    if (layout.tv) {
+        val gutter = 28.dp
+        val gap = 20.dp
+        val fullPosters = when {
+            width >= 1060.dp -> 6
+            width >= 720.dp -> 5
+            else -> 4
+        }
+        val fittingWidth = (width - gutter - gap * fullPosters) / (fullPosters + 0.25f)
+        val posterWidth = fittingWidth.coerceIn(128.dp, 164.dp)
+        return DiscoverShelves(
+            posterWidth = posterWidth,
+            gutter = gutter,
+            posterGap = gap,
+            sectionGap = 24.dp,
+            short = false,
+            placeholderCount = fullPosters + 1,
+        )
+    }
     val wide = layout.wide
     val short = wide && layout.short
     val gutter = when {
@@ -140,7 +169,11 @@ internal fun DiscoverScreen(
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val shelves = discoverShelves(maxWidth, maxHeight, layout)
-            val topPadding = if (layout.wide && !shelves.short) 22.dp else 10.dp
+            val topPadding = when {
+                layout.tv -> layout.overscanVertical
+                layout.wide && !shelves.short -> 22.dp
+                else -> 10.dp
+            }
             // Keep the starting scroll position for real shelves when their placeholders go away.
             if (!state.settingsLoaded) {
                 Column(
@@ -193,27 +226,61 @@ private fun DiscoverFeed(
             watchlistAction(item),
         )
     }
+    val layout = LocalTandemLayout.current
+    val firstSectionKey = when {
+        state.continueWatching.isNotEmpty() -> "continue-watching"
+        state.library.isNotEmpty() -> "library"
+        else -> state.rails.firstOrNull { !it.loading && it.items.isNotEmpty() }?.key
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("discover-feed"),
-        contentPadding = PaddingValues(top = topPadding, bottom = rememberTabBarPadding().calculateBottomPadding()),
+        contentPadding = PaddingValues(
+            top = topPadding,
+            bottom = if (layout.tv) 40.dp else rememberTabBarPadding().calculateBottomPadding(),
+        ),
         verticalArrangement = Arrangement.spacedBy(shelves.sectionGap),
     ) {
         if (state.continueWatching.isNotEmpty()) {
             item(key = "continue-watching") {
-                ContinueRail(state.continueWatching, state.continueDetailsOnTap, model, titleActions, menu, shelves, state.postersEnabled)
+                ContinueRail(
+                    state.continueWatching,
+                    state.continueDetailsOnTap,
+                    model,
+                    titleActions,
+                    menu,
+                    shelves,
+                    state.postersEnabled,
+                    isPrimarySection = firstSectionKey == "continue-watching",
+                )
             }
         }
         if (state.library.isNotEmpty()) {
             item(key = "library") {
-                LibraryRail(state.library, model, titleActions, menu, shelves, state.postersEnabled)
+                LibraryRail(
+                    state.library,
+                    model,
+                    titleActions,
+                    menu,
+                    shelves,
+                    state.postersEnabled,
+                    isPrimarySection = firstSectionKey == "library",
+                )
             }
         }
         if (state.rails.isEmpty() && state.loadingHome) {
             items(3, key = { "loading-rail-$it" }) { LoadingRail(shelves) }
         } else {
             items(state.rails, key = { it.key }) { rail ->
-                RailSection(rail, model, titleActions, menu, shelves, state.postersEnabled)
+                RailSection(
+                    rail,
+                    model,
+                    titleActions,
+                    menu,
+                    shelves,
+                    state.postersEnabled,
+                    isPrimarySection = firstSectionKey == rail.key,
+                )
             }
         }
         if (state.rails.isEmpty() && !state.loadingHome) {
@@ -239,10 +306,12 @@ private fun ContinueRail(
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
     postersEnabled: Boolean,
+    isPrimarySection: Boolean,
 ) {
+    val bridge = LocalTvFocusBridge.current
     DiscoverShelf("Continue watching", shelves) {
         ShelfPosters(shelves) {
-            items(entries, key = { it.item.id }) { entry ->
+            itemsIndexed(entries, key = { _, entry -> entry.item.id }) { index, entry ->
                 DiscoverPoster(
                     item = entry.item,
                     enabled = postersEnabled,
@@ -251,6 +320,15 @@ private fun ContinueRail(
                     menu = menu,
                     onOpen = { model.openContinue(entry) },
                     openLabel = if (entry.item.id in detailsOnTap) "View details" else "Resume",
+                    modifier = Modifier
+                        .tvLeftToRail(enabled = index == 0)
+                        .then(
+                            if (isPrimarySection && index == 0 && bridge != null) {
+                                Modifier.focusRequester(bridge.contentFocus)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     buildList {
                         add(DiscoverMenuAction("Resume", WpIcons.Play) { model.resumeContinue(entry) })
@@ -276,6 +354,7 @@ private fun DiscoverPoster(
     posterWidth: Dp,
     resume: ContinueItem? = null,
     openLabel: String = "View details",
+    modifier: Modifier = Modifier,
     menuActions: () -> List<DiscoverMenuAction>,
 ) {
     val anchor = remember { DiscoverPosterAnchor() }
@@ -283,57 +362,105 @@ private fun DiscoverPoster(
         onDispose { if (menu.active?.anchor === anchor) menu.active = null }
     }
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressScale by pressScaleState(pressed, minScale = 0.97f)
+    val pressScale by pressScaleState(pressed && !tv, minScale = 0.97f)
+    var focused by remember { mutableStateOf(false) }
+    val focusScale by animateFloatAsState(
+        targetValue = if (tv && focused) 1.07f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "discover-poster-focus",
+    )
     Column(
-        Modifier
+        modifier
             .width(posterWidth)
             .onGloballyPositioned { anchor.coordinates = it }
             .then(if (enabled) Modifier else Modifier.clearAndSetSemantics { })
-            .combinedClickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = openLabel,
-                onLongClickLabel = "Show actions",
-                onLongClick = {
-                    val coordinates = anchor.coordinates
-                    if (enabled && menu.active == null && coordinates != null && coordinates.isAttached) {
-                        val bounds = coordinates.boundsInRoot()
-                        if (!bounds.isEmpty) {
-                            haptics.confirm()
-                            menu.active = DiscoverPosterSelection(
-                                item.name, anchor, coordinates.positionInRoot(), bounds,
-                                coordinates.size, pressScale, menuActions(),
-                            )
+            .then(
+                if (tv) {
+                    Modifier
+                        .zIndex(if (focused) 1f else 0f)
+                        .graphicsLayer {
+                            scaleX = focusScale
+                            scaleY = focusScale
                         }
-                    }
-                },
-                onClick = {
-                    if (enabled && menu.active == null) {
-                        haptics.tap()
-                        onOpen()
-                    }
+                        .onFocusChanged { focused = it.isFocused }
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = openLabel,
+                        ) {
+                            if (enabled) onOpen()
+                        }
+                } else {
+                    Modifier
+                        .combinedClickable(
+                            enabled = enabled,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = openLabel,
+                            onLongClickLabel = "Show actions",
+                            onLongClick = {
+                                val coordinates = anchor.coordinates
+                                if (enabled && menu.active == null && coordinates != null && coordinates.isAttached) {
+                                    val bounds = coordinates.boundsInRoot()
+                                    if (!bounds.isEmpty) {
+                                        haptics.confirm()
+                                        menu.active = DiscoverPosterSelection(
+                                            item.name, anchor, coordinates.positionInRoot(), bounds,
+                                            coordinates.size, pressScale, menuActions(),
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                if (enabled && menu.active == null) {
+                                    haptics.tap()
+                                    onOpen()
+                                }
+                            },
+                        )
+                        .drawWithContent {
+                            // Keep the anchor in layout coordinates. The overlay takes over the
+                            // exact pressed transform and is the only place that draws this layer.
+                            if (menu.active?.anchor === anchor) {
+                                menu.layer.record { this@drawWithContent.drawContent() }
+                            } else {
+                                scale(pressScale) { this@drawWithContent.drawContent() }
+                            }
+                        }
                 },
             )
             .semantics {
                 if (resume != null) stateDescription = "${(resume.fraction * 100).toInt()} percent watched"
-            }
-            .drawWithContent {
-                // Keep the anchor in layout coordinates. The overlay takes over the
-                // exact pressed transform and is the only place that draws this layer.
-                if (menu.active?.anchor === anchor) {
-                    menu.layer.record { this@drawWithContent.drawContent() }
-                } else {
-                    scale(pressScale) { this@drawWithContent.drawContent() }
-                }
             },
     ) {
-        DiscoverArtwork(item.poster, resume?.fraction, contentDescription = item.name.takeIf { resume == null })
-        Spacer(Modifier.height(7.dp))
-        WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(
+            Modifier.then(
+                if (tv && focused) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawTvFocusRing(WpPosterShape)
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        ) {
+            DiscoverArtwork(item.poster, resume?.fraction, contentDescription = item.name.takeIf { resume == null })
+        }
+        Spacer(Modifier.height(if (tv) 9.dp else 7.dp))
+        WpText(
+            item.name,
+            WpType.Micro,
+            if (tv && !focused) Wp.SecondaryLabel else Wp.Label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         resume?.episode?.let { episode ->
             WpText("S${episode.season} E${episode.episode}", WpType.Micro, Wp.SecondaryLabel, maxLines = 1)
         }
@@ -365,24 +492,30 @@ private fun LibraryRail(
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
     postersEnabled: Boolean,
+    isPrimarySection: Boolean,
 ) {
+    val tv = LocalTandemLayout.current.tv
     DiscoverShelf("Your library", shelves, action = {
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
         val haptics = rememberHaptics()
         Box(
-            Modifier.heightIn(min = WpMetrics.MinTouch).pressScale(pressed)
+            Modifier
+                .heightIn(min = if (tv) 48.dp else WpMetrics.MinTouch)
+                .pressScale(pressed)
+                .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
+                .clip(WpButtonShape)
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
                     haptics.tap()
                     model.openLibrary()
                 }
-                .padding(start = 12.dp),
+                .padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
             WpText("See all", WpType.SubMedium, Wp.Accent)
         }
     }) {
-        BrowsePosters(items, model, titleActions, menu, shelves, postersEnabled)
+        BrowsePosters(items, model, titleActions, menu, shelves, postersEnabled, isPrimarySection)
     }
 }
 
@@ -394,15 +527,21 @@ private fun RailSection(
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
     postersEnabled: Boolean,
+    isPrimarySection: Boolean,
 ) {
     DiscoverShelf(rail.title, shelves) {
         when {
             rail.loading -> LoadingPosters(shelves)
-            rail.items.isNotEmpty() -> BrowsePosters(rail.items, model, titleActions, menu, shelves, postersEnabled)
+            rail.items.isNotEmpty() -> BrowsePosters(rail.items, model, titleActions, menu, shelves, postersEnabled, isPrimarySection)
             else -> Column(Modifier.fillMaxWidth().padding(horizontal = shelves.gutter)) {
                 WpText(rail.error ?: "No items right now.", WpType.Sub, Wp.SecondaryLabel)
                 Box(
-                    Modifier.heightIn(min = WpMetrics.MinTouch).clickableNoRipple(model::refreshHome),
+                    Modifier
+                        .heightIn(min = LocalTandemLayout.current.minFocusTarget)
+                        .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
+                        .clip(WpButtonShape)
+                        .clickableNoRipple(model::refreshHome)
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     WpText("Try again", WpType.SubMedium, Wp.Accent)
@@ -419,9 +558,10 @@ private fun DiscoverShelf(
     action: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (shelves.short) 9.dp else 12.dp)) {
+    val tv = LocalTandemLayout.current.tv
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (shelves.short) 9.dp else if (tv) 6.dp else 12.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = shelves.gutter),
+            Modifier.fillMaxWidth().padding(start = shelves.gutter, end = if (tv) 48.dp else shelves.gutter),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WpText(
@@ -444,9 +584,11 @@ private fun BrowsePosters(
     menu: DiscoverPosterMenuState,
     shelves: DiscoverShelves,
     postersEnabled: Boolean,
+    isPrimarySection: Boolean,
 ) {
+    val bridge = LocalTvFocusBridge.current
     ShelfPosters(shelves) {
-        items(titles, key = { it.id }) { item ->
+        itemsIndexed(titles, key = { _, item -> item.id }) { index, item ->
             val onOpen = { model.openMedia(item) }
             DiscoverPoster(
                 item = item,
@@ -454,6 +596,15 @@ private fun BrowsePosters(
                 posterWidth = shelves.posterWidth,
                 onOpen = onOpen,
                 menu = menu,
+                modifier = Modifier
+                    .tvLeftToRail(enabled = index == 0)
+                    .then(
+                        if (isPrimarySection && index == 0 && bridge != null) {
+                            Modifier.focusRequester(bridge.contentFocus)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 listOf(DiscoverMenuAction("View details", WpIcons.Info, run = onOpen)) + titleActions(item)
             }
@@ -463,8 +614,13 @@ private fun BrowsePosters(
 
 @Composable
 private fun ShelfPosters(shelves: DiscoverShelves, content: LazyListScope.() -> Unit) {
+    val tv = LocalTandemLayout.current.tv
     LazyRow(
-        contentPadding = PaddingValues(horizontal = shelves.gutter),
+        contentPadding = if (tv) {
+            PaddingValues(start = shelves.gutter, end = 48.dp, top = 10.dp, bottom = 10.dp)
+        } else {
+            PaddingValues(horizontal = shelves.gutter)
+        },
         horizontalArrangement = Arrangement.spacedBy(shelves.posterGap),
         content = content,
     )

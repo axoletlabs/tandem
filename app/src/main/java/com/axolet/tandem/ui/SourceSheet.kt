@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.ReleaseInfo
 import com.axolet.tandem.data.SourceEntry
+import kotlinx.coroutines.delay
 
 /**
  * Source picker. Loads through [TandemModel.showSources] with visible loading, error and
@@ -53,6 +58,14 @@ fun SourceSheet(model: TandemModel, state: UiState) {
     val entries = state.sourceEntries
     var filter by remember(entries) { mutableStateOf(SourceFilter()) }
     val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
+    val tv = LocalTandemLayout.current.tv
+    val firstSourceFocus = remember { FocusRequester() }
+    LaunchedEffect(tv, state.loadingSources, visible.firstOrNull()?.key) {
+        if (tv && !state.loadingSources && visible.isNotEmpty()) {
+            delay(80)
+            firstSourceFocus.safeRequestFocus()
+        }
+    }
 
     WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) { sheet ->
         when {
@@ -101,9 +114,15 @@ fun SourceSheet(model: TandemModel, state: UiState) {
                     }
                     itemsIndexed(visible, key = { _, entry -> entry.key }) { index, entry ->
                         if (index > 0) GroupDivider()
-                        SourceRow(entry, onClick = {
-                            sheet.close { model.play(entry.source) }
-                        })
+                        SourceRow(
+                            entry,
+                            modifier = Modifier
+                                .then(if (index == 0 && tv) Modifier.focusRequester(firstSourceFocus) else Modifier)
+                                .testTag("source-row-$index"),
+                            onClick = {
+                                sheet.close { model.play(entry.source) }
+                            },
+                        )
                     }
                 }
             }
@@ -216,10 +235,13 @@ private fun FilterRow(entries: List<SourceEntry>, filter: SourceFilter, onChange
 private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val tv = LocalTandemLayout.current.tv
+    val shape = RoundedCornerShape(if (tv) 22.dp else 17.dp)
     Box(
         Modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .heightIn(min = if (tv) 44.dp else 34.dp)
+            .tvFocus(shape = shape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+            .clip(shape)
             .background(
                 when {
                     selected -> Wp.Accent
@@ -228,7 +250,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
                 },
             )
             .clickableNoRipple(onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = if (tv) 18.dp else 14.dp, vertical = if (tv) 9.dp else 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         WpText(
@@ -243,7 +265,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 // -- rows -----------------------------------------------------------------------------
 
 @Composable
-private fun SourceRow(entry: SourceEntry, onClick: () -> Unit) {
+private fun SourceRow(entry: SourceEntry, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val source = entry.source
     val info = entry.info
     // The addon title is the release name; when an addon omits both title and filename the
@@ -254,7 +276,7 @@ private fun SourceRow(entry: SourceEntry, onClick: () -> Unit) {
             .ifBlank { info.detail }
             .ifBlank { source.name.lineSequence().firstOrNull()?.trim().orEmpty() }
     }
-    GroupRow(onClick = onClick, pressedColor = Wp.PressedRaised) {
+    GroupRow(onClick = onClick, modifier = modifier, pressedColor = Wp.PressedRaised) {
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WpText(

@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -89,9 +90,10 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     val indexScroll = rememberLazyListState()
     val pageScroll = SettingsPage.entries.associateWith { key(it) { rememberLazyListState() } }
     val layout = LocalTandemLayout.current
+    val tv = layout.tv
     val focus = LocalFocusManager.current
     val onNavigate: (SettingsPage?) -> Unit = {
-        focus.clearFocus()
+        if (!tv) focus.clearFocus()
         page = it
     }
     LaunchedEffect(Unit) {
@@ -100,11 +102,15 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
     }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().statusBarsPadding().imePadding(),
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .then(if (tv) Modifier.padding(top = layout.overscanVertical, end = layout.screenGutter - WpMetrics.ScreenMargin) else Modifier)
+            .imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         val split = layout.wide && maxWidth >= 760.dp
-        val indexWidth = minOf(340.dp, maxWidth * 0.39f)
+        val indexWidth = if (tv) minOf(360.dp, maxWidth * 0.44f) else minOf(340.dp, maxWidth * 0.39f)
         val visiblePage = page ?: SettingsPage.PLAYBACK.takeIf { split }
         val onBack = { onNavigate(null) }
         BackHandler(!split && page != null) { onBack() }
@@ -213,11 +219,13 @@ private fun SettingsIndex(
 ) {
     val settings = state.settings
     val enabledAddons = state.addons.count { it.enabled }
-    val compact = LocalTandemLayout.current.short
+    val layout = LocalTandemLayout.current
+    val compact = layout.short
+    val bridge = LocalTvFocusBridge.current
     LazyColumn(
         modifier.fillMaxSize(),
         state = scrollState,
-        contentPadding = rememberTabBarPadding(),
+        contentPadding = if (layout.tv) PaddingValues(bottom = 40.dp) else rememberTabBarPadding(),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item(key = "title") { SettingsHeading("Settings", compact) }
@@ -235,6 +243,9 @@ private fun SettingsIndex(
                     if (account == null) "Sign in to Stremio" else account.displayName,
                     WpIcons.Person,
                     description = status,
+                    modifier = Modifier
+                        .tvLeftToRail()
+                        .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
                     onClick = { model.showAccount(true) },
                 )
                 GroupDivider(indent = 58.dp)
@@ -242,6 +253,7 @@ private fun SettingsIndex(
                     "Library",
                     WpIcons.Bookmark,
                     value = if (settings.librarySource == LibrarySource.STREMIO) "Stremio" else "On device",
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = model::openLibrary,
                 )
             }
@@ -253,12 +265,14 @@ private fun SettingsIndex(
                     SettingsPage.PLAYBACK.title,
                     SettingsPage.PLAYBACK.icon,
                     active = selected == SettingsPage.PLAYBACK,
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { onOpen(SettingsPage.PLAYBACK) },
                 )
                 GroupDivider(indent = 58.dp)
                 SettingsLink(
                     "Subtitle appearance",
                     WpIcons.Subtitles,
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { model.showSubtitleSettings(true) },
                 )
                 GroupDivider(indent = 58.dp)
@@ -266,6 +280,7 @@ private fun SettingsIndex(
                     SettingsPage.ROOMS.title,
                     SettingsPage.ROOMS.icon,
                     active = selected == SettingsPage.ROOMS,
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { onOpen(SettingsPage.ROOMS) },
                 )
             }
@@ -277,6 +292,7 @@ private fun SettingsIndex(
                     "Addons",
                     WpIcons.Layers,
                     value = if (state.addons.isEmpty()) null else "$enabledAddons enabled",
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { model.showAddons(true) },
                 )
             }
@@ -289,6 +305,7 @@ private fun SettingsIndex(
                     SettingsPage.APPEARANCE.icon,
                     value = settings.layoutMode.label,
                     active = selected == SettingsPage.APPEARANCE,
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { onOpen(SettingsPage.APPEARANCE) },
                 )
                 GroupDivider(indent = 58.dp)
@@ -296,6 +313,7 @@ private fun SettingsIndex(
                     "Storage",
                     WpIcons.Cloud,
                     value = if (state.storage.isEmpty()) null else StorageAudit.format(state.storageTotal),
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = onStorage,
                 )
                 GroupDivider(indent = 58.dp)
@@ -303,10 +321,11 @@ private fun SettingsIndex(
                     "Software update",
                     WpIcons.Download,
                     value = if (state.update.phase == UpdatePhase.AVAILABLE) "Available" else null,
+                    modifier = Modifier.tvLeftToRail(),
                     onClick = { model.showUpdateSheet(true) },
                 )
                 GroupDivider(indent = 58.dp)
-                SettingsLink("About Tandem", WpIcons.Info, onClick = onAbout)
+                SettingsLink("About Tandem", WpIcons.Info, modifier = Modifier.tvLeftToRail(), onClick = onAbout)
             }
         }
 
@@ -352,11 +371,14 @@ private fun SettingsLink(
     description: String? = null,
     value: String? = null,
     active: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     GroupRow(
         onClick = onClick,
-        modifier = if (active) Modifier.background(Wp.Accent.copy(alpha = 0.10f)).semantics { selected = true } else Modifier,
+        modifier = modifier.then(
+            if (active) Modifier.background(Wp.Accent.copy(alpha = 0.10f)).semantics { selected = true } else Modifier,
+        ),
     ) {
         Box(
             Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Wp.Accent.copy(alpha = 0.15f)),
@@ -641,12 +663,13 @@ private fun StorageBucketRow(bucket: StorageBucket, canClear: Boolean, onClear: 
         Box(
             Modifier
                 .padding(start = 6.dp)
-                .width(66.dp)
+                .width(if (LocalTandemLayout.current.tv) 84.dp else 66.dp)
                 // The pill is small; the target is the full row height.
                 .heightIn(min = WpMetrics.MinTouch)
                 .then(
                     if (canClear) {
                         Modifier
+                            .tvFocus(shape = RoundedCornerShape(17.dp), scale = 1.06f, focusedBackground = Wp.PressedRaised)
                             .clickableNoRipple(onClear)
                             .semantics { contentDescription = "Clear ${bucket.label}" }
                     } else Modifier,
@@ -702,8 +725,9 @@ private fun PlaybackEngineSettings(model: TandemModel, state: UiState) {
     var address by remember(settings.stremioUrl, preset) { mutableStateOf(settings.stremioUrl) }
     val editing = custom && address.trim() != settings.stremioUrl
     val focus = LocalFocusManager.current
+    val tv = LocalTandemLayout.current.tv
     val applyAddress: () -> Unit = {
-        focus.clearFocus()
+        if (!tv) focus.clearFocus()
         model.updateSettings(settings.copy(stremioUrl = address.trim()))
     }
 

@@ -373,6 +373,7 @@ private fun SubtitlePreview(
                 .heightIn(max = maxPreviewHeight)
                 .aspectRatio(16f / 9f)
                 .pressScale(pressed)
+                .tvFocus(shape = WpGroupShape, scale = 1.02f)
                 .clip(WpGroupShape)
                 .border(0.5.dp, Wp.Label.copy(alpha = 0.12f), WpGroupShape)
                 .clickable(
@@ -600,6 +601,7 @@ private fun ColorSwatchRow(
                             Box(
                                 Modifier
                                     .size(WpMetrics.MinTouch)
+                                    .tvFocus(shape = CircleShape, scale = 1.1f)
                                     .semantics { contentDescription = "$label: ${option.label}" }
                                     .selectable(
                                         selected = isSelected,

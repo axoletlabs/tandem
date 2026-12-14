@@ -2,7 +2,10 @@
 
 package com.axolet.tandem.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -17,14 +20,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -36,9 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.axolet.tandem.data.MediaItem
 
 /** How the shelf is narrowed. Watched is a filter, not a separate list. */
@@ -169,6 +181,134 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     }
 }
 
+/** Full-screen Library surface for TV mode, beside the left rail with a 5-column D-pad grid. */
+@Composable
+internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
+    val layout = LocalTandemLayout.current
+    val bridge = LocalTvFocusBridge.current
+    val visible = remember(state.library, state.watched, filter, sort) {
+        val filtered = state.library.filter { item ->
+            when (filter) {
+                LibraryFilter.ALL -> true
+                LibraryFilter.MOVIES -> item.type != "series"
+                LibraryFilter.SERIES -> item.type == "series"
+                LibraryFilter.WATCHED -> item.isWatched(state.watched)
+            }
+        }
+        when (sort) {
+            LibrarySort.RECENT -> filtered
+            LibrarySort.TITLE -> filtered.sortedBy { it.name.lowercase() }
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 136.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = layout.contentGutter,
+            end = layout.screenGutter,
+            top = layout.overscanVertical,
+            bottom = 40.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        item(key = "tv-library-header", span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        WpText("Library", WpType.LargeTitle, Wp.Label)
+                        WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel)
+                    }
+                    Row(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
+                            .clip(WpButtonShape)
+                            .background(Wp.Group)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                            ) {
+                                sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(WpIcons.Sort, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                        WpText(if (sort == LibrarySort.RECENT) "Sort: Recent" else "Sort: A–Z", WpType.SubMedium, Wp.Label)
+                    }
+                }
+                SourceBanner(
+                    state,
+                    compact = false,
+                    onOpenAccount = { model.showAccount(true) },
+                    modifier = Modifier.tvLeftToRail(),
+                )
+                Segmented(
+                    options = listOf("All", "Movies", "Series", "Watched"),
+                    selected = filter.ordinal,
+                    onSelect = { filter = LibraryFilter.entries[it] },
+                    modifier = Modifier
+                        .widthIn(max = 540.dp)
+                        .fillMaxWidth()
+                        .then(if (visible.isEmpty() && bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
+                    accent = true,
+                )
+            }
+        }
+        if (state.library.isEmpty()) {
+            item(key = "tv-library-empty", span = { GridItemSpan(maxLineSpan) }) {
+                StateMessage(
+                    message = if (state.settings.librarySource == LibrarySource.STREMIO) {
+                        "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
+                    } else {
+                        "Your library is empty. Open any title and bookmark it to save it here."
+                    },
+                    actionLabel = "Browse Discover",
+                    onAction = { model.selectTab(AppTab.DISCOVER) },
+                )
+            }
+        } else if (visible.isEmpty()) {
+            item(key = "tv-library-filter-empty", span = { GridItemSpan(maxLineSpan) }) {
+                StateMessage(
+                    message = when (filter) {
+                        LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
+                        LibraryFilter.MOVIES -> "No films in the library yet."
+                        LibraryFilter.SERIES -> "No series in the library yet."
+                        LibraryFilter.ALL -> "Nothing to show."
+                    },
+                    actionLabel = "Show all",
+                    onAction = { filter = LibraryFilter.ALL },
+                )
+            }
+        } else {
+            itemsIndexed(visible, key = { _, item -> "title|${item.id}" }) { index, item ->
+                LibraryCell(
+                    item = item,
+                    watched = item.isWatched(state.watched),
+                    onClick = { model.openMedia(item) },
+                    onLongClick = {},
+                    modifier = Modifier
+                        .tvLeftToRail(enabled = index == 0)
+                        .then(
+                            if (index == 0 && bridge != null) Modifier.focusRequester(bridge.contentFocus)
+                            else Modifier,
+                        ),
+                )
+            }
+        }
+    }
+}
+
 /** One shelf cell: art, title, and a small watched mark. Long press opens the action sheet. */
 @Composable
 private fun LibraryCell(
@@ -176,27 +316,63 @@ private fun LibraryCell(
     watched: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
+    var focused by remember { mutableStateOf(false) }
+    val focusScale by animateFloatAsState(
+        targetValue = if (tv && focused) 1.07f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "library-cell-focus",
+    )
     Column(
-        Modifier
-            .pressScale(pressed, minScale = 0.96f)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = {
-                    haptics.tap()
-                    onClick()
-                },
-                onLongClick = {
-                    haptics.confirm()
-                    onLongClick()
+        modifier
+            .then(
+                if (tv) {
+                    Modifier
+                        .zIndex(if (focused) 1f else 0f)
+                        .graphicsLayer {
+                            scaleX = focusScale
+                            scaleY = focusScale
+                        }
+                        .onFocusChanged { focused = it.isFocused }
+                        .clickable(interactionSource = interaction, indication = null) { onClick() }
+                } else {
+                    Modifier
+                        .pressScale(pressed, minScale = 0.96f)
+                        .combinedClickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = {
+                                haptics.tap()
+                                onClick()
+                            },
+                            onLongClick = {
+                                haptics.confirm()
+                                onLongClick()
+                            },
+                        )
                 },
             ),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .then(
+                    if (tv && focused) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawTvFocusRing(WpPosterShape)
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             Poster(item.poster, Modifier.fillMaxSize(), contentDescription = item.name)
             if (watched) {
                 Box(
@@ -211,12 +387,12 @@ private fun LibraryCell(
                     Icon(WpIcons.Check, contentDescription = "Watched", tint = Wp.Accent, modifier = Modifier.size(13.dp))
                 }
             }
-            if (pressed) {
+            if (pressed && !tv) {
                 Box(Modifier.matchParentSize().clip(WpPosterShape).background(Wp.Scrim))
             }
         }
-        Spacer(Modifier.height(7.dp))
-        WpText(item.name, WpType.Micro, Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(if (tv) 9.dp else 7.dp))
+        WpText(item.name, WpType.Micro, if (tv && !focused) Wp.SecondaryLabel else Wp.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         WpText(
             listOfNotNull(
                 item.releaseInfo?.substringBefore('–')?.trim()?.takeIf { it.isNotBlank() },
@@ -234,16 +410,23 @@ private fun LibraryCell(
  * grid is showing and what a change would mean, and it is also the way back to the account.
  */
 @Composable
-private fun SourceBanner(state: UiState, compact: Boolean, onOpenAccount: () -> Unit) {
+private fun SourceBanner(
+    state: UiState,
+    compact: Boolean,
+    onOpenAccount: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val onAccount = state.settings.librarySource == LibrarySource.STREMIO
     val signedIn = state.account != null
+    val tv = LocalTandemLayout.current.tv
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .tvFocus(shape = WpGroupShape, insetRing = true, focusedBackground = Wp.Raised)
             .clip(WpGroupShape)
             .background(Wp.Group)
             .clickableNoRipple(onOpenAccount)
-            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 12.dp),
+            .padding(horizontal = if (tv) 18.dp else 14.dp, vertical = if (compact) 6.dp else if (tv) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

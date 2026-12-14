@@ -116,6 +116,7 @@ fun AddonsSheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
                                 Box(
                                     Modifier
                                         .heightIn(min = WpMetrics.MinTouch)
+                                        .tvFocus(enabled = enabled, shape = RoundedCornerShape(10.dp), scale = 1.04f, focusedBackground = Wp.PressedRaised)
                                         .clip(RoundedCornerShape(10.dp))
                                         .then(if (enabled) Modifier.clickableNoRipple {
                                             model.addAddon(url)
@@ -240,8 +241,11 @@ private fun InstalledHeader(editing: Boolean, canEdit: Boolean, onToggleEdit: ()
         if (canEdit) {
             Box(
                 Modifier
-                    .heightIn(min = 30.dp)
-                    .clickableNoRipple(onToggleEdit),
+                    .heightIn(min = if (LocalTandemLayout.current.tv) 44.dp else 30.dp)
+                    .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+                    .clip(WpButtonShape)
+                    .clickableNoRipple(onToggleEdit)
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 WpText(if (editing) "Done" else "Reorder", WpType.SubMedium, Wp.Accent)
@@ -309,7 +313,7 @@ private fun AddonRow(
                 MoveButton(WpIcons.ChevronUp, "Move up", enabled = canMoveUp) { onMove(true) }
                 MoveButton(WpIcons.ChevronDown, "Move down", enabled = canMoveDown) { onMove(false) }
             } else {
-                CupertinoSwitch(checked = addon.enabled, onChange = onToggle)
+                CupertinoSwitch(checked = addon.enabled, onChange = onToggle, focusable = !LocalTandemLayout.current.tv)
             }
         }
     }
@@ -320,6 +324,8 @@ private fun MoveButton(icon: ImageVector, description: String, enabled: Boolean,
     Box(
         Modifier
             .size(width = 40.dp, height = WpMetrics.MinTouch)
+            .tvFocus(enabled = enabled, shape = WpButtonShape, scale = 1.06f, focusedBackground = Wp.PressedRaised)
+            .clip(WpButtonShape)
             .then(if (enabled) Modifier.clickableNoRipple(onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -405,10 +411,11 @@ private fun AddonDetailBody(
         }
 
         InsetGroup {
-            GroupRow(onClick = null) {
-                WpText("Enabled", WpType.Body, Wp.Label, Modifier.weight(1f))
-                CupertinoSwitch(checked = addon.enabled, onChange = { model.toggleAddon(addon.transportUrl, it) })
-            }
+            SwitchRow(
+                title = "Enabled",
+                checked = addon.enabled,
+                onChange = { model.toggleAddon(addon.transportUrl, it) },
+            )
             if (addon.configurable || addon.configurationRequired) {
                 GroupDivider()
                 GroupRow(onClick = {
@@ -645,8 +652,11 @@ private fun ColumnScope.HubBody(model: TandemModel, state: UiState) {
                             )
                             Box(
                                 Modifier
-                                    .heightIn(min = 30.dp)
-                                    .clickableNoRipple(model::refreshAddonHub),
+                                    .heightIn(min = if (LocalTandemLayout.current.tv) 44.dp else 30.dp)
+                                    .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.PressedRaised)
+                                    .clip(WpButtonShape)
+                                    .clickableNoRipple(model::refreshAddonHub)
+                                    .padding(horizontal = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (state.addonHubLoading) {
@@ -731,7 +741,8 @@ private fun HubRow(entry: AddonHubEntry, installed: Boolean, busy: Boolean, onIn
         } else {
             Box(
                 Modifier
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = if (LocalTandemLayout.current.tv) 44.dp else 34.dp)
+                    .tvFocus(enabled = !busy, shape = RoundedCornerShape(17.dp), scale = 1.05f)
                     .clip(RoundedCornerShape(17.dp))
                     .then(if (busy) Modifier else Modifier.clickableNoRipple(onInstall))
                     .background(if (busy) Wp.Tertiary else Wp.Accent)

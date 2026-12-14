@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,30 +45,55 @@ import kotlinx.coroutines.delay
 @Composable
 fun SearchScreen(model: TandemModel, state: UiState) {
     val layout = LocalTandemLayout.current
+    val tv = layout.tv
+    val bridge = LocalTvFocusBridge.current
     val compactHeader = layout.wide && layout.short
-    val focusRequester = remember { FocusRequester() }
+    val localFocusRequester = remember { FocusRequester() }
+    val focusRequester = if (tv && bridge != null) bridge.contentFocus else localFocusRequester
     val keyboard = LocalSoftwareKeyboardController.current
     var handledFocus by remember { mutableIntStateOf(state.searchFocus) }
+    var typeFilter by rememberSaveable { mutableIntStateOf(0) }
+    val displayedResults = remember(state.searchResults, typeFilter, tv) {
+        if (!tv || typeFilter == 0) {
+            state.searchResults
+        } else if (typeFilter == 1) {
+            state.searchResults.filter { it.type != "series" }
+        } else {
+            state.searchResults.filter { it.type == "series" }
+        }
+    }
 
     // A second tap on the Search tab asks for the field and the keyboard.
     LaunchedEffect(state.searchFocus) {
         if (state.searchFocus > 0 && state.searchFocus != handledFocus) {
             handledFocus = state.searchFocus
             delay(120)
-            runCatching { focusRequester.requestFocus() }
+            focusRequester.safeRequestFocus()
             keyboard?.show()
         }
     }
 
+    val startPadding = if (tv) layout.contentGutter else WpMetrics.ScreenMargin
+    val endPadding = if (tv) layout.screenGutter else WpMetrics.ScreenMargin
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .imePadding(),
     ) {
-        if (!compactHeader) LargeTitle("Search", Modifier.padding(top = 8.dp, bottom = 12.dp))
+        if (!compactHeader) {
+            LargeTitle(
+                "Search",
+                Modifier.padding(
+                    start = if (tv) startPadding - WpMetrics.ScreenMargin else 0.dp,
+                    top = if (tv) layout.overscanVertical else 8.dp,
+                    bottom = 12.dp,
+                ),
+            )
+        }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = WpMetrics.ScreenMargin)
+            Modifier.fillMaxWidth()
+                .padding(start = startPadding, end = endPadding)
                 .padding(top = if (compactHeader) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -76,8 +103,9 @@ fun SearchScreen(model: TandemModel, state: UiState) {
                 value = state.query,
                 onValueChange = model::search,
                 modifier = Modifier
-                    .widthIn(max = 540.dp)
-                    .fillMaxWidth(),
+                    .widthIn(max = if (tv) 620.dp else 540.dp)
+                    .fillMaxWidth()
+                    .tvLeftToRail(enabled = state.query.isEmpty()),
                 focusRequester = focusRequester,
                 onSubmit = {
                     keyboard?.hide()
@@ -85,17 +113,30 @@ fun SearchScreen(model: TandemModel, state: UiState) {
                 },
             )
         }
+        if (tv && state.searchResults.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Segmented(
+                options = listOf("All", "Movies", "Series"),
+                selected = typeFilter,
+                onSelect = { typeFilter = it },
+                modifier = Modifier
+                    .padding(start = startPadding, end = endPadding)
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth(),
+                accent = true,
+            )
+        }
         if (state.requestingTitle) {
             WpText(
                 "Pick a title to ask the host to play it.",
                 WpType.Sub,
                 Wp.Accent,
-                Modifier.padding(horizontal = WpMetrics.ScreenMargin, vertical = 8.dp),
+                Modifier.padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 8.dp),
             )
         }
 
         Box(Modifier.fillMaxSize().clipToBounds()) {
-            ResultsGrid(state.searchResults, onOpen = model::openMedia)
+            ResultsGrid(displayedResults, onOpen = model::openMedia)
             SearchFeedback(state, onRetry = { model.search(state.query) })
         }
     }
@@ -163,8 +204,10 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
         }
     }
     val layout = LocalTandemLayout.current
+    val tv = layout.tv
     LazyVerticalGrid(
         columns = when {
+            tv -> GridCells.Adaptive(minSize = 136.dp)
             layout.expanded -> GridCells.Adaptive(minSize = 128.dp)
             layout.wide -> GridCells.Adaptive(minSize = if (layout.width < 600.dp) 88.dp else 104.dp)
             else -> GridCells.Fixed(3)
@@ -172,15 +215,15 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = WpMetrics.ScreenMargin,
-            end = WpMetrics.ScreenMargin,
-            top = 18.dp,
-            bottom = rememberTabBarPadding().calculateBottomPadding(),
+            start = if (tv) layout.contentGutter else WpMetrics.ScreenMargin,
+            end = if (tv) layout.screenGutter else WpMetrics.ScreenMargin,
+            top = if (tv) 16.dp else 18.dp,
+            bottom = if (tv) 40.dp else rememberTabBarPadding().calculateBottomPadding(),
         ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (tv) 22.dp else 16.dp),
     ) {
-        items(results, key = { "${it.type}|${it.id}" }) { item ->
+        itemsIndexed(results, key = { _, item -> "${item.type}|${item.id}" }) { index, item ->
             Column(
                 Modifier.animateItem(
                     fadeInSpec = tween(150),
@@ -188,7 +231,11 @@ internal fun ResultsGrid(results: List<MediaItem>, onOpen: (MediaItem) -> Unit) 
                     fadeOutSpec = tween(120),
                 ),
             ) {
-                PosterCell(item, onClick = { onOpen(item) })
+                PosterCell(
+                    item,
+                    onClick = { onOpen(item) },
+                    modifier = Modifier.tvLeftToRail(enabled = tv && index == 0),
+                )
                 val meta = listOfNotNull(item.releaseInfo, item.imdbRating?.let { "IMDb $it" })
                 if (meta.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))

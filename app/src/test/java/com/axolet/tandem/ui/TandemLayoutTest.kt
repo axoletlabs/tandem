@@ -125,6 +125,23 @@ class TandemLayoutTest {
     }
 
     @Test
+    fun tvDiscoverShelvesRenderLargePostersWithPeekAt1080pAnd720dp() {
+        val tv1080 = TandemLayout(960.dp, 540.dp, LayoutMode.TV)
+        val content1080 = tv1080.width - tv1080.railWidth
+        val shelves1080 = discoverShelves(content1080, tv1080.height, tv1080)
+        assertTrue(shelves1080.posterWidth >= 128.dp)
+        assertTrue(shelves1080.posterWidth <= 164.dp)
+        assertFalse(shelves1080.short)
+        val usedFive = shelves1080.gutter + shelves1080.posterWidth * 5 + shelves1080.posterGap * 4
+        assertTrue(usedFive + shelves1080.posterGap < content1080)
+        assertTrue(usedFive + shelves1080.posterGap + shelves1080.posterWidth > content1080)
+
+        val tvWide = TandemLayout(1280.dp, 720.dp, LayoutMode.TV)
+        val shelvesWide = discoverShelves(tvWide.width - tvWide.railWidth, tvWide.height, tvWide)
+        assertTrue(shelvesWide.posterWidth >= 140.dp)
+    }
+
+    @Test
     fun landscapeWithPhoneProportionsUsesCompactHeightAtTheBoundary() {
         assertTrue(TandemLayout(1066.dp, 480.dp).short)
         assertFalse(TandemLayout(900.dp, 540.dp).short)
