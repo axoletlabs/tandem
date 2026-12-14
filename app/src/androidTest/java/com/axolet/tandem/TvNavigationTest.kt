@@ -535,7 +535,7 @@ class TvNavigationTest {
         node.config.getOrNull(SemanticsProperties.TestTag)
             ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString("|") { it.text }
             ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("|")
-            ?: "#${node.id}${node.config.current.keys.joinToString(prefix = "[", postfix = "]") { it.name }}"
+            ?: "#${node.id} ${node.config.toString().take(160)}"
 
     private fun logFocus(step: String) {
         android.util.Log.d("TandemTvFocus", "[$step] focused=${focusedLabels()}")
