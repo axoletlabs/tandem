@@ -170,8 +170,10 @@ jobs:
 
       - name: Run D-pad UI tests on the TV emulator
         run: |
+          # leaveApksInstalledAfterRun keeps the app's external files around for the screenshot pull.
           timeout 1500 ./gradlew connectedDebugAndroidTest --no-daemon -PtandemIncludeX86_64=true \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.tandem.TvNavigationTest
+            -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.tandem.TvNavigationTest,com.axolet.tandem.TvDeviceTest
           STATUS=$?
           "$ANDROID_HOME/platform-tools/adb" -e logcat -d -t 3000 > /tmp/logcat.txt 2>&1 || true
           exit $STATUS
@@ -180,7 +182,9 @@ jobs:
         if: always()
         run: |
           mkdir -p tv-screenshots
-          "$ANDROID_HOME/platform-tools/adb" -e pull /sdcard/Android/data/com.axolet.tandem/files/tv-screenshots/. tv-screenshots/ || true
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          "$ADB" -e pull /sdcard/Pictures/tandem-tv/. tv-screenshots/ || true
+          "$ADB" -e pull /sdcard/Android/data/com.axolet.tandem/files/tv-screenshots/. tv-screenshots/ || true
           ls -la tv-screenshots/
           python3 - <<'EOF'
           import pathlib, struct
