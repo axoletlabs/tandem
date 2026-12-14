@@ -1,0 +1,163 @@
+name: Tandem TV Checks
+on:
+  push:
+    branches: [feat/tv-mode]
+concurrency:
+  group: tandem-tv-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: SDK packages
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Test update packaging
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Lint, unit tests and unsigned debug APK
+        run: |
+          ./gradlew lintRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest \
+            --no-daemon --configuration-cache -PtandemIncludeX86_64=true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: tv-check-reports
+          retention-days: 1
+          path: app/build/reports/
+          if-no-files-found: ignore
+
+  tv-emulator-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Enable KVM
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+            ls -la /dev/kvm
+          else
+            echo "KVM not available on runner" >&2
+            exit 1
+          fi
+
+      - name: Install Android TV image and create 1080p AVD
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          AVDMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/avdmanager' | sort -V | tail -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          TV_IMAGE=""
+          for candidate in \
+            'system-images;android-34;android-tv;x86_64' \
+            'system-images;android-33;android-tv;x86_64' \
+            'system-images;android-31;android-tv;x86_64'; do
+            if "$SDKMANAGER" --list 2>/dev/null | grep -Fq "$candidate"; then
+              TV_IMAGE="$candidate"
+              break
+            fi
+          done
+          if [ -z "$TV_IMAGE" ]; then
+            echo "No Android TV x86_64 system image found" >&2
+            "$SDKMANAGER" --list | grep 'android-tv' || true
+            exit 1
+          fi
+          echo "Using TV image: $TV_IMAGE"
+          "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'platform-tools' "$TV_IMAGE"
+          echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE" --device tv_1080p || \
+            echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE"
+          CONFIG="$HOME/.android/avd/tv_1080p.avd/config.ini"
+          cat >> "$CONFIG" <<'EOF'
+          hw.lcd.width=1920
+          hw.lcd.height=1080
+          hw.lcd.density=320
+          hw.dPad=yes
+          hw.keyboard=yes
+          hw.ramSize=2048
+          EOF
+
+      - name: Boot Android TV 1080p emulator and run D-pad UI tests
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd tv_1080p \
+            -no-window -no-audio -no-boot-anim -no-snapshot-save \
+            -gpu swiftshader_indirect -memory 2048 >/tmp/emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'kill $EMU_PID >/dev/null 2>&1 || true' EXIT
+
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for i in $(seq 1 120); do
+            BOOT="$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if [ "$BOOT" = "1" ]; then
+              break
+            fi
+            sleep 2
+          done
+          "$ANDROID_HOME/platform-tools/adb" shell wm size 1920x1080
+          "$ANDROID_HOME/platform-tools/adb" shell wm density 320
+          "$ANDROID_HOME/platform-tools/adb" shell settings put global window_animation_scale 0
+          "$ANDROID_HOME/platform-tools/adb" shell settings put global transition_animation_scale 0
+          "$ANDROID_HOME/platform-tools/adb" shell input keyevent 82 || true
+          "$ANDROID_HOME/platform-tools/adb" shell wm size
+
+          ./gradlew connectedDebugAndroidTest --no-daemon -PtandemIncludeX86_64=true \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.tandem.TvNavigationTest
+
+      - name: Collect 1920x1080 TV screenshots
+        if: always()
+        run: |
+          mkdir -p tv-screenshots
+          "$ANDROID_HOME/platform-tools/adb" pull /sdcard/Android/data/com.axolet.tandem/files/tv-screenshots/. tv-screenshots/ || true
+          ls -la tv-screenshots/
+          python3 - <<'EOF'
+          import pathlib, struct
+          for p in sorted(pathlib.Path("tv-screenshots").glob("*.png")):
+              data = p.read_bytes()
+              w, h = struct.unpack(">II", data[16:24])
+              print(f"{p.name}: {w}x{h} ({len(data)} bytes)")
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: tv-screenshots-1080p
+          retention-days: 1
+          path: |
+            tv-screenshots/
+            app/build/reports/androidTests/
+          if-no-files-found: ignore
