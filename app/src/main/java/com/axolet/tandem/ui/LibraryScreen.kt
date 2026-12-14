@@ -31,16 +31,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,14 +44,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.launch
 import com.axolet.tandem.data.MediaItem
 
 /** How the shelf is narrowed. Watched is a filter, not a separate list. */
@@ -188,14 +180,17 @@ fun LibrarySheet(model: TandemModel, state: UiState, onDismiss: () -> Unit) {
     }
 }
 
-/** Full-screen Library surface for TV mode, beside the left rail with a 5-column D-pad grid. */
+/**
+ * Full-screen Library for TV mode, beside the left rail: a fixed header (title, shelf size, sort,
+ * source and filter) over a five-column D-pad grid. The header sits outside the grid so the scroll
+ * that follows the ring can never push it off screen.
+ */
 @Composable
 internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
     val layout = LocalTandemLayout.current
     val bridge = LocalTvFocusBridge.current
-    val gridState = rememberLazyGridState()
     val visible = remember(state.library, state.watched, filter, sort) {
         val filtered = state.library.filter { item ->
             when (filter) {
@@ -210,126 +205,109 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
             LibrarySort.TITLE -> filtered.sortedBy { it.name.lowercase() }
         }
     }
-    // Whatever had the ring while the screen opened, the first poster takes it with the title
-    // row in view: landing on the first cell always shows the whole header again. The grid's
-    // own scroll for the newly focused cell lands a few frames later, so this waits it out on
-    // the main thread's clock rather than the composition's.
-    val scope = rememberCoroutineScope()
-    var firstCellFocusTick by remember { mutableIntStateOf(0) }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    LaunchedEffect(firstCellFocusTick) {
-        if (firstCellFocusTick == 0) return@LaunchedEffect
-        mainHandler.postDelayed({
-            if (firstCellFocusTick > 0) scope.launch { gridState.scrollToItem(0) }
-        }, 200)
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 128.dp),
-        state = gridState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = layout.contentGutter,
-            end = layout.screenGutter,
-            top = layout.overscanVertical,
-            bottom = 40.dp,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        item(key = "tv-library-header", span = { GridItemSpan(maxLineSpan) }) {
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.padding(start = layout.contentGutter, end = layout.screenGutter, top = layout.overscanVertical),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             // Title, shelf size and sort share one line so the first poster row stays on screen.
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                WpText("Library", WpType.LargeTitle, Wp.Label, maxLines = 1)
+                WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel, Modifier.weight(1f), maxLines = 1)
                 Row(
-                    Modifier.heightIn(min = 48.dp),
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
+                        .clip(WpButtonShape)
+                        .background(Wp.Group)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                        ) {
+                            sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    WpText("Library", WpType.LargeTitle, Wp.Label, maxLines = 1)
-                    WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel, Modifier.weight(1f), maxLines = 1)
-                    Row(
-                        Modifier
-                            .heightIn(min = 44.dp)
-                            .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
-                            .clip(WpButtonShape)
-                            .background(Wp.Group)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Button,
-                            ) {
-                                sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
-                            }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(WpIcons.Sort, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
-                        WpText(if (sort == LibrarySort.RECENT) "Sort: Recent" else "Sort: A–Z", WpType.SubMedium, Wp.Label)
-                    }
+                    Icon(WpIcons.Sort, contentDescription = null, tint = Wp.Accent, modifier = Modifier.size(20.dp))
+                    WpText(if (sort == LibrarySort.RECENT) "Sort: Recent" else "Sort: A–Z", WpType.SubMedium, Wp.Label)
                 }
-                SourceBanner(
-                    state,
-                    compact = true,
-                    onOpenAccount = { model.showAccount(true) },
-                    modifier = Modifier.tvLeftToRail(),
-                )
-                Segmented(
-                    options = listOf("All", "Movies", "Series", "Watched"),
-                    selected = filter.ordinal,
-                    onSelect = { filter = LibraryFilter.entries[it] },
-                    modifier = Modifier
-                        .widthIn(max = 540.dp)
-                        .fillMaxWidth()
-                        .then(if (visible.isEmpty() && bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
-                    accent = true,
-                )
             }
+            SourceBanner(
+                state,
+                compact = true,
+                onOpenAccount = { model.showAccount(true) },
+                modifier = Modifier.tvLeftToRail(),
+            )
+            Segmented(
+                options = listOf("All", "Movies", "Series", "Watched"),
+                selected = filter.ordinal,
+                onSelect = { filter = LibraryFilter.entries[it] },
+                modifier = Modifier
+                    .widthIn(max = 540.dp)
+                    .fillMaxWidth()
+                    .then(if (visible.isEmpty() && bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
+                accent = true,
+            )
         }
-        if (state.library.isEmpty()) {
-            item(key = "tv-library-empty", span = { GridItemSpan(maxLineSpan) }) {
-                StateMessage(
-                    message = if (state.settings.librarySource == LibrarySource.STREMIO) {
-                        "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
-                    } else {
-                        "Your library is empty. Open any title and bookmark it to save it here."
-                    },
-                    actionLabel = "Browse Discover",
-                    onAction = { model.selectTab(AppTab.DISCOVER) },
-                )
-            }
-        } else if (visible.isEmpty()) {
-            item(key = "tv-library-filter-empty", span = { GridItemSpan(maxLineSpan) }) {
-                StateMessage(
-                    message = when (filter) {
-                        LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
-                        LibraryFilter.MOVIES -> "No films in the library yet."
-                        LibraryFilter.SERIES -> "No series in the library yet."
-                        LibraryFilter.ALL -> "Nothing to show."
-                    },
-                    actionLabel = "Show all",
-                    onAction = { filter = LibraryFilter.ALL },
-                )
-            }
-        } else {
-            itemsIndexed(visible, key = { _, item -> "title|${item.id}" }) { index, item ->
-                LibraryCell(
-                    item = item,
-                    watched = item.isWatched(state.watched),
-                    onClick = { model.openMedia(item) },
-                    onLongClick = {},
-                    modifier = Modifier
-                        .tvLeftToRail(enabled = index == 0)
-                        .then(
-                            if (index == 0) {
-                                Modifier
-                                    .onFocusChanged { if (it.isFocused) firstCellFocusTick++ }
-                                    .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 128.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(
+                start = layout.contentGutter,
+                end = layout.screenGutter,
+                top = 20.dp,
+                bottom = 40.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            if (state.library.isEmpty()) {
+                item(key = "tv-library-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    StateMessage(
+                        message = if (state.settings.librarySource == LibrarySource.STREMIO) {
+                            "Nothing on the Stremio shelf yet. Add a title from any Stremio app and sync."
+                        } else {
+                            "Your library is empty. Open any title and bookmark it to save it here."
+                        },
+                        actionLabel = "Browse Discover",
+                        onAction = { model.selectTab(AppTab.DISCOVER) },
+                    )
+                }
+            } else if (visible.isEmpty()) {
+                item(key = "tv-library-filter-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    StateMessage(
+                        message = when (filter) {
+                            LibraryFilter.WATCHED -> "Nothing here is marked watched yet."
+                            LibraryFilter.MOVIES -> "No films in the library yet."
+                            LibraryFilter.SERIES -> "No series in the library yet."
+                            LibraryFilter.ALL -> "Nothing to show."
+                        },
+                        actionLabel = "Show all",
+                        onAction = { filter = LibraryFilter.ALL },
+                    )
+                }
+            } else {
+                itemsIndexed(visible, key = { _, item -> "title|${item.id}" }) { index, item ->
+                    LibraryCell(
+                        item = item,
+                        watched = item.isWatched(state.watched),
+                        onClick = { model.openMedia(item) },
+                        onLongClick = {},
+                        modifier = Modifier
+                            .tvLeftToRail(enabled = index == 0)
+                            .then(
+                                if (index == 0 && bridge != null) Modifier.focusRequester(bridge.contentFocus)
+                                else Modifier,
+                            ),
+                    )
+                }
             }
         }
     }
