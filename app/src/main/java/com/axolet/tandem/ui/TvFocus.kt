@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -29,6 +30,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -55,13 +57,38 @@ internal val LocalTvFocusBridge = staticCompositionLocalOf<TvFocusBridge?> { nul
 
 /**
  * Safely requests focus without crashing if the target composable has not mounted yet (for example
- * while a rail is still loading or transitioning).
+ * while a rail is still loading or transitioning). Returns false when the target is not composed.
  */
 internal fun FocusRequester.safeRequestFocus(): Boolean =
     runCatching {
         requestFocus()
         true
     }.getOrDefault(false)
+
+/**
+ * Requests focus for a TV screen in a way that survives the window's own first focus pass.
+ *
+ * When a window opens, the View system hands Compose focus and Compose answers with a search from
+ * the top-left corner; that pass lands after the first composition and would override a request
+ * made too early. This waits until the window has focus and that pass has settled, requests the
+ * target, then confirms it a few frames later. Returns false when the target is not composed.
+ */
+@Composable
+internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
+    val view = LocalView.current
+    return remember(view) {
+        { target ->
+            var waited = 0
+            while (!view.hasWindowFocus() && waited++ < 90) withFrameNanos { }
+            withFrameNanos { }
+            withFrameNanos { }
+            val attached = target.safeRequestFocus()
+            repeat(8) { withFrameNanos { } }
+            target.safeRequestFocus()
+            attached
+        }
+    }
+}
 
 /**
  * Consistent ten-foot focus treatment for TV mode: an animated scale and a high-contrast accent

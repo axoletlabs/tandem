@@ -76,7 +76,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
@@ -245,11 +244,11 @@ private fun DetailContent(
         else -> 0.dp
     }
     val primaryActionFocus = remember(detail.id) { FocusRequester() }
+    val requestTvFocus = rememberTvFocusRequester()
     val overlayOpen = state.sourceSheet || state.roomSheet || panel != null || episodeMenu != null
     LaunchedEffect(tv, detail.id, overlayOpen, state.playback.visible) {
         if (tv && !overlayOpen && !state.playback.visible) {
-            delay(80)
-            primaryActionFocus.safeRequestFocus()
+            requestTvFocus(primaryActionFocus)
         }
     }
     // Keep the list and its item keys in place when the artwork moves out of the scroll.

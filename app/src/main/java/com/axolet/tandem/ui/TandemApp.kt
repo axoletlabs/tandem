@@ -118,15 +118,13 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     val inPip = LocalInPictureInPicture.current
     val focusManager = LocalFocusManager.current
     val tvBridge = remember { TvFocusBridge() }
+    val requestTvFocus = rememberTvFocusRequester()
     // Focus safety net: if a screen change ever leaves nothing focused, the next D-pad press
     // puts the ring back on the current screen instead of moving blind.
     var rootHasFocus by remember { mutableStateOf(false) }
     var railFocusCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(state.detail?.id, state.tab, state.playback.visible, layout.tv) {
         if (!layout.tv) focusManager.clearFocus()
-    }
-    val restoreTvFocus: () -> Boolean = {
-        tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus()
     }
 
     // Hoisted so switching tabs does not throw the feed's scroll position away with the subtree.
@@ -147,8 +145,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     }
     LaunchedEffect(layout.tv, state.tab, state.libraryOpen, detailVisible, playerFullscreen, anyModalOpen) {
         if (layout.tv && !detailVisible && !playerFullscreen && !anyModalOpen) {
-            delay(80)
-            restoreTvFocus()
+            if (!requestTvFocus(tvBridge.contentFocus)) requestTvFocus(tvBridge.railFocus)
         }
     }
     CompositionLocalProvider(LocalTvFocusBridge provides tvBridge.takeIf { layout.tv }) {
@@ -165,8 +162,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     } else {
                         false
                     }
-                }
-                .background(Wp.Canvas),
+                }                .background(Wp.Canvas),
         ) {
             if (!layout.tv || (!detailVisible && !playerFullscreen)) {
                 Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {

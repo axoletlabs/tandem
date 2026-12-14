@@ -152,6 +152,7 @@ internal fun PlayerScreen(
 
     val surfaceFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
+    val requestTvFocus = rememberTvFocusRequester()
     var interactionTick by remember { mutableIntStateOf(0) }
     var seekPuffDelta by remember { mutableStateOf<Long?>(null) }
     var seekPuffTarget by remember { mutableLongStateOf(0L) }
@@ -172,10 +173,11 @@ internal fun PlayerScreen(
     }
     LaunchedEffect(tv, controlsVisible, sheetOpen, playback.error, playback.noSources, inPip) {
         if (!tv || inPip || sheetOpen) return@LaunchedEffect
-        delay(60)
         if (controlsVisible && playback.error == null && !playback.noSources) {
-            if (!playFocus.safeRequestFocus()) surfaceFocus.safeRequestFocus()
+            if (!requestTvFocus(playFocus)) surfaceFocus.safeRequestFocus()
         } else if (!controlsVisible) {
+            // The controls leave composition: hold focus on the invisible key surface so the
+            // remote keeps working with a clean picture.
             surfaceFocus.safeRequestFocus()
         }
     }

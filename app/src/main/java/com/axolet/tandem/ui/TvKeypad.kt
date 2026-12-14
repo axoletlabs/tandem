@@ -23,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,10 +81,10 @@ internal fun TvCodeEntrySheet(
     var code by rememberSaveable { mutableStateOf(TvCode.only(initial)) }
     var keyboardMode by rememberSaveable { mutableStateOf(false) }
     val tvEntry = remember { FocusRequester() }
+    val requestTvFocus = rememberTvFocusRequester()
     // The sheet opens with the first keypad key (or the field) holding the ring.
     LaunchedEffect(keyboardMode) {
-        withFrameNanos { }
-        tvEntry.safeRequestFocus()
+        requestTvFocus(tvEntry)
     }
     WpSheet(
         onDismiss = onDismiss,
@@ -231,10 +230,10 @@ private fun TvKeyboardEntry(
 ) {
     var raw by rememberSaveable { mutableStateOf(initial) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val requestTvFocus = rememberTvFocusRequester()
     val canJoin = JoinLinks.parse(raw) != null
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        entryFocus.safeRequestFocus()
+        requestTvFocus(entryFocus)
         keyboard?.show()
     }
     Column(

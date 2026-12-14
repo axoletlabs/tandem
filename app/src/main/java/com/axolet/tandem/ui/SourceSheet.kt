@@ -42,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.data.ReleaseInfo
 import com.axolet.tandem.data.SourceEntry
-import kotlinx.coroutines.delay
 
 /**
  * Source picker. Loads through [TandemModel.showSources] with visible loading, error and
@@ -60,10 +59,10 @@ fun SourceSheet(model: TandemModel, state: UiState) {
     val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
     val tv = LocalTandemLayout.current.tv
     val firstSourceFocus = remember { FocusRequester() }
+    val requestTvFocus = rememberTvFocusRequester()
     LaunchedEffect(tv, state.loadingSources, visible.firstOrNull()?.key) {
         if (tv && !state.loadingSources && visible.isNotEmpty()) {
-            delay(80)
-            firstSourceFocus.safeRequestFocus()
+            requestTvFocus(firstSourceFocus)
         }
     }
 
