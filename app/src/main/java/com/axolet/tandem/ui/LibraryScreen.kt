@@ -204,7 +204,7 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 136.dp),
+        columns = GridCells.Adaptive(minSize = 128.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = layout.contentGutter,
@@ -212,23 +212,22 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
             top = layout.overscanVertical,
             bottom = 40.dp,
         ),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item(key = "tv-library-header", span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // Title, shelf size and sort share one line so the first poster row stays on screen.
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        WpText("Library", WpType.LargeTitle, Wp.Label)
-                        WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel)
-                    }
+                    WpText("Library", WpType.LargeTitle, Wp.Label, maxLines = 1)
+                    WpText(subtitle(state), WpType.Sub, Wp.SecondaryLabel, Modifier.weight(1f), maxLines = 1)
                     Row(
                         Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 44.dp)
                             .tvFocus(shape = WpButtonShape, scale = 1.04f, focusedBackground = Wp.Raised)
                             .clip(WpButtonShape)
                             .background(Wp.Group)
@@ -239,7 +238,7 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
                             ) {
                                 sort = if (sort == LibrarySort.RECENT) LibrarySort.TITLE else LibrarySort.RECENT
                             }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -249,7 +248,7 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
                 }
                 SourceBanner(
                     state,
-                    compact = false,
+                    compact = true,
                     onOpenAccount = { model.showAccount(true) },
                     modifier = Modifier.tvLeftToRail(),
                 )

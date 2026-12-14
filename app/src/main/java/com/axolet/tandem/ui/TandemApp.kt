@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -124,6 +125,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     var rootHasFocus by remember { mutableStateOf(false) }
     var railFocusCount by remember { mutableIntStateOf(0) }
     val tvFocusFallback = remember { mutableStateOf<(() -> Boolean)?>(null) }
+    val tvInputTick = remember { mutableIntStateOf(0) }
     val restoreTvFocus: () -> Boolean = {
         tvFocusFallback.value?.invoke()?.takeIf { it }
             ?: (tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus())
@@ -156,18 +158,22 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     CompositionLocalProvider(
         LocalTvFocusBridge provides tvBridge.takeIf { layout.tv },
         LocalTvFocusFallback provides tvFocusFallback.takeIf { layout.tv },
+        LocalTvInputTick provides tvInputTick,
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .onFocusChanged { rootHasFocus = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    if (layout.tv && event.type == KeyEventType.KeyDown) tvInputTick.intValue++
+                    false
+                }
                 .onKeyEvent { event ->
                     val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
                         event.key in TvDirectionKeys
                     if (tvDpad) {
                         // Key presses only reach this handler once the window has focus and its
                         // first focus pass is history, so a direct request is safe here.
-                        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "safety net: restoring focus after ${event.key}")
                         restoreTvFocus()
                         true
                     } else {

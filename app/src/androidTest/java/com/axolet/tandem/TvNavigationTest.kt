@@ -111,17 +111,21 @@ class TvNavigationTest {
         }
     }
 
-    @Test
-    fun discoverAndLeftRailNavigateWithDpadKeysWithoutLosingFocus() {
+    /** Opens the app on a screen and lets its first focus request settle before the test looks. */
+    private fun showOnTv() {
         compose.setContent { TandemApp(fakeModel) }
         compose.waitForIdle()
-        waitShort()
+        waitLong()
+    }
+
+    @Test
+    fun discoverAndLeftRailNavigateWithDpadKeysWithoutLosingFocus() {
+        showOnTv()
 
         // Initial focus lands inside Discover content (first poster of Continue watching).
         compose.onNodeWithText("Continue watching").assertIsDisplayed()
         compose.onNodeWithTag("tv-rail-discover").assertIsDisplayed()
         compose.onNodeWithTag("tv-rail-library").assertIsDisplayed()
-        waitShort()
 
         // The ring starts on the first poster of the first rail, never on nothing.
         compose.onAllNodesWithText("Dune: Part Two").onFirst().assertIsFocused()
@@ -169,14 +173,11 @@ class TvNavigationTest {
                 searchResults = sampleMovies(artwork),
             )
         }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
+        showOnTv()
 
         compose.onAllNodesWithText("Search").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Movies").assertIsDisplayed()
         compose.onNodeWithText("Series").assertIsDisplayed()
-        waitShort()
         // The field starts with focus, which also raises the system on-screen keyboard.
         compose.onNode(hasSetTextAction()).assertIsFocused()
         screenshot("tv-search")
@@ -213,9 +214,7 @@ class TvNavigationTest {
                 sourceEntries = sampleSources(),
             )
         }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
+        showOnTv()
 
         // Primary Play action holds initial focus on Detail.
         compose.onNodeWithTag("tv-detail-play").assertIsDisplayed()
@@ -247,11 +246,7 @@ class TvNavigationTest {
     @Test
     fun libraryScreenRendersFullTvGridAndClosesOnBack() {
         fakeModel.update { it.copy(libraryOpen = true) }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
-
-        waitShort()
+        showOnTv()
         logFocus("library: open")
         screenshot("tv-library")
         compose.onAllNodesWithText("Library").onFirst().assertIsDisplayed()
@@ -271,9 +266,7 @@ class TvNavigationTest {
     @Test
     fun settingsScreenNavigatesSplitPanesAndExposesTvLayoutOption() {
         fakeModel.update { it.copy(tab = AppTab.SETTINGS) }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
+        showOnTv()
 
         compose.onAllNodesWithText("Settings").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Sign in to Stremio").assertIsFocused()
@@ -338,9 +331,7 @@ class TvNavigationTest {
                 ),
             )
         }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
+        showOnTv()
 
         // Scrim opens with Play/Pause focused.
         compose.onNodeWithTag("tv-player-play").assertIsDisplayed()
@@ -429,9 +420,9 @@ class TvNavigationTest {
                 settings = it.settings.copy(name = "Living Room", namePrompted = true),
             )
         }
-        compose.setContent { TandemApp(fakeModel) }
-        compose.waitForIdle()
-        waitShort()
+        showOnTv()
+        // Together opens with the ring on the first row, "Host a room".
+        compose.onNodeWithTag("tv-host-row").assertIsFocused()
 
         // Move right from "Host a room" to "Enter room code" and open the TV keypad sheet.
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)

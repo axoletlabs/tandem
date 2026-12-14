@@ -43,6 +43,10 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -196,7 +200,16 @@ private fun SheetPanel(
             }
         },
     )
-    Box(Modifier.fillMaxSize().zIndex(2f)) {
+    val inputTick = LocalTvInputTick.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(2f)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) inputTick.intValue++
+                false
+            },
+    ) {
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { alpha = (1f - hidden.value) * (1f - 0.35f * back.value) }

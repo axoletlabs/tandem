@@ -84,15 +84,16 @@ internal fun TvCodeEntrySheet(
     var code by rememberSaveable { mutableStateOf(TvCode.only(initial)) }
     var keyboardMode by rememberSaveable { mutableStateOf(false) }
     val tvEntry = remember { FocusRequester() }
-    val requestTvFocus = rememberTvFocusRequester()
-    // The sheet opens with the first keypad key (or the field) holding the ring.
-    LaunchedEffect(keyboardMode) {
-        requestTvFocus(tvEntry)
-    }
     WpSheet(
         onDismiss = onDismiss,
         onBackToParent = if (keyboardMode) ({ keyboardMode = false }) else null,
     ) { sheet ->
+        // Inside the dialog: its own window is the one whose first focus pass must be outlasted.
+        // The sheet opens with the first keypad key (or the field) holding the ring.
+        val requestTvFocus = rememberTvFocusRequester()
+        LaunchedEffect(keyboardMode) {
+            requestTvFocus(tvEntry)
+        }
         if (keyboardMode) {
             SheetTitleRow("Enter room code", onDismiss = sheet::close, onBack = { keyboardMode = false })
             TvKeyboardEntry(

@@ -59,14 +59,15 @@ fun SourceSheet(model: TandemModel, state: UiState) {
     val visible = remember(entries, filter) { entries.filter { filter.matches(it.info) } }
     val tv = LocalTandemLayout.current.tv
     val firstSourceFocus = remember { FocusRequester() }
-    val requestTvFocus = rememberTvFocusRequester()
-    LaunchedEffect(tv, state.loadingSources, visible.firstOrNull()?.key) {
-        if (tv && !state.loadingSources && visible.isNotEmpty()) {
-            requestTvFocus(firstSourceFocus)
-        }
-    }
 
     WpSheet(onDismiss = model::dismissSources, modal = !state.playback.visible) { sheet ->
+        // Inside the dialog: its own window is the one whose first focus pass must be outlasted.
+        val requestTvFocus = rememberTvFocusRequester()
+        LaunchedEffect(tv, state.loadingSources, visible.firstOrNull()?.key) {
+            if (tv && !state.loadingSources && visible.isNotEmpty()) {
+                requestTvFocus(firstSourceFocus)
+            }
+        }
         when {
             state.loadingSources -> {
                 SheetTitleRow("Sources", onDismiss = sheet::close)

@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,9 +82,11 @@ internal fun FocusRequester.safeRequestFocus(): Boolean =
 @Composable
 internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
     val view = LocalView.current
-    return remember(view) {
+    val input = LocalTvInputTick.current
+    return remember(view, input) {
         { target ->
-            val attached = target.safeRequestFocus()
+            var attached = target.safeRequestFocus()
+            val startTick = input.intValue
             var waitedMs = 0
             while (!view.hasWindowFocus() && waitedMs < 600) {
                 delay(16)
@@ -91,20 +94,20 @@ internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
             }
             withFrameNanos { }
             withFrameNanos { }
-            target.safeRequestFocus()
+            // A key pressed meanwhile is the user's own navigation: leave their focus alone.
+            if (input.intValue == startTick) attached = target.safeRequestFocus() || attached
             delay(120)
-            target.safeRequestFocus()
-            if (TV_FOCUS_LOG) android.util.Log.d(
-                TV_FOCUS_TAG,
-                "focus request: attached=$attached windowFocusWait=${waitedMs}ms viewFocused=${view.isFocused} hasWindowFocus=${view.hasWindowFocus()}",
-            )
+            if (input.intValue == startTick) attached = target.safeRequestFocus() || attached
             attached
         }
     }
 }
 
-internal const val TV_FOCUS_LOG = true
+internal const val TV_FOCUS_LOG = false
 internal const val TV_FOCUS_TAG = "TandemTvFocus"
+
+/** Counts every key press on this TV surface, so a late focus request never undoes the user's own move. */
+internal val LocalTvInputTick = staticCompositionLocalOf { mutableIntStateOf(0) }
 
 /** Lets the screen on top say where focus must go if it is ever lost; the player registers its key surface. */
 internal val LocalTvFocusFallback = staticCompositionLocalOf<MutableState<(() -> Boolean)?>?> { null }
