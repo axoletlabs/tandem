@@ -84,6 +84,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           TV_IMAGE=""
           for candidate in \
+            'system-images;android-36;android-tv;x86_64' \
+            'system-images;android-35;android-tv;x86_64' \
             'system-images;android-34;android-tv;x86_64' \
             'system-images;android-33;android-tv;x86_64' \
             'system-images;android-31;android-tv;x86_64'; do

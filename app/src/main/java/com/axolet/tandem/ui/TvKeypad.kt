@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +37,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.axolet.tandem.sync.JoinLinks
 import com.axolet.tandem.sync.RoomCode.CODE_CHARS
-import kotlinx.coroutines.withFrameNanos
 
 /**
  * The room-code keypad's state rules, kept free of Compose so they can be unit tested: six

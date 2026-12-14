@@ -430,9 +430,10 @@ private fun RoomColumns(
 @Composable
 private fun JoinRow(model: TandemModel, code: String, focusRequester: FocusRequester) {
     val focusManager = LocalFocusManager.current
+    val tv = LocalTandemLayout.current.tv
     val canJoin = code.isNotBlank()
     val join = {
-        if (!LocalTandemLayout.current.tv) focusManager.clearFocus()
+        if (!tv) focusManager.clearFocus()
         model.joinRoom(code)
     }
     GroupRow {
@@ -457,13 +458,14 @@ private fun JoinRow(model: TandemModel, code: String, focusRequester: FocusReque
 private fun ScanRow(model: TandemModel, onEnterCode: () -> Unit) {
     var cameraDenied by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val tv = LocalTandemLayout.current.tv
     val scan = rememberQrScanLauncher(
         onResult = model::joinRoom,
         onDenied = { cameraDenied = true },
         onEnterCode = onEnterCode,
     )
     GroupRow(onClick = {
-        if (!LocalTandemLayout.current.tv) focusManager.clearFocus()
+        if (!tv) focusManager.clearFocus()
         cameraDenied = false
         scan()
     }) {
