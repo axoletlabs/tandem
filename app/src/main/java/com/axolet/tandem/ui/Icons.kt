@@ -595,4 +595,22 @@ object WpIcons {
             lineTo(13.3f, 17.1f)
         }
     }
+
+    /** Backspace outline, for the TV code keypad. */
+    val Backspace: ImageVector by wpIcon("wp-backspace") {
+        p {
+            moveTo(9.2f, 5f)
+            lineTo(20f, 5f)
+            quadTo(21f, 5f, 21f, 6f)
+            lineTo(21f, 18f)
+            quadTo(21f, 19f, 20f, 19f)
+            lineTo(9.2f, 19f)
+            lineTo(3f, 12f)
+            close()
+            moveTo(11.4f, 9.4f)
+            lineTo(16.6f, 14.6f)
+            moveTo(16.6f, 9.4f)
+            lineTo(11.4f, 14.6f)
+        }
+    }
 }

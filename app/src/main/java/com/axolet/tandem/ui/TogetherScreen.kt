@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -84,17 +85,32 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
     val canManageRoom = room.role == RoomRole.HOST &&
         (room.phase == RoomPhase.LIVE || room.phase == RoomPhase.RECONNECTING)
     var panel by rememberSaveable(room.code, canManageRoom) { mutableStateOf<RoomPanel?>(null) }
-    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+    val layout = LocalTandemLayout.current
+    val tv = layout.tv
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .then(
+                if (tv) Modifier.padding(
+                    start = (layout.contentGutter - WpMetrics.ScreenMargin).coerceAtLeast(0.dp),
+                    end = (layout.screenGutter - WpMetrics.ScreenMargin).coerceAtLeast(0.dp),
+                    top = layout.overscanVertical,
+                ) else Modifier,
+            )
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         val split = maxWidth >= 740.dp &&
             (room.role != RoomRole.GUEST || room.phase == RoomPhase.ENDED || room.phase == RoomPhase.ERROR) &&
             room.phase != RoomPhase.CONNECTING
-        val short = LocalTandemLayout.current.short
+        val short = layout.short
         val contentWidth = if (split) 1000.dp else RoomColumnWidth
         Column(Modifier.widthIn(max = contentWidth).fillMaxWidth()) {
-            LargeTitle("Together", Modifier.padding(top = if (short) 4.dp else 12.dp, bottom = if (short) 8.dp else 16.dp))
+            LargeTitle("Together", Modifier.padding(top = if (short || tv) 4.dp else 12.dp, bottom = if (short) 8.dp else 16.dp))
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(bottom = rememberTabBarPadding().calculateBottomPadding()),
+                    .padding(bottom = if (tv) 40.dp else rememberTabBarPadding().calculateBottomPadding()),
             ) {
                 when (room.phase) {
                     RoomPhase.IDLE, RoomPhase.ENDED, RoomPhase.ERROR -> IdleContent(model, state, split)
@@ -129,7 +145,7 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
             }
         }
     }
-    if (state.profilePrompt) ProfileOnboarding(model)
+    if (state.profilePrompt) ProfileOnboarding(model, defaultName = state.account?.displayName.orEmpty())
 }
 
 /**
@@ -138,9 +154,9 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
  * tab and the rest of the app do not. Saving continues into the room that asked for it.
  */
 @Composable
-private fun ProfileOnboarding(model: TandemModel) {
+private fun ProfileOnboarding(model: TandemModel, defaultName: String = "") {
     var step by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(defaultName.take(24)) }
     val canContinue = name.isNotBlank()
     WpSheet(onDismiss = model::dismissProfilePrompt) { sheet ->
         SheetScrollBody(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -172,6 +188,7 @@ private fun ProfileOnboarding(model: TandemModel) {
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 50.dp)
+                                .tvFocus(shape = WpGroupShape, includeChildren = true, focusedBackground = Wp.Raised)
                                 .clip(WpGroupShape)
                                 .background(Wp.Group)
                                 .padding(horizontal = 16.dp),
@@ -229,10 +246,13 @@ private fun QuietSheetAction(label: String, onClick: () -> Unit) {
         Modifier
             .padding(top = 6.dp)
             .heightIn(min = WpMetrics.MinTouch)
+            .tvFocus(shape = WpButtonShape, scale = 1.03f, focusedBackground = Wp.Raised)
+            .clip(WpButtonShape)
             .clickableNoRipple {
                 haptics.tap()
                 onClick()
-            },
+            }
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         WpText(label, WpType.SubMedium, Wp.SecondaryLabel)
@@ -249,6 +269,7 @@ private fun DiceButton(onRoll: () -> Unit) {
         Modifier
             .pressScale(pressed, minScale = 0.9f)
             .size(50.dp)
+            .tvFocus(shape = WpButtonShape, scale = 1.06f, focusedBackground = Wp.PressedRaised)
             .clip(WpButtonShape)
             .background(if (pressed) Wp.PressedRaised else Wp.Group)
             .clickable(interactionSource = interaction, indication = null) {
@@ -288,7 +309,11 @@ private fun IdleContent(model: TandemModel, state: UiState, split: Boolean) {
     val joinFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val layout = LocalTandemLayout.current
+    val tv = layout.tv
+    val bridge = LocalTvFocusBridge.current
     var enterCode by rememberSaveable { mutableStateOf(false) }
+    var keypad by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(enterCode) {
         if (enterCode) {
             joinFocus.requestFocus()
@@ -309,10 +334,16 @@ private fun IdleContent(model: TandemModel, state: UiState, split: Boolean) {
     }
     RoomColumns(split, primary = {
         InsetGroup {
-            GroupRow(onClick = {
-                focusManager.clearFocus()
-                model.hostRoom()
-            }) {
+            GroupRow(
+                onClick = {
+                    if (!tv) focusManager.clearFocus()
+                    model.hostRoom()
+                },
+                modifier = Modifier
+                    .tvLeftToRail()
+                    .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier)
+                    .testTag("tv-host-row"),
+            ) {
                 Box(
                     Modifier.size(36.dp).clip(WpButtonShape).background(Wp.Accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -337,14 +368,44 @@ private fun IdleContent(model: TandemModel, state: UiState, split: Boolean) {
         }
     }, secondary = {
         InsetGroup(header = "Join a room", footer = state.room.message?.takeIf { it.isNotBlank() }) {
-            JoinRow(model, state.joinDraft, joinFocus)
-            GroupDivider(indent = 48.dp)
-            ScanRow(model, onEnterCode = { enterCode = true })
+            if (tv) {
+                // No camera on a TV: the code is typed on a keypad or the on-screen keyboard.
+                GroupRow(
+                    onClick = { keypad = true },
+                    modifier = Modifier.tvLeftToRail(enabled = !split).testTag("tv-join-row"),
+                ) {
+                    RoomRowIcon(WpIcons.Link, tint = Wp.SecondaryLabel)
+                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        WpText(
+                            state.joinDraft.ifBlank { "Enter room code" },
+                            WpType.Body,
+                            if (state.joinDraft.isBlank()) Wp.SecondaryLabel else Wp.Label,
+                        )
+                        WpText("Six characters, with the keypad or the on-screen keyboard", WpType.Micro, Wp.SecondaryLabel)
+                    }
+                    RoomChevron()
+                }
+            } else {
+                JoinRow(model, state.joinDraft, joinFocus)
+                GroupDivider(indent = 48.dp)
+                ScanRow(model, onEnterCode = { enterCode = true })
+            }
         }
         if (!split) {
             profile()
         }
     })
+    if (keypad) {
+        TvCodeEntrySheet(
+            initial = state.joinDraft,
+            onJoin = { raw ->
+                keypad = false
+                model.updateJoinDraft(raw)
+                model.joinRoom(raw)
+            },
+            onDismiss = { keypad = false },
+        )
+    }
 }
 
 @Composable
@@ -371,7 +432,7 @@ private fun JoinRow(model: TandemModel, code: String, focusRequester: FocusReque
     val focusManager = LocalFocusManager.current
     val canJoin = code.isNotBlank()
     val join = {
-        focusManager.clearFocus()
+        if (!LocalTandemLayout.current.tv) focusManager.clearFocus()
         model.joinRoom(code)
     }
     GroupRow {
@@ -402,7 +463,7 @@ private fun ScanRow(model: TandemModel, onEnterCode: () -> Unit) {
         onEnterCode = onEnterCode,
     )
     GroupRow(onClick = {
-        focusManager.clearFocus()
+        if (!LocalTandemLayout.current.tv) focusManager.clearFocus()
         cameraDenied = false
         scan()
     }) {
@@ -425,6 +486,7 @@ private fun ScanRow(model: TandemModel, onEnterCode: () -> Unit) {
 
 @Composable
 private fun ConnectingContent(room: RoomSession, onCancel: () -> Unit) {
+    val bridge = LocalTvFocusBridge.current
     InsetGroup(footer = room.message?.takeIf { it.isNotBlank() }) {
         GroupRow {
             Spinner(size = 20.dp)
@@ -436,7 +498,13 @@ private fun ConnectingContent(room: RoomSession, onCancel: () -> Unit) {
                 Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
             Spacer(Modifier.width(8.dp))
-            RoomTextAction("Cancel", onCancel)
+            RoomTextAction(
+                "Cancel",
+                onCancel,
+                modifier = Modifier
+                    .tvLeftToRail()
+                    .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
+            )
         }
     }
 }
@@ -490,6 +558,8 @@ private fun RoomContent(
 @Composable
 private fun RoomCodeGroup(room: RoomSession, onShowQr: () -> Unit) {
     val context = LocalContext.current
+    val tv = LocalTandemLayout.current.tv
+    val bridge = LocalTvFocusBridge.current
     val link = remember(room.code, room.local, room.hostAddress, room.port) { joinLinkFor(room) }
     InsetGroup {
         GroupRow {
@@ -505,22 +575,51 @@ private fun RoomCodeGroup(room: RoomSession, onShowQr: () -> Unit) {
                         CopyRoomAction(
                             label = if (room.local) "Copy invite" else "Copy code",
                             value = if (room.local) link else room.code,
+                            modifier = Modifier
+                                .tvLeftToRail()
+                                .then(if (tv && bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
                         )
                     }
                 }
                 RoomCode(room.code)
+                if (tv && room.code.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        QrCodeImage(text = link, size = 148.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            WpText(
+                                "Scan with Tandem on a phone",
+                                WpType.SubMedium,
+                                Wp.Label,
+                            )
+                            WpText(
+                                link,
+                                WpType.Micro,
+                                Wp.SecondaryLabel,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
-        GroupDivider()
-        GroupRow(onClick = { shareText(context, link) }) {
-            RoomRowIcon(WpIcons.Share)
-            WpText("Share invite", WpType.Body, Wp.Accent)
-        }
-        GroupDivider(indent = 48.dp)
-        GroupRow(onClick = onShowQr) {
-            RoomRowIcon(WpIcons.Qr)
-            WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
-            RoomChevron()
+        if (!tv) {
+            GroupDivider()
+            GroupRow(onClick = { shareText(context, link) }) {
+                RoomRowIcon(WpIcons.Share)
+                WpText("Share invite", WpType.Body, Wp.Accent)
+            }
+            GroupDivider(indent = 48.dp)
+            GroupRow(onClick = onShowQr) {
+                RoomRowIcon(WpIcons.Qr)
+                WpText("Show QR code", WpType.Body, Wp.Accent, Modifier.weight(1f))
+                RoomChevron()
+            }
         }
         if (room.local && room.hostAddress != null) {
             GroupDivider()
@@ -595,12 +694,14 @@ private fun RoomTextAction(
     onClick: () -> Unit,
     tint: Color = Wp.Accent,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
     val haptics = rememberHaptics()
+    val tv = LocalTandemLayout.current.tv
     val shape = RoundedCornerShape(8.dp)
     val highlight = when {
         enabled && pressed -> Wp.Label.copy(alpha = 0.10f)
@@ -608,9 +709,10 @@ private fun RoomTextAction(
         else -> Color.Transparent
     }
     Box(
-        Modifier
-            .heightIn(min = WpMetrics.MinTouch)
-            .widthIn(min = WpMetrics.MinTouch)
+        modifier
+            .heightIn(min = if (tv) 48.dp else WpMetrics.MinTouch)
+            .widthIn(min = if (tv) 72.dp else WpMetrics.MinTouch)
+            .tvFocus(enabled = enabled, shape = shape, scale = 1.05f, focusedBackground = Wp.Label.copy(alpha = 0.10f))
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
                 haptics.tap()
                 onClick()
@@ -623,8 +725,8 @@ private fun RoomTextAction(
             WpType.SubMedium,
             if (enabled) tint else Wp.SecondaryLabel.copy(alpha = 0.5f),
             Modifier
-                .background(highlight, shape)
-                .then(if (enabled && focused) Modifier.border(1.dp, Wp.Accent, shape) else Modifier)
+                .background(if (tv) Color.Transparent else highlight, shape)
+                .then(if (!tv && enabled && focused) Modifier.border(1.dp, Wp.Accent, shape) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             textAlign = TextAlign.Center,
         )
@@ -632,7 +734,7 @@ private fun RoomTextAction(
 }
 
 @Composable
-private fun CopyRoomAction(label: String, value: String) {
+private fun CopyRoomAction(label: String, value: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var copied by remember(value) { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -645,6 +747,7 @@ private fun CopyRoomAction(label: String, value: String) {
         RoomTextAction(
             label = if (copied) "Copied" else label,
             onClick = { copied = copyRoomInvite(context, "Room invite", value) },
+            modifier = modifier,
         )
     }
 }
@@ -738,15 +841,26 @@ private fun GuestRequestGroup(model: TandemModel, room: RoomSession) {
             }
             return@InsetGroup
         }
+        val bridge = LocalTvFocusBridge.current
         // One action, named for what it will do right now: play when paused, pause when playing.
         if (hasFilm) {
             val askPause = playing
-            GroupRow(onClick = { model.request(if (askPause) "pause" else "play") }) {
+            GroupRow(
+                onClick = { model.request(if (askPause) "pause" else "play") },
+                modifier = Modifier
+                    .tvLeftToRail()
+                    .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
+            ) {
                 WpText(if (askPause) "Ask to pause" else "Ask to play", WpType.Body, Wp.Accent)
             }
             GroupDivider()
         }
-        GroupRow(onClick = model::requestTitle) {
+        GroupRow(
+            onClick = model::requestTitle,
+            modifier = Modifier
+                .tvLeftToRail()
+                .then(if (!hasFilm && bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier),
+        ) {
             WpText("Request a title", WpType.Body, Wp.Accent)
         }
         if (!hasFilm) {

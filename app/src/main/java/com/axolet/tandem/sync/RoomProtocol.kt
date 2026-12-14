@@ -222,7 +222,7 @@ internal class LineFramer(
 
 /** Six unambiguous characters, matching `CODE_CHARS` in the server and room engine. */
 internal object RoomCode {
-    private const val CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    const val CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val random = SecureRandom()
 
     fun random(): String = buildString(6) {
