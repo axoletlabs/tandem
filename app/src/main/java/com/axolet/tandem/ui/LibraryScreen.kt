@@ -31,10 +31,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -188,6 +192,7 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
     var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
     val layout = LocalTandemLayout.current
     val bridge = LocalTvFocusBridge.current
+    val gridState = rememberLazyGridState()
     val visible = remember(state.library, state.watched, filter, sort) {
         val filtered = state.library.filter { item ->
             when (filter) {
@@ -202,9 +207,18 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
             LibrarySort.TITLE -> filtered.sortedBy { it.name.lowercase() }
         }
     }
+    // Whatever had the ring while the screen opened, the first poster takes it with the title
+    // row in view: landing on the first cell always shows the whole header again.
+    var firstCellFocusTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(firstCellFocusTick) {
+        if (firstCellFocusTick > 0 && gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 128.dp),
+        state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = layout.contentGutter,
@@ -299,8 +313,13 @@ internal fun TvLibraryScreen(model: TandemModel, state: UiState) {
                     modifier = Modifier
                         .tvLeftToRail(enabled = index == 0)
                         .then(
-                            if (index == 0 && bridge != null) Modifier.focusRequester(bridge.contentFocus)
-                            else Modifier,
+                            if (index == 0) {
+                                Modifier
+                                    .onFocusChanged { if (it.isFocused) firstCellFocusTick++ }
+                                    .then(if (bridge != null) Modifier.focusRequester(bridge.contentFocus) else Modifier)
+                            } else {
+                                Modifier
+                            },
                         ),
                 )
             }
