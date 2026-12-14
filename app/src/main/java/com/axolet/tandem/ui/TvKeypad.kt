@@ -92,7 +92,7 @@ internal fun TvCodeEntrySheet(
         // The sheet opens with the first keypad key (or the field) holding the ring.
         val requestTvFocus = rememberTvFocusRequester()
         LaunchedEffect(keyboardMode) {
-            requestTvFocus(tvEntry)
+            requestTvFocus(tvEntry, null)
         }
         if (keyboardMode) {
             SheetTitleRow("Enter room code", onDismiss = sheet::close, onBack = { keyboardMode = false })
@@ -244,7 +244,7 @@ private fun TvKeyboardEntry(
     val requestTvFocus = rememberTvFocusRequester()
     val canJoin = JoinLinks.parse(raw) != null
     LaunchedEffect(Unit) {
-        requestTvFocus(entryFocus)
+        requestTvFocus(entryFocus, null)
         keyboard?.show()
     }
     Column(

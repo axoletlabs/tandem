@@ -189,7 +189,7 @@ internal fun PlayerScreen(
     LaunchedEffect(tv, controlsVisible, sheetOpen, playback.error, playback.noSources, inPip) {
         if (!tv || inPip || sheetOpen) return@LaunchedEffect
         if (controlsVisible && playback.error == null && !playback.noSources) {
-            if (!requestTvFocus(playFocus)) surfaceFocus.safeRequestFocus()
+            requestTvFocus(playFocus, surfaceFocus)
         } else if (!controlsVisible) {
             // The controls leave composition: hold focus on the invisible key surface so the
             // remote keeps working with a clean picture.

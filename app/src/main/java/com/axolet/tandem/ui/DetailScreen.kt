@@ -248,7 +248,7 @@ private fun DetailContent(
     val overlayOpen = state.sourceSheet || state.roomSheet || panel != null || episodeMenu != null
     LaunchedEffect(tv, detail.id, overlayOpen, state.playback.visible) {
         if (tv && !overlayOpen && !state.playback.visible) {
-            requestTvFocus(primaryActionFocus)
+            requestTvFocus(primaryActionFocus, null)
         }
     }
     // Keep the list and its item keys in place when the artwork moves out of the scroll.

@@ -1,5 +1,7 @@
 package com.axolet.tandem.ui
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -71,37 +73,43 @@ internal fun FocusRequester.safeRequestFocus(): Boolean =
     }.getOrDefault(false)
 
 /**
- * Requests focus for a TV screen in a way that survives the window's own first focus pass.
+ * Asks for focus on a TV screen's entry control in a way that survives the window's own first
+ * focus pass.
  *
- * When a window opens, the View system hands Compose focus and Compose answers with a search from
- * the top-left corner; that pass lands shortly after the window gains focus and overrides anything
- * requested too early. This asks for the target at once (so no key ever lands on an unfocused
- * tree), then waits until the window has focus, lets that pass land, asks again and confirms once
- * more a moment later. Returns false when the target is not composed.
+ * When a window opens or regains focus, the View system hands Compose focus and Compose answers
+ * with a search from the top-left corner; that pass lands some time after the window reports
+ * focus and overrides anything requested too early. This asks for [target] at once (so no key
+ * ever lands on an unfocused tree), then asks again over the following two thirds of a second on
+ * the main thread's own clock. It stops the moment the viewer presses a key: their own move wins.
+ * [fallback] is used while [target] is not composed yet (the first row of a lazy list).
  */
 @Composable
-internal fun rememberTvFocusRequester(): suspend (FocusRequester) -> Boolean {
+internal fun rememberTvFocusRequester(): (target: FocusRequester, fallback: FocusRequester?) -> Unit {
     val view = LocalView.current
     val input = LocalTvInputTick.current
-    return remember(view, input) {
-        { target ->
-            var attached = target.safeRequestFocus()
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    return remember(view, input, handler) {
+        { target, fallback ->
             val startTick = input.intValue
+            fun request() {
+                if (input.intValue != startTick) return
+                if (!target.safeRequestFocus()) fallback?.safeRequestFocus()
+            }
+            request()
             var waitedMs = 0
-            while (!view.hasWindowFocus() && waitedMs < 600) {
-                delay(16)
-                waitedMs += 16
+            fun onceWindowHasFocus() {
+                // The window's own pass can still land a few frames after it reports focus.
+                for (wait in longArrayOf(40, 120, 180, 310)) handler.postDelayed({ request() }, wait)
             }
-            // A window's own first focus search can land a few frames after it reports focus.
-            // Ask again over the next half second, but stop the moment the viewer presses a key:
-            // their own move always wins.
-            for (wait in longArrayOf(33, 120, 200, 250)) {
-                delay(wait)
-                if (input.intValue != startTick) break
-                attached = target.safeRequestFocus() || attached
+            fun pollWindowFocus() {
+                if (view.hasWindowFocus() || waitedMs >= 600) {
+                    onceWindowHasFocus()
+                } else {
+                    waitedMs += 16
+                    handler.postDelayed({ pollWindowFocus() }, 16)
+                }
             }
-            if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "request ${target.hashCode()}: attached=$attached windowWait=${waitedMs}ms ticks=${input.intValue - startTick}")
-            attached
+            pollWindowFocus()
         }
     }
 }

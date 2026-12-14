@@ -152,7 +152,7 @@ private fun TandemContent(model: TandemModel, state: UiState) {
     }
     LaunchedEffect(layout.tv, state.tab, state.libraryOpen, detailVisible, playerFullscreen, anyModalOpen) {
         if (layout.tv && !detailVisible && !playerFullscreen && !anyModalOpen) {
-            if (!requestTvFocus(tvBridge.contentFocus)) requestTvFocus(tvBridge.railFocus)
+            requestTvFocus(tvBridge.contentFocus, tvBridge.railFocus)
         }
     }
     CompositionLocalProvider(

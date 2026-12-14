@@ -65,7 +65,7 @@ fun SourceSheet(model: TandemModel, state: UiState) {
         val requestTvFocus = rememberTvFocusRequester()
         LaunchedEffect(tv, state.loadingSources, visible.firstOrNull()?.key) {
             if (tv && !state.loadingSources && visible.isNotEmpty()) {
-                requestTvFocus(firstSourceFocus)
+                requestTvFocus(firstSourceFocus, null)
             }
         }
         when {

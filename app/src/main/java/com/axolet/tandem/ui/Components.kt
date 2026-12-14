@@ -918,7 +918,14 @@ fun SearchField(
         modifier = modifier
             .fillMaxWidth()
             .height(if (tv) 54.dp else 38.dp)
-            .tvFocus(shape = shape, includeChildren = true, focusedBackground = Wp.Raised)
+            .tvFocus(
+                shape = shape,
+                includeChildren = true,
+                focusedBackground = Wp.Raised,
+                onFocusChange = { hasFocus ->
+                    if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "search field hasFocus=$hasFocus")
+                },
+            )
             .clip(shape)
             .background(Wp.Group)
             .padding(horizontal = if (tv) 14.dp else 9.dp),
@@ -1035,7 +1042,10 @@ fun PosterCell(item: MediaItem, onClick: () -> Unit, modifier: Modifier = Modifi
                             scaleX = focusScale
                             scaleY = focusScale
                         }
-                        .onFocusEvent { focused = it.hasFocus }
+                        .onFocusEvent {
+                            if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "poster cell ${item.name}: hasFocus=${it.hasFocus} isFocused=${it.isFocused}")
+                            focused = it.hasFocus
+                        }
                 } else {
                     Modifier.pressScale(pressed, minScale = 0.96f)
                 },
