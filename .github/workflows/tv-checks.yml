@@ -100,7 +100,7 @@ jobs:
             exit 1
           fi
           echo "Using TV image: $TV_IMAGE"
-          "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'platform-tools' "$TV_IMAGE"
+          "$SDKMANAGER" --install 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'platform-tools' "$TV_IMAGE" >/dev/null
           echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE" --device tv_1080p || \
             echo "no" | "$AVDMANAGER" create avd --force --name tv_1080p --package "$TV_IMAGE"
           AVD_DIR="$(find "${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}" -maxdepth 1 -type d -name 'tv_1080p.avd' 2>/dev/null | head -1)"
@@ -113,48 +113,68 @@ jobs:
             exit 1
           fi
           echo "AVD dir: $AVD_DIR"
-          CONFIG="$AVD_DIR/config.ini"
-          cat >> "$CONFIG" <<'EOF'
+          cat >> "$AVD_DIR/config.ini" <<'EOF'
           hw.lcd.width=1920
           hw.lcd.height=1080
           hw.lcd.density=320
           hw.dPad=yes
           hw.keyboard=yes
           hw.ramSize=2048
+          fastboot.forceColdBoot=yes
+          firstboot.saveBootSnapshot=no
           EOF
-          echo "ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}" >> "$GITHUB_ENV"
+          "$SDK/emulator/emulator" -version | head -3
+          "$SDK/emulator/emulator" -list-avds
 
-      - name: Boot Android TV 1080p emulator and run D-pad UI tests
+      - name: Boot Android TV 1080p emulator
         run: |
-          "$ANDROID_HOME/emulator/emulator" -avd tv_1080p \
-            -no-window -no-audio -no-boot-anim -no-snapshot-save \
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          nohup "$EMULATOR" -avd tv_1080p -accel on \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 2048 >/tmp/emulator.log 2>&1 &
-          EMU_PID=$!
-          trap 'kill $EMU_PID >/dev/null 2>&1 || true' EXIT
-
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          for i in $(seq 1 120); do
-            BOOT="$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+          echo $! >/tmp/emulator.pid
+          BOOTED=""
+          for i in $(seq 1 90); do
+            if ! kill -0 "$(cat /tmp/emulator.pid)" 2>/dev/null; then
+              echo "Emulator process exited early"
+              break
+            fi
+            BOOT="$("$ADB" -e shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [ "$BOOT" = "1" ]; then
+              BOOTED=1
               break
             fi
             sleep 2
           done
-          "$ANDROID_HOME/platform-tools/adb" shell wm size 1920x1080
-          "$ANDROID_HOME/platform-tools/adb" shell wm density 320
-          "$ANDROID_HOME/platform-tools/adb" shell settings put global window_animation_scale 0
-          "$ANDROID_HOME/platform-tools/adb" shell settings put global transition_animation_scale 0
-          "$ANDROID_HOME/platform-tools/adb" shell input keyevent 82 || true
-          "$ANDROID_HOME/platform-tools/adb" shell wm size
+          if [ "$BOOTED" != "1" ]; then
+            echo "Emulator did not boot. Emulator log:" >&2
+            tail -60 /tmp/emulator.log >&2 || true
+            "$ADB" devices -l >&2 || true
+            exit 1
+          fi
+          "$ADB" -e shell wm size 1920x1080
+          "$ADB" -e shell wm density 320
+          "$ADB" -e shell settings put global window_animation_scale 0
+          "$ADB" -e shell settings put global transition_animation_scale 0
+          "$ADB" -e shell settings put global animator_duration_scale 0
+          "$ADB" -e shell wm size
+          "$ADB" -e shell getprop ro.build.version.release
+          "$ADB" -e shell dumpsys window displays | grep -E 'init=|cur=' | head -2
 
-          ./gradlew connectedDebugAndroidTest --no-daemon -PtandemIncludeX86_64=true \
+      - name: Run D-pad UI tests on the TV emulator
+        run: |
+          timeout 1500 ./gradlew connectedDebugAndroidTest --no-daemon -PtandemIncludeX86_64=true \
             -Pandroid.testInstrumentationRunnerArguments.class=com.axolet.tandem.TvNavigationTest
+          STATUS=$?
+          "$ANDROID_HOME/platform-tools/adb" -e logcat -d -t 3000 > /tmp/logcat.txt 2>&1 || true
+          exit $STATUS
 
       - name: Collect 1920x1080 TV screenshots
         if: always()
         run: |
           mkdir -p tv-screenshots
-          "$ANDROID_HOME/platform-tools/adb" pull /sdcard/Android/data/com.axolet.tandem/files/tv-screenshots/. tv-screenshots/ || true
+          "$ANDROID_HOME/platform-tools/adb" -e pull /sdcard/Android/data/com.axolet.tandem/files/tv-screenshots/. tv-screenshots/ || true
           ls -la tv-screenshots/
           python3 - <<'EOF'
           import pathlib, struct
@@ -163,6 +183,7 @@ jobs:
               w, h = struct.unpack(">II", data[16:24])
               print(f"{p.name}: {w}x{h} ({len(data)} bytes)")
           EOF
+          cp /tmp/emulator.log /tmp/logcat.txt . 2>/dev/null || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -172,5 +193,8 @@ jobs:
           retention-days: 1
           path: |
             tv-screenshots/
+            emulator.log
+            logcat.txt
             app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
           if-no-files-found: ignore
