@@ -1,7 +1,10 @@
 name: Tandem TV Checks
+# Verification for the TV mode work: lint, unit tests, an unsigned debug APK, and the TV D-pad
+# UI tests on a 1920x1080 Android TV emulator, whose screenshots are kept as an artifact.
 on:
   push:
     branches: [feat/tv-mode]
+  workflow_dispatch:
 concurrency:
   group: tandem-tv-${{ github.ref }}
   cancel-in-progress: true

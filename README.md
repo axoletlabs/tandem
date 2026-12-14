@@ -34,8 +34,9 @@ Tandem sends anonymous usage counts to `https://tandem.axolet.com/telemetry/even
 toggle: the app is free and this is how its use is measured.
 
 Every batch carries a random install UUID (generated on first launch, reset when the app is
-reinstalled), the app version, and the device class: manufacturer, model, OS release, SDK level,
-ABI, screen size, density, language, and whether the device is an emulator.
+reinstalled), the app version, the platform (`tv` on an Android TV device, otherwise Android),
+and the device class: manufacturer, model, OS release, SDK level, ABI, screen size, density,
+language, and whether the device is an emulator.
 
 The events are app opens, plays, watch seconds, and watch-together room phases. A play event says
 only whether the title is a movie or a series, never which title. Nothing sent identifies a person:

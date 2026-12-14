@@ -169,15 +169,11 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     false
                 }
                 .onKeyEvent { event ->
-                    if (TV_FOCUS_LOG && layout.tv && event.key in TvDirectionKeys) {
-                        android.util.Log.d(TV_FOCUS_TAG, "root sees unconsumed ${event.key} ${event.type} rootHasFocus=$rootHasFocus")
-                    }
                     val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
                         event.key in TvDirectionKeys
                     if (tvDpad) {
                         // Key presses only reach this handler once the window has focus and its
                         // first focus pass is history, so a direct request is safe here.
-                        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "safety net fired on ${event.key}")
                         restoreTvFocus()
                         true
                     } else {
@@ -461,8 +457,10 @@ private fun TvRailItem(
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
     DisposableEffect(focused) {
-        if (focused) onRailFocus(true)
-        onDispose { if (focused) onRailFocus(false) }
+        if (focused) {
+            onRailFocus(true)
+            onDispose { onRailFocus(false) }
+        }
     }
     val iconColor = if (isSelected || focused) Wp.Accent else Wp.SecondaryLabel
     val textColor = if (isSelected || focused) Wp.Label else Wp.SecondaryLabel

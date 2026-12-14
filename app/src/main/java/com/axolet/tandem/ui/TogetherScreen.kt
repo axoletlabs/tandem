@@ -145,7 +145,10 @@ fun TogetherScreen(model: TandemModel, state: UiState) {
             }
         }
     }
-    if (state.profilePrompt) ProfileOnboarding(model, defaultName = state.account?.displayName.orEmpty())
+    if (state.profilePrompt) {
+        // A TV has no easy keyboard: start from the account name. Phones keep an empty field.
+        ProfileOnboarding(model, defaultName = if (tv) state.account?.displayName.orEmpty() else "")
+    }
 }
 
 /**

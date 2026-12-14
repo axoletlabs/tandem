@@ -109,7 +109,7 @@ fun SettingsScreen(model: TandemModel, state: UiState) {
             .imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        val split = layout.wide && maxWidth >= 760.dp
+        val split = layout.wide && (layout.tv || maxWidth >= 760.dp)
         val indexWidth = if (tv) minOf(360.dp, maxWidth * 0.44f) else minOf(340.dp, maxWidth * 0.39f)
         val visiblePage = page ?: SettingsPage.PLAYBACK.takeIf { split }
         val onBack = { onNavigate(null) }

@@ -411,11 +411,19 @@ private fun AddonDetailBody(
         }
 
         InsetGroup {
-            SwitchRow(
-                title = "Enabled",
-                checked = addon.enabled,
-                onChange = { model.toggleAddon(addon.transportUrl, it) },
-            )
+            // On a TV the whole row is the D-pad target; on a phone only the switch toggles, as before.
+            if (LocalTandemLayout.current.tv) {
+                SwitchRow(
+                    title = "Enabled",
+                    checked = addon.enabled,
+                    onChange = { model.toggleAddon(addon.transportUrl, it) },
+                )
+            } else {
+                GroupRow(onClick = null) {
+                    WpText("Enabled", WpType.Body, Wp.Label, Modifier.weight(1f))
+                    CupertinoSwitch(checked = addon.enabled, onChange = { model.toggleAddon(addon.transportUrl, it) })
+                }
+            }
             if (addon.configurable || addon.configurationRequired) {
                 GroupDivider()
                 GroupRow(onClick = {

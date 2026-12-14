@@ -84,7 +84,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.axolet.tandem.BuildConfig
 import com.axolet.tandem.LocalInPictureInPicture
 import com.axolet.tandem.data.SubtitleOption
 import com.axolet.tandem.engine.EngineMode
@@ -118,10 +117,6 @@ enum class PlayerFit(val label: String, val mode: Int, val extraScale: Float = 1
 
 /** The player sheets that sit over the film, opened from the transport bar. */
 internal enum class PlayerSheet { SUBTITLES, AUDIO }
-
-/** Set while the TV key map is being brought up on an emulator; quiet in normal builds. */
-private val tvLog = BuildConfig.DEBUG
-private const val TV_LOG_TAG = "TandemTv"
 
 /**
  * Media3 video surface with hand-drawn Cupertino controls. The activity owns player setup and
@@ -168,7 +163,6 @@ internal fun PlayerScreen(
     var lastKeyBackAt by remember { mutableLongStateOf(0L) }
 
     fun tvBack() {
-        if (tvLog) android.util.Log.d(TV_LOG_TAG, "tvBack: controlsVisible=$controlsVisible error=${playback.error} noSources=${playback.noSources}")
         if (controlsVisible && playback.error == null && !playback.noSources) {
             controlsVisible = false
         } else {
@@ -199,9 +193,9 @@ internal fun PlayerScreen(
     BackHandler(enabled = tv && !inPip && !sheetOpen) {
         // A remote's Back reaches the key handler below first. With predictive back enabled the
         // framework also runs this dispatcher for the same key press; never act on it twice.
-        val sinceKey = android.os.SystemClock.uptimeMillis() - lastKeyBackAt
-        if (tvLog) android.util.Log.d(TV_LOG_TAG, "BackHandler: sinceKey=$sinceKey controlsVisible=$controlsVisible")
-        if (sinceKey > 500) tvBack()
+        // The key handler answers a remote's Back and stamps it; the framework still runs this
+        // dispatcher for the same press, so anything within half a second of that stamp is a repeat.
+        if (android.os.SystemClock.uptimeMillis() - lastKeyBackAt > 500) tvBack()
     }
     // If anything ever leaves this screen with nothing focused, the shell's safety net brings the
     // ring straight back here instead of to a screen that is not on the TV.
@@ -229,7 +223,6 @@ internal fun PlayerScreen(
             .onPreviewKeyEvent { keyEvent ->
                 val code = keyEvent.nativeKeyEvent.keyCode
                 val back = code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE
-                if (tvLog) android.util.Log.d(TV_LOG_TAG, "key ${keyEvent.type} code=$code controlsVisible=$controlsVisible sheetOpen=$sheetOpen")
                 if (keyEvent.type == KeyEventType.KeyUp) {
                     // Swallow the release of a Back the down stroke already answered.
                     return@onPreviewKeyEvent back && controlsVisible.not() && lastKeyBackAt != 0L &&

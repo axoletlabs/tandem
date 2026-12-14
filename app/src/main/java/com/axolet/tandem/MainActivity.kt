@@ -196,9 +196,16 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** Home (or a task switch) enters PiP only from the Player screen while the film plays. */
+    /**
+     * Home (or a task switch) enters PiP only from the Player screen while the film plays. A TV
+     * has no PiP: leaving the app there stops the film, the same as Back in the player.
+     */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (tvDevice) {
+            if (model.state.value.playback.visible) model.minimizePlayer()
+            return
+        }
         if (pipEligible()) {
             runCatching { enterPictureInPictureMode(buildPipParams()) }
         }

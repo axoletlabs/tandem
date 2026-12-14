@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -40,12 +39,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.delay
 
 /** Dark outer halo behind the accent ring so focus stays >= 3:1 contrast over bright poster art. */
 internal val TvFocusHaloColor = Color(0xE60B0B0C)
 internal val TvFocusRingWidth = 2.5.dp
-internal val TvFocusHaloWidth = 4.5.dp
 
 /** D-pad and Select keys, which on a TV should always land on a visible focus ring. */
 internal val TvDirectionKeys = setOf(
@@ -113,9 +110,6 @@ internal fun rememberTvFocusRequester(): (target: FocusRequester, fallback: Focu
         }
     }
 }
-
-internal const val TV_FOCUS_LOG = true
-internal const val TV_FOCUS_TAG = "TandemTvFocus"
 
 /** Counts every key press on this TV surface, so a late focus request never undoes the user's own move. */
 internal val LocalTvInputTick = staticCompositionLocalOf { mutableIntStateOf(0) }
@@ -247,7 +241,6 @@ internal fun Modifier.tvLeaveFieldOnDown(): Modifier = composed {
     val focusManager = LocalFocusManager.current
     this.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        if (TV_FOCUS_LOG) android.util.Log.d(TV_FOCUS_TAG, "leave field on ${event.key}")
         when (event.key) {
             Key.DirectionDown -> {
                 focusManager.moveFocus(FocusDirection.Down)
