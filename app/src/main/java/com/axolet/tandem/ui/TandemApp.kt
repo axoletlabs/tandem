@@ -157,12 +157,15 @@ private fun TandemContent(model: TandemModel, state: UiState) {
                     val tvDpad = layout.tv && !rootHasFocus && event.type == KeyEventType.KeyDown &&
                         event.key in TvDirectionKeys
                     if (tvDpad) {
-                        if (!requestTvFocus(tvBridge.contentFocus)) requestTvFocus(tvBridge.railFocus)
+                        // Key presses only reach this handler once the window has focus and its
+                        // first focus pass is history, so a direct request is safe here.
+                        tvBridge.contentFocus.safeRequestFocus() || tvBridge.railFocus.safeRequestFocus()
                         true
                     } else {
                         false
                     }
-                }                .background(Wp.Canvas),
+                }
+                .background(Wp.Canvas),
         ) {
             if (!layout.tv || (!detailVisible && !playerFullscreen)) {
                 Box(Modifier.fillMaxSize().safeHorizontalPadding(), contentAlignment = Alignment.TopCenter) {
