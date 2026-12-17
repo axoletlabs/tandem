@@ -7,7 +7,7 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node smoke.mjs"
+    "test": "node smoke.mjs && node engine.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.2"
