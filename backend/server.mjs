@@ -78,6 +78,11 @@
 //     -> {t:'room.unshare', id}
 //     -> {t:'ping'} <- {t:'pong'}                       (the app keeps the link warm)
 //
+//   Optional browser fields: indexAtEnd and browserPlayable (booleans) travel from
+//   stream.ready into the start response, status and room.shared. Room hosts include
+//   them with engineUrl and engineProgress (0..1) so guests need no pairing token.
+//   An absent flag means unknown. Old engines and native guests need no changes.
+//
 //   Secrets. The desktop app generates `id` (32 hex) and `secret` (32 to 256 printable ASCII
 //   characters) once and keeps them in its data folder. The relay stores sha256(secret) by id,
 //   sha256(token) by phone, and nothing on disk. Phone tokens are 32 random bytes in base64url;
@@ -439,6 +444,8 @@ function cleanState(m) {
     && m.engineUrl.startsWith(ENGINE_PUBLIC_ORIGIN + '/engine/')
     && /^\/engine\/[0-9a-f]{32}\/media$/.test(m.engineUrl.slice(ENGINE_PUBLIC_ORIGIN.length))) {
     state.engineUrl = m.engineUrl;
+    Object.assign(state, browserFields(m));
+    if (Number.isFinite(m.engineProgress)) state.engineProgress = Math.max(0, Math.min(1, m.engineProgress));
   }
   return state;
 }
@@ -1311,8 +1318,20 @@ function startStream(res, phone, body) {
   );
 }
 
+function browserFields(value) {
+  const fields = {};
+  if (typeof value.indexAtEnd === 'boolean') fields.indexAtEnd = value.indexAtEnd;
+  if (typeof value.browserPlayable === 'boolean') fields.browserPlayable = value.browserPlayable;
+  return fields;
+}
+
 function readyStatus(stream) {
+  // A missed poll cannot tell us that a pending download has reached 100%.
+  if (stream.browser?.indexAtEnd) {
+    return stream.lastStatus ?? { phase: 'ready', progress: 0, peers: 0, downloadBytesPerSecond: 0, ...stream.browser };
+  }
   return {
+    ...stream.browser,
     phase: 'ready',
     progress: 1,
     verifiedPrefixBytes: stream.size,
@@ -1327,6 +1346,8 @@ function cleanStatus(raw, stream) {
   if (!raw || typeof raw !== 'object') return readyStatus(stream);
   const count = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
   const status = {
+    ...stream.browser,
+    ...browserFields(raw),
     phase: ['metadata', 'ready', 'paused', 'error'].includes(raw.phase) ? raw.phase : 'ready',
     progress: Math.min(1, count(raw.progress)),
     verifiedPrefixBytes: count(raw.verifiedPrefixBytes),
@@ -1335,6 +1356,7 @@ function cleanStatus(raw, stream) {
     peers: Math.floor(count(raw.peers)),
   };
   if (typeof raw.message === 'string' && raw.message) status.message = raw.message.slice(0, MAX_MESSAGE_CHARS);
+  stream.lastStatus = status;
   return status;
 }
 
@@ -1817,6 +1839,7 @@ function engineReady(session, frame) {
     return;
   }
   stream.state = 'ready';
+  stream.browser = browserFields(frame);
   stream.size = size;
   stream.mime = mime;
   if (Number.isInteger(frame.fileIdx) && frame.fileIdx >= 0) stream.fileIdx = frame.fileIdx;
@@ -1824,10 +1847,10 @@ function engineReady(session, frame) {
   const url = `${ENGINE_PUBLIC_ORIGIN}/engine/${stream.token}/media`;
   // A room's share is told to the host, not answered to a phone.
   if (stream.phoneId === ROOM_PHONE) {
-    send(session.ws, { t: 'room.shared', rid: stream.rid, id: stream.id, url, size, mime, fileIdx: stream.fileIdx });
+    send(session.ws, { t: 'room.shared', rid: stream.rid, id: stream.id, url, size, mime, fileIdx: stream.fileIdx, ...stream.browser });
     return;
   }
-  stream.start.resolve({ id: stream.id, url, size, mime, fileIdx: stream.fileIdx });
+  stream.start.resolve({ id: stream.id, url, size, mime, fileIdx: stream.fileIdx, ...stream.browser });
 }
 
 function engineFailed(engine, frame) {
