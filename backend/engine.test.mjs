@@ -22,6 +22,7 @@ const UNKNOWN_PHONE = 'This phone is no longer paired with the computer.';
 const TOO_MANY_STREAMS = 'Too many streams are open. Stop one and try again.';
 const TOO_MANY_VIEWERS = 'Too many people are watching through the relay. Try again in a minute.';
 const OFFLINE = 'Your computer is offline.';
+const NOT_YOUR_ROOM = 'This computer does not host that room.';
 const START_TOO_LONG = 'The computer took too long to start the stream.';
 // Deterministic 32 MiB file; every stream serves a prefix of it.
 const FILE = Buffer.allocUnsafe(BIG_SIZE);
@@ -668,8 +669,8 @@ try {
   const leakedLine = allOutput.split(/\r?\n/).find((line) => /\/engine\/[0-9a-f]{32}(?:\/|[^0-9a-f]|$)/.test(line));
   check('no logged line mentions a path with a 32-hex token', !leakedLine, leakedLine ? 'found a media path in output' : '');
   // ------------------------------------------------------------------ rooms still work
-  const roomPeer = (address) => new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${main.port}/relay`, { headers: { 'X-Forwarded-For': address } });
+  const peerOn = (relay, address) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${relay.port}/relay`, { headers: { 'X-Forwarded-For': address } });
     rawSockets.push(ws);
     const messages = makeInbox();
     ws.on('error', () => {});
@@ -677,6 +678,7 @@ try {
     ws.once('open', () => resolve({ ws, wait: (predicate, ms = 2000) => messages.next(predicate, ms) }));
     ws.once('error', reject);
   });
+  const roomPeer = (address) => peerOn(main, address);
   const roomHost = await roomPeer(nextPhoneAddress());
   roomHost.ws.send(JSON.stringify({ t: 'create', name: 'Host', code: 'ROOM42' }));
   const hostRoom = await roomHost.wait((m) => m.t === 'room');
@@ -686,6 +688,82 @@ try {
   check('rooms still work in the same process', hostRoom.code === 'ROOM42' && guestRoom.code === 'ROOM42' && guestRoom.selfName === 'Guest', JSON.stringify([hostRoom, guestRoom]));
   roomHost.ws.close();
   roomGuest.ws.close();
+  // ------------------------------------------------------------------ room share
+  // "Watch together" hosted on the engine's computer: the room is on this relay from the same
+  // address as the engine, and the host's file becomes a stream a guest's video element reads.
+  const stranger = new FakeEngine(main, { name: 'STRANGER' });
+  await stranger.open();
+  stranger.send({ t: 'room.share', rid: 'x1', room: 'SHARE1', magnet: MAG('room'), fileIdx: 1, filename: 'Film.mkv' });
+  const strangerAnswer = await stranger.next((f) => f.t === 'room.shared' && f.rid === 'x1', 2000);
+  check('a share of a room that does not exist is refused', strangerAnswer.error === NOT_YOUR_ROOM, JSON.stringify(strangerAnswer));
+  const shareHost = await roomPeer(engine.address);
+  shareHost.ws.send(JSON.stringify({ t: 'create', name: 'Host', code: 'SHARE1' }));
+  await shareHost.wait((m) => m.t === 'room');
+  const shareGuest = await roomPeer(nextPhoneAddress());
+  shareGuest.ws.send(JSON.stringify({ t: 'join', code: 'SHARE1', name: 'Guest' }));
+  await shareGuest.wait((m) => m.t === 'room');
+  stranger.send({ t: 'room.share', rid: 'x2', room: 'SHARE1', magnet: MAG('room'), fileIdx: 1, filename: 'Film.mkv' });
+  const strangerAnswer2 = await stranger.next((f) => f.t === 'room.shared' && f.rid === 'x2', 2000);
+  check('a room can be shared only from the computer that hosts it', strangerAnswer2.error === NOT_YOUR_ROOM, JSON.stringify(strangerAnswer2));
+  const shareStartWait = engine.next((f) => f.t === 'stream.start' && f.magnet === MAG('room'), 3000);
+  engine.send({ t: 'room.share', rid: 'share-1', room: 'share1', magnet: MAG('room'), fileIdx: 1, filename: 'Film.mkv' });
+  const shareStart = await shareStartWait;
+  const shared = await engine.next((f) => f.t === 'room.shared' && f.rid === 'share-1', 3000);
+  secrets.streamTokens.add(new URL(shared.url).pathname.split('/')[2]);
+  check('room.share becomes a stream.start for the room, then room.shared with the url',
+    shareStart.phone === 'room' && shareStart.fileIdx === 1 && shared.id === shareStart.id && shared.error === undefined
+      && /^\/engine\/[0-9a-f]{32}\/media$/.test(new URL(shared.url).pathname) && shared.size === MEDIA_SIZE && shared.mime === 'video/mp4',
+    JSON.stringify([shareStart, shared]));
+  const shareMedia = await mediaGet(main, shared.url, 'bytes=100-399');
+  check('a guest reads the shared stream with a plain range request, no token', shareMedia.status === 206 && shareMedia.buffer.equals(FILE.subarray(100, 400)), JSON.stringify([shareMedia.status, shareMedia.buffer.length]));
+  const withUrl = shareGuest.wait((m) => m.t === 'state' && m.seq === 1, 2000);
+  shareHost.ws.send(JSON.stringify({ t: 'state', infoHash: MAG('room').slice(-40), fileIdx: 1, title: 'Film', playing: true, position: 10, engineUrl: shared.url, seq: 1 }));
+  const seenUrl = await withUrl;
+  const withoutUrl = shareGuest.wait((m) => m.t === 'state' && m.seq === 2, 2000);
+  shareHost.ws.send(JSON.stringify({ t: 'state', infoHash: MAG('room').slice(-40), fileIdx: 1, title: 'Film', playing: true, position: 12, engineUrl: 'https://evil.example/engine/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/media', seq: 2 }));
+  const seenNoUrl = await withoutUrl;
+  check("the host's engineUrl reaches the guests, and only as a media address of this relay", seenUrl.engineUrl === shared.url && seenNoUrl.engineUrl === undefined, JSON.stringify([seenUrl, seenNoUrl]));
+  const secondStart = engine.next((f) => f.t === 'stream.start' && f.magnet === MAG('room2'), 3000);
+  const firstStopped = engine.next((f) => f.t === 'stream.stop' && f.id === shared.id, 3000);
+  engine.send({ t: 'room.share', rid: 'share-2', room: 'SHARE1', magnet: MAG('room2'), fileIdx: 0, filename: null });
+  const second = await secondStart;
+  await firstStopped;
+  const shared2 = await engine.next((f) => f.t === 'room.shared' && f.rid === 'share-2', 3000);
+  secrets.streamTokens.add(new URL(shared2.url).pathname.split('/')[2]);
+  const oldMedia = await mediaGet(main, shared.url, 'bytes=0-9');
+  check('a new share replaces the old one', second.fileIdx === 0 && second.filename === null && shared2.id === second.id && shared2.id !== shared.id && oldMedia.status === 404, JSON.stringify([second, shared2.id, oldMedia.status]));
+  const secondStopped = engine.next((f) => f.t === 'stream.stop' && f.id === shared2.id, 3000);
+  engine.send({ t: 'room.unshare', id: shared2.id });
+  await secondStopped;
+  check('room.unshare stops the stream on the engine', (await mediaGet(main, shared2.url, 'bytes=0-9')).status === 404);
+  engine.onStart = (frame) => {
+    if (frame.magnet !== MAG('room4')) return false;
+    engine.send({ t: 'stream.failed', id: frame.id, message: 'This torrent has no playable file.' });
+    return true;
+  };
+  engine.send({ t: 'room.share', rid: 'share-4', room: 'SHARE1', magnet: MAG('room4'), fileIdx: 0, filename: null });
+  const failedShare = await engine.next((f) => f.t === 'room.shared' && f.rid === 'share-4', 3000);
+  engine.onStart = null;
+  check("a share the engine cannot open is refused in the engine's words", failedShare.error === 'This torrent has no playable file.' && failedShare.id === undefined, JSON.stringify(failedShare));
+  shareHost.ws.close();
+  shareGuest.ws.close();
+  await stranger.close();
+  // A room's stream is never stopped for being idle while its room exists: its guests ask nothing.
+  const roomRelay = await startRelay({ ENGINE_IDLE_MS: '1200', ENGINE_SWEEP_MS: '250', ENGINE_START_TIMEOUT_MS: '3000' });
+  const roomEngine = new FakeEngine(roomRelay, { name: 'ROOM-PC' });
+  await roomEngine.open();
+  const roomOwner = await peerOn(roomRelay, roomEngine.address);
+  roomOwner.ws.send(JSON.stringify({ t: 'create', name: 'Host', code: 'SHARE2' }));
+  await roomOwner.wait((m) => m.t === 'room');
+  const keptStart = roomEngine.next((f) => f.t === 'stream.start', 3000);
+  roomEngine.send({ t: 'room.share', rid: 'k1', room: 'SHARE2', magnet: MAG('kept'), fileIdx: 0, filename: null });
+  const keptId = (await keptStart).id;
+  const kept = await roomEngine.next((f) => f.t === 'room.shared', 3000);
+  await pause(2600);
+  const keptMedia = await mediaGet(roomRelay, kept.url, 'bytes=0-9');
+  check("a room's stream outlives the idle stop while its room exists", !roomEngine.stops.some((f) => f.id === keptId) && keptMedia.status === 206, JSON.stringify([roomEngine.stops, keptMedia.status]));
+  roomOwner.ws.close();
+  await roomEngine.close();
   // ------------------------------------------------------------------ final health
   const finalHealth = await req(main, 'GET', '/health');
   check('the server process is still alive at the end', main.exited === null && finalHealth.status === 200 && finalHealth.json?.ok === true, JSON.stringify([main.exited, finalHealth.json]));

@@ -9,7 +9,7 @@
 //   <- {t:'room', code, state, selfId, selfName} | {t:'err', msg, reason?}
 //   <- {t:'roster', host, guests, at}                (everyone; `self` marks the receiver)
 //   -> {t:'state', infoHash, fileIdx, title, poster, playing, position,
-//                    streamUrl, trackers, filename, buffering, seq, end?}   (host)
+//                    streamUrl, engineUrl, trackers, filename, buffering, seq, end?}   (host)
 //   <- {t:'state', ...} to all guests (server stamps at=Date.now())
 //   -> {t:'kick', id}                                (host)  <- {t:'kicked'} for that guest
 //   -> {t:'req', rid, kind:'pause'|'play'|'movie', payload?}      (guest)
@@ -65,6 +65,17 @@
 //     <- {t:'stream.stop', id}                          (also undoes a start still in flight)
 //     <- {t:'stream.status', id, rid}
 //     -> {t:'stream.state', id, rid, status:{phase, progress, ...}} | {t:'stream.state', id, rid, error}
+//     -> {t:'room.share', rid, room, magnet, fileIdx, filename}
+//        "Watch together" hosted from this computer: the room's file for guests who cannot play
+//        a torrent themselves. Only a room hosted from the same address, one stream per room,
+//        and a new share replaces the old. It becomes a stream like any other, with `phone`
+//        'room', started by the relay's next frame.
+//     <- {t:'stream.start', id, phone:'room', magnet, fileIdx, filename}
+//     <- {t:'room.shared', rid, id, url, size, mime} | {t:'room.shared', rid, error}
+//        Once the engine said ready. The host puts `url` in its state frames as `engineUrl`;
+//        the relay passes that field on to the guests, and only when it is a media address of
+//        this relay. The stream ends with the room, with `room.unshare`, or with the socket.
+//     -> {t:'room.unshare', id}
 //     -> {t:'ping'} <- {t:'pong'}                       (the app keeps the link warm)
 //
 //   Secrets. The desktop app generates `id` (32 hex) and `secret` (32 to 256 printable ASCII
@@ -100,6 +111,8 @@
 //     computers holding the same code is rare, and the first match wins.
 //   - A stream ends with the engine socket: reads in flight cannot resume over a new socket
 //     without a second protocol, so the phone plays the source again.
+//   - A room's guests share one stream and ask nothing: it is kept while the room exists, and
+//     the engine keeps it from its own idle sweep.
 //   - Each chunk is one buffer of 2 MiB, filled from the engine's frames: the engine's frame
 //     sizes then cannot change what the relay holds.
 //   - A phone the relay forgets while the computer is away is remembered by token hash and left
@@ -420,6 +433,13 @@ function cleanState(m) {
       .map((url) => url.slice(0, MAX_TRACKER_CHARS));
     if (trackers.length > 0) state.trackers = trackers;
   }
+  // The host's own stream on this relay, for guests who cannot play a torrent: only a media
+  // address of this relay is passed on.
+  if (typeof m.engineUrl === 'string' && m.engineUrl.length <= MAX_ENGINE_URL_CHARS
+    && m.engineUrl.startsWith(ENGINE_PUBLIC_ORIGIN + '/engine/')
+    && /^\/engine\/[0-9a-f]{32}\/media$/.test(m.engineUrl.slice(ENGINE_PUBLIC_ORIGIN.length))) {
+    state.engineUrl = m.engineUrl;
+  }
   return state;
 }
 
@@ -525,6 +545,7 @@ wss.on('connection', (ws, req, client) => {
         seq: 0,
         guestSeq: 0,
         hostGrace: null,
+        share: null,
       };
       rooms.set(code, room);
       role = 'host';
@@ -700,6 +721,8 @@ wss.on('connection', (ws, req, client) => {
           setTimeout(() => g.close(), 1000).unref();
         }
         for (const [, guest] of room.guests) if (guest.timer) clearTimeout(guest.timer);
+        // The file the host shared for its guests stops with the room.
+        stopRoomShare(room);
         rooms.delete(code);
       }, HOST_GRACE_MS);
     } else if (role === 'guest' && code && rooms.has(code)) {
@@ -758,7 +781,11 @@ const READ_AHEAD_CHUNKS = 2;
 /** One media response is written to the viewer in pieces of this size. */
 const WRITE_SLICE_BYTES = 128 * 1024;
 const MAX_READERS_PER_STREAM = 4;
+/** Every guest of a room reads the same stream, a connection or two each. */
+const MAX_ROOM_READERS = 16;
 const MAX_READERS_RELAY = 24;
+/** The relay's own id, in its stream table, for the stream a room's host shares. */
+const ROOM_PHONE = 'room';
 const ENGINE_BODY_BYTES = 8 * 1024;
 /** File bytes in one data frame, and the most such frames one chunk may arrive in. */
 const DATA_FRAME_BYTES = 64 * 1024;
@@ -770,6 +797,8 @@ const ENGINE_BURST_BYTES = 64 * 1024 * 1024;
 const ENGINE_BYTES_PER_SECOND = 32 * 1024 * 1024;
 const MAX_MAGNET_CHARS = 4096;
 const MAX_FILENAME_CHARS = 255;
+/** `engineUrl` in a host's state frame: a media address of this relay. */
+const MAX_ENGINE_URL_CHARS = 512;
 const MAX_MESSAGE_CHARS = 160;
 const ENGINE_HELLO_TIMEOUT_MS = 10 * 1000;
 const ENGINE_START_TIMEOUT_MS = tuned('ENGINE_START_TIMEOUT_MS', 5 * 60 * 1000);
@@ -799,6 +828,7 @@ const TOO_MANY_STREAMS = 'Too many streams are open. Stop one and try again.';
 const TOO_MANY_VIEWERS = 'Too many people are watching through the relay. Try again in a minute.';
 const STREAM_ENDED = 'The stream ended. Play the source again.';
 const NO_ROUTE = 'There is no such route on the relay.';
+const NOT_YOUR_ROOM = 'This computer does not host that room.';
 const START_TOO_LONG = 'The computer took too long to start the stream.';
 const SHORT_READ = 'The computer sent less of the stream than it promised.';
 const BAD_REQUEST = 'The request was not understood.';
@@ -1204,6 +1234,10 @@ function forgetPhone(engine, phoneId, tellEngine) {
 }
 
 function newStream(engine, phoneId) {
+  const start = deferred();
+  // A room's share is answered on its own frame, so nobody awaits this one; a start dropped
+  // before its answer must not become a rejection nobody handles.
+  start.promise.catch(() => {});
   return {
     id: randomBytes(16).toString('hex'),
     token: randomBytes(16).toString('hex'),
@@ -1213,12 +1247,15 @@ function newStream(engine, phoneId) {
     size: 0,
     mime: 'application/octet-stream',
     fileIdx: null,
-    start: deferred(),
+    start,
     ask: null,
     chunks: new Map(),
     readers: new Set(),
     lastActivity: Date.now(),
     closed: false,
+    /** The room a shared stream belongs to, and the host's own id for its request. */
+    room: null,
+    rid: '',
   };
 }
 
@@ -1350,7 +1387,8 @@ async function serveMedia(request, res, token) {
     res.end();
     return;
   }
-  if (stream.readers.size >= MAX_READERS_PER_STREAM || relayReaders >= MAX_READERS_RELAY) {
+  const mostReaders = stream.phoneId === ROOM_PHONE ? MAX_ROOM_READERS : MAX_READERS_PER_STREAM;
+  if (stream.readers.size >= mostReaders || relayReaders >= MAX_READERS_RELAY) {
     engineJson(res, 503, { message: TOO_MANY_VIEWERS });
     return;
   }
@@ -1783,23 +1821,70 @@ function engineReady(session, frame) {
   stream.mime = mime;
   if (Number.isInteger(frame.fileIdx) && frame.fileIdx >= 0) stream.fileIdx = frame.fileIdx;
   stream.lastActivity = Date.now();
-  stream.start.resolve({
-    id: stream.id,
-    url: `${ENGINE_PUBLIC_ORIGIN}/engine/${stream.token}/media`,
-    size,
-    mime,
-    fileIdx: stream.fileIdx,
-  });
+  const url = `${ENGINE_PUBLIC_ORIGIN}/engine/${stream.token}/media`;
+  // A room's share is told to the host, not answered to a phone.
+  if (stream.phoneId === ROOM_PHONE) {
+    send(session.ws, { t: 'room.shared', rid: stream.rid, id: stream.id, url, size, mime, fileIdx: stream.fileIdx });
+    return;
+  }
+  stream.start.resolve({ id: stream.id, url, size, mime, fileIdx: stream.fileIdx });
 }
 
 function engineFailed(engine, frame) {
   const stream = typeof frame.id === 'string' ? engine.streams.get(frame.id) : undefined;
   if (!stream || stream.state !== 'starting') return;
-  stream.start.reject({
-    status: 422,
-    message: text(frame.message, MAX_MESSAGE_CHARS) || 'The computer could not start the stream.',
-  });
+  const message = text(frame.message, MAX_MESSAGE_CHARS) || 'The computer could not start the stream.';
+  if (stream.phoneId === ROOM_PHONE) {
+    engineSend(engine, { t: 'room.shared', rid: stream.rid, error: message });
+    dropStream(stream);
+    return;
+  }
+  stream.start.reject({ status: 422, message });
   dropStream(stream);
+}
+
+/**
+ * `room.share`: the host of a room opens this computer's file for the room's guests. Only the
+ * computer a room is hosted from may share into it, one stream per room, and a new share
+ * replaces the old. The stream is started like any other in the relay's next frame.
+ */
+function engineRoomShare(session, frame) {
+  const engine = session.engine;
+  const rid = typeof frame.rid === 'string' && frame.rid.length <= 64 ? frame.rid : '';
+  const code = typeof frame.room === 'string' ? frame.room.toUpperCase() : '';
+  const magnet = typeof frame.magnet === 'string' && frame.magnet.trim() && frame.magnet.length <= MAX_MAGNET_CHARS
+    ? frame.magnet : '';
+  const refused = (message) => send(session.ws, { t: 'room.shared', rid, error: message });
+  const room = rooms.get(code);
+  if (!rid || !magnet || !room || !room.hostAddress || room.hostAddress !== engine.address) {
+    refused(NOT_YOUR_ROOM);
+    return;
+  }
+  for (const stream of [...engine.streams.values()]) {
+    if (stream.phoneId === ROOM_PHONE && stream.room === code) stopStream(stream);
+  }
+  if (openStreams.size >= MAX_STREAMS_RELAY) { refused(TOO_MANY_VIEWERS); return; }
+  if (engine.streams.size >= MAX_STREAMS_PER_ENGINE) { refused(TOO_MANY_STREAMS); return; }
+  const stream = newStream(engine, ROOM_PHONE);
+  stream.room = code;
+  stream.rid = rid;
+  engine.streams.set(stream.id, stream);
+  mediaTokens.set(stream.token, stream);
+  openStreams.add(stream);
+  room.share = { engineId: engine.id, id: stream.id };
+  const fileIdx = Number.isInteger(frame.fileIdx) && frame.fileIdx >= 0 && frame.fileIdx <= 1_000_000 ? frame.fileIdx : null;
+  const filename = typeof frame.filename === 'string' && frame.filename.trim()
+    ? frame.filename.slice(0, MAX_FILENAME_CHARS) : null;
+  send(session.ws, { t: 'stream.start', id: stream.id, phone: ROOM_PHONE, magnet, fileIdx, filename });
+}
+
+/** Ends the file a room's host shared, when the room ends. */
+function stopRoomShare(room) {
+  const share = room.share;
+  room.share = null;
+  if (!share) return;
+  const stream = engines.get(share.engineId)?.streams.get(share.id);
+  if (stream) stopStream(stream);
 }
 
 /**
@@ -1857,6 +1942,12 @@ function engineFrame(session, frame) {
     }
     case 'stream.ready': engineReady(session, frame); return;
     case 'stream.failed': engineFailed(engine, frame); return;
+    case 'room.share': engineRoomShare(session, frame); return;
+    case 'room.unshare': {
+      const stream = engine.streams.get(typeof frame.id === 'string' ? frame.id : '');
+      if (stream && stream.phoneId === ROOM_PHONE) stopStream(stream);
+      return;
+    }
     case 'stream.end': {
       const chunk = session.reads.get(Number(frame.rid));
       if (!chunk) return;
@@ -1946,6 +2037,8 @@ const engineSweep = setInterval(() => {
   const now = Date.now();
   sweepEngines(now);
   for (const stream of [...openStreams]) {
+    // The stream of a room lives as long as the room: its guests ask nothing.
+    if (stream.phoneId === ROOM_PHONE && stream.room && rooms.has(stream.room)) continue;
     if (now - stream.lastActivity > STREAM_IDLE_MS) stopStream(stream);
   }
   for (const [key, window] of pairMisses) if (now >= window.resetAt) pairMisses.delete(key);
