@@ -81,7 +81,7 @@ jobs:
     env:
       # The signing key lives in repository secrets, and only this job is given it: it restores
       # the keystore right before Gradle runs. `checks` builds the same code for every pull
-      # request, so it must never see the key. See signing/README.md.
+      # request, so it must never see the key.
       TANDEM_KEYSTORE_BASE64: ${{ secrets.TANDEM_KEYSTORE_BASE64 }}
       TANDEM_KEYSTORE_PATH: signing/tandem-release.keystore
       TANDEM_KEYSTORE_PASSWORD: ${{ secrets.TANDEM_KEYSTORE_PASSWORD }}

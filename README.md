@@ -3,7 +3,7 @@
 Watch videos and shows together with a friend, in perfect sync, from two different screens.
 
 Tandem is an Android app built on the Stremio addon protocol and your Stremio account. One person
-hosts a room; the other joins with a six-character code, a QR code, or a link - and both see the
+hosts a room; the other joins with a six-character code, a QR code, or a link, and both see the
 same thing at the same moment, with playback kept in step automatically.
 
 ## Features
@@ -22,11 +22,6 @@ device. ARM64 and ARMv7 builds are published; most phones want the ARM64 one.
 
 The app updates itself: when a new build is published, Tandem offers it in Settings and installs
 it after verifying the checksum and signature.
-
-A release that changes the app's package name or signing key cannot be installed in place: Android
-treats it as a different app. Tandem checks the identity in the update manifest before downloading
-anything and, in that case, says so and opens the download page instead. The Stremio account
-brings the library, watched state and resume points back after the manual install.
 
 ## Telemetry
 
@@ -48,9 +43,12 @@ no name, no Stremio account, no hardware identifier, and no viewing history.
     ./gradlew assembleDebug
 
 You need JDK 17 and an Android SDK with platform 36. A plain clone builds, lints and tests
-without any further setup (`./gradlew lintRelease testReleaseUnitTest`). Release builds are
-signed with a keystore that is not in this repository: without it `assembleRelease` produces
-unsigned APKs - see `signing/README.md` for how signing works.
+without any further setup (`./gradlew lintRelease testReleaseUnitTest`).
+
+Release builds are signed with a keystore that is not in this repository: CI restores it from its
+secrets, and a local release build reads `TANDEM_KEYSTORE_PATH`, `TANDEM_KEYSTORE_PASSWORD` and
+`TANDEM_KEY_ALIAS` instead. Without them `assembleRelease` produces an unsigned APK. Losing the
+key would leave every existing install without updates, so it is never committed.
 
 The watch-together relay is in `backend/` (Node 18 or newer, no dependencies beyond `ws`):
 
@@ -59,16 +57,10 @@ The watch-together relay is in `backend/` (Node 18 or newer, no dependencies bey
     npm start      # listens on 127.0.0.1:8830 behind your own TLS proxy
     npm test       # starts its own copy and checks the protocol and the limits
 
-## Links
-
-- Source: https://github.com/axoletlabs/tandem
-- Download: https://tandem.axolet.com
-- Update feed: https://tandem.axolet.com/apk/latest.json
-
 ## Licence
 
-Tandem is MIT licensed and open source, see [LICENSE](LICENSE). The libraries it is built on
-keep their own licences; `assets/licenses` carries the Inter font text.
+Tandem is MIT licensed and open source, see [LICENSE](LICENSE). `assets/licenses` carries the
+Inter font licence.
 
 ## Not affiliated with Stremio
 

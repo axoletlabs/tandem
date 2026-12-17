@@ -52,7 +52,7 @@ val releaseVersionName = releaseProperties.getProperty("versionName").trim()
 
 /**
  * The release key is not in this repository: CI restores it from its secrets and a local
- * release build points TANDEM_KEYSTORE_PATH at a private copy (see signing/README.md). It is
+ * release build points TANDEM_KEYSTORE_PATH at a private copy. It is
  * optional on purpose: without it a fresh clone can still be built, linted and tested.
  */
 val releaseKeystorePath: String? = System.getenv("TANDEM_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
