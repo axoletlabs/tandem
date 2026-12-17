@@ -59,7 +59,9 @@
 //     -> {t:'stream.ready', id, size, mime, fileIdx} | {t:'stream.failed', id, message}
 //     <- {t:'stream.read', id, offset, length, rid}     (length is at most one chunk, 2 MiB)
 //     -> binary frames: 4 big-endian bytes of `rid`, then up to 64 KiB of file bytes, repeated
-//     -> {t:'stream.end', rid}                          (exactly `length` bytes were sent)
+//     -> {t:'stream.end', rid} | {t:'stream.end', rid, error}
+//          All `length` bytes were sent; or the read failed, in which case what arrived is
+//          dropped and the viewer's response is cut.
 //     <- {t:'stream.stop', id}                          (also undoes a start still in flight)
 //     <- {t:'stream.status', id, rid}
 //     -> {t:'stream.state', id, rid, status:{phase, progress, ...}} | {t:'stream.state', id, rid, error}
