@@ -107,6 +107,8 @@
 //     one chunk ahead hides the home connection's round trip, two hide its jitter. A chunk is
 //     only requested once the viewer has reached the chunk before it, so nothing is fetched
 //     faster than it is watched.
+//   - For indexAtEnd, match the computer's priority read of the final 2 MiB. A range
+//     seeking straight to the index can then complete without waiting for earlier pieces.
 //   - One budget for every stream: 8 streams could otherwise hold 8 MiB each.
 //   - The desktop app owns the phone list and re-sends it with every hello (hashes only): the
 //     relay keeps no state on disk, so this is what makes a relay restart invisible.
@@ -1455,8 +1457,8 @@ async function serveMedia(request, res, token) {
   });
   keepAlive();
   try {
-    const first = Math.floor(start / CHUNK_BYTES);
-    const last = Math.floor(end / CHUNK_BYTES);
+    const first = chunkIndex(stream, start);
+    const last = chunkIndex(stream, end);
     for (let index = first; index <= last; index++) {
       if (gone || stream.closed) return;
       // The next chunk loads while this one is written, so a viewer never waits for a round
@@ -1633,8 +1635,14 @@ async function handleEngineHttp(request, res, pathname) {
 
 // ------------------------------------------------------------ chunks, streams
 
+// Divide the prefix into ordinary chunks, then start a separate chunk exactly at
+// the priority tail. Only the chunk immediately before the tail can be short.
+function chunkIndex(stream, offset) {
+  return offset >= stream.tailStart ? Math.ceil(stream.tailStart / CHUNK_BYTES) : Math.floor(offset / CHUNK_BYTES);
+}
+
 /**
- * The chunk of a stream holding the file from `index * CHUNK_BYTES`. Asked for once, shared by
+ * The chunk containing the requested file bytes. Asked for once, shared by
  * every reader of that range, and kept until its room is needed elsewhere. Its bytes are one
  * buffer of the chunk's size, whatever frame sizes the engine sends, so the relay's memory for
  * a stream is its chunk records and nothing else.
@@ -1646,13 +1654,14 @@ function requestChunk(stream, index) {
     chunk.lastUse = touch();
     return chunk;
   }
-  const start = index * CHUNK_BYTES;
+  const start = Math.min(index * CHUNK_BYTES, stream.tailStart);
   if (start >= stream.size) return null;
+  const end = start === stream.tailStart ? stream.size : Math.min(start + CHUNK_BYTES, stream.tailStart);
   chunk = {
     stream,
     index,
     start,
-    length: Math.min(CHUNK_BYTES, stream.size - start),
+    length: end - start,
     buffer: null,
     size: 0,
     frames: 0,
@@ -1841,6 +1850,7 @@ function engineReady(session, frame) {
   stream.state = 'ready';
   stream.browser = browserFields(frame);
   stream.size = size;
+  stream.tailStart = stream.browser.indexAtEnd ? Math.max(0, size - CHUNK_BYTES) : size;
   stream.mime = mime;
   if (Number.isInteger(frame.fileIdx) && frame.fileIdx >= 0) stream.fileIdx = frame.fileIdx;
   stream.lastActivity = Date.now();
